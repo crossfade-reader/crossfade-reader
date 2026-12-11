@@ -17,6 +17,7 @@ class TimezonePickerActivity final : public UiListActivity {
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   const char* headerTitle() const override;
+  bool cfRowChosen(int index) const override;
 
   std::vector<std::string> offsetLabels_;
   std::vector<freeink::ui::ListItem> rowItems_;

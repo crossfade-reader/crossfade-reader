@@ -5,12 +5,15 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
 #if FREEINK_CAP_TOUCH
 #include "components/UiAppHelpers.h"
 #endif
+#include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -24,6 +27,8 @@ void UiListActivity::onEnter() {
   activeNav().reset();
   resetUi();
   app.on(ACTION_ROW, &UiListActivity::rowActionTrampoline, this);
+  app.on(ACTION_CF_PAGE, &UiListActivity::cfPageTrampoline, this);
+  cfPager_.reset();
 #if FREEINK_CAP_TOUCH
   revealedIndex.store(-1);
   app.on(ACTION_SWIPE_DELETE, &UiListActivity::swipeDeleteTrampoline, this);
@@ -169,10 +174,23 @@ void UiListActivity::moveSelectionTo(const int index) {
 void UiListActivity::loop() {
   if (handleCustomInput()) return;
 #if FREEINK_CAP_TOUCH
-  if (handleSwipeDeleteInput()) return;
+  // The CrossFade look draws no swipe-to-delete reveal.
+  if (!cfLook() && handleSwipeDeleteInput()) return;
 #endif
   if (handleButtons()) return;
   if (routeListTouch()) return;
+
+  if (cfLook()) {
+    // A page at a time: a vertical swipe or a page button turns the page; nothing moves a selection.
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+      cfRequestPage(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+      return;
+    }
+    buttonNavigator.onNextPress([this] { cfRequestPage(1); });
+    buttonNavigator.onPreviousPress([this] { cfRequestPage(-1); });
+    return;
+  }
 
   // Swipes scroll the viewport; the selection stays put (it may scroll
   // off-screen) and button navigation pulls the view back to it.
@@ -210,6 +228,7 @@ void UiListActivity::navigateButtons() {
 }
 
 void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, const int selectionOffset) {
+  if (cfSyncList(props, selectionOffset)) return;
   props.toggleCheckbox = true;
   props.toggleWidth = 28;
   props.toggleHeight = 28;
@@ -242,6 +261,7 @@ void UiListActivity::drawChrome() {
 }
 
 void UiListActivity::drawFooter() {
+  if (cfLook()) return;  // touch only: no button hints
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
@@ -261,5 +281,61 @@ void UiListActivity::render(RenderLock&&) {
     renderUi();
   }
   drawFooter();
-  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  // 6m: the first frame after a screen was opened or closed cleans the panel (CrossFade look only).
+  const bool clean = cfLook() && activityManager.takeCleanFrame();
+  renderer.displayBuffer(clean ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+}
+
+// --- The CrossFade look ----------------------------------------------------------------------------------------
+
+bool UiListActivity::cfLook() {
+#if CROSSFADE_AUDIO
+  return cf::active();
+#else
+  return false;
+#endif
+}
+
+#if CROSSFADE_AUDIO
+int UiListActivity::cfListTop() const { return cf::ui::kListTop; }
+int UiListActivity::cfListBottom() const { return cf::ui::screenH() - 8; }
+#else
+int UiListActivity::cfListTop() const { return 0; }
+int UiListActivity::cfListBottom() const { return 0; }
+#endif
+
+CfListPager::RowInfo UiListActivity::cfRowInfo() const {
+  CfListPager::RowInfo info;
+  info.ctx = this;
+  info.opens = [](const void* ctx, const int i) { return static_cast<const UiListActivity*>(ctx)->cfRowOpens(i); };
+  info.chosen = [](const void* ctx, const int i) { return static_cast<const UiListActivity*>(ctx)->cfRowChosen(i); };
+  return info;
+}
+
+bool UiListActivity::cfSyncList(fui::ListProps& props, const int selectionOffset) {
+  if (!cfLook()) return false;
+  const CfListPager::RowInfo info = cfRowInfo();
+  cfPager_.sync(props, activeNav(), cfListTop(), cfListBottom(), selectionOffset, &info);
+  return true;
+}
+
+void UiListActivity::cfPageTrampoline(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<UiListActivity*>(user);
+  self->app.clearTapFlash();
+  self->cfRequestPage(CfListPager::kNextWrapping);
+}
+
+void UiListActivity::cfRequestPage(const int step) {
+  cfPager_.request(step);
+  requestUpdate();
+}
+
+void UiListActivity::drawList(UiScreen& screen, fui::ListProps& props) {
+#if CROSSFADE_AUDIO
+  if (cfLook()) {
+    cfPager_.draw(screen, props, activeNav(), cfListTop(), cfRowInfo(), ACTION_CF_PAGE);
+    return;
+  }
+#endif
+  screen.list(props);
 }

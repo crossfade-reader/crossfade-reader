@@ -9,8 +9,13 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 
 // Modal option picker drawn over the current screen (no clear) via
 // fui::optionDialog. Touch hit-testing is the SDK's InteractionBuffer: each
@@ -24,8 +29,21 @@
 // one render is mid-rebuilding. uiReady closes when show() replaces the
 // popup's data, then stays open across ordinary repaints after the first
 // publication so a release cannot be dropped during a highlight repaint.
+//
+// In the CrossFade look a picker (show() with a current value) is a bottom
+// sheet with a tick on the current value, an action menu a bottom sheet led
+// by its subject, a prompt a card with its buttons side by side; menus and
+// prompts shown with plain show() say what they are with asActions() /
+// asDialog() before it.
 class OptionPopup {
  public:
+  // How the CrossFade look draws it. show() is a Picker, show() with a
+  // headline an action menu led by its subject, showMessage() a dialog.
+  enum class Look : uint8_t { Picker, Actions, Dialog };
+  // For the next show() only.
+  void asActions() { requestLook(Look::Actions); }
+  void asDialog() { requestLook(Look::Dialog); }
+
   void show(StrId titleId, const StrId* optionIds, int optionCount, int currentIndex,
             std::function<void(int)> onSelect) {
     title = I18N.get(titleId);
@@ -54,6 +72,7 @@ class OptionPopup {
             int currentIndex, std::function<void(int)> onSelect) {
     show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
     headline = headlineStr ? headlineStr : "";
+    if (!lookRequested) look = Look::Actions;
   }
 
   // Message dialog: a wrapped body under the (optional) title, like the
@@ -62,6 +81,7 @@ class OptionPopup {
                    int currentIndex, std::function<void(int)> onSelect) {
     show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
     message = messageStr ? messageStr : "";
+    if (!lookRequested) look = Look::Dialog;
   }
 
   void show(StrId titleId, std::vector<std::string> options, int currentIndex, std::function<void(int)> onSelect) {
@@ -92,6 +112,12 @@ class OptionPopup {
           // Taps on the dialog chrome (title, padding) keep the popup open.
           return true;
         }
+        if (event && event.action == ACTION_NEXT_PAGE) {
+          // The sheet's "Next page", on from the last page back to the first.
+          pendingNextPage = true;
+          requestUpdate();
+          return true;
+        }
         if (snap.touchReleased && snap.touchX >= 0) {
           // Tap released outside the dialog: dismiss without firing. Swipe-end
           // releases arrive with -1,-1 coords and fall through (no dismiss).
@@ -100,7 +126,7 @@ class OptionPopup {
           requestUpdate();
           return true;
         }
-        if (snap.touchPressed) {
+        if (snap.touchPressed && !cfSheet()) {
           // Touch-down on an option moves the highlight (route() latched the
           // hit as the active interaction; read it back, no re-hit-testing).
           const int16_t idx = interactions.activeIndex();
@@ -190,6 +216,18 @@ class OptionPopup {
     // InteractionBuffer::beginPublishCycle().
     interactions.beginPublishCycle();
     fui::Frame<INTERACTION_CAPACITY> frame(target, device, noInput, interactions);
+#if CROSSFADE_AUDIO
+    if (cfSheet()) {
+      if (look == Look::Dialog) {
+        renderCfDialog(renderer, frame);
+      } else {
+        renderCfSheet(renderer, frame);
+      }
+      interactions.publish();
+      uiReady = true;
+      return;
+    }
+#endif
 
     const auto& metrics = UITheme::getInstance().getMetrics();
     const int count = static_cast<int>(ownedStrings.size());
@@ -310,6 +348,150 @@ class OptionPopup {
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
 
+  static constexpr freeink::ui::ActionId ACTION_NEXT_PAGE = 3;
+
+  // The CrossFade look draws this popup itself (a sheet or a card).
+  bool cfSheet() const { return cf::active(); }
+
+#if CROSSFADE_AUDIO
+  // The picker sheet: title, the options with a tick on the current one, and when they do not fit, pages with
+  // "1 of 2 · Next page". An action menu is the same sheet led by its subject (the headline) instead of the
+  // title, with no tick. The page above it stays; a tap there closes the sheet (handleInput()).
+  template <typename Frame>
+  void renderCfSheet(const GfxRenderer& r, Frame& frame) const {
+    namespace fui = freeink::ui;
+    using namespace cf;
+    const bool picker = look == Look::Picker;
+    // An action menu leaves out its Cancel (Back or a tap above the sheet closes it).
+    const int count = picker ? static_cast<int>(ownedStrings.size()) : actionCount();
+    const int rowH = ui::itemRowHeight(false);
+    const Face titleFace = face::rowTitle();
+    const bool lead = !picker && !headline.empty();
+    const bool hasTitle = !lead && !title.empty();
+    // Under the grabber: the title line, or the subject's row with a rule under it, or the first option.
+    const int rowsOff = lead       ? ui::kSheetTitleTop + ui::itemRowHeight(false) + 4
+                        : hasTitle ? ui::kSheetTitleTop + lineBox(titleFace) + 11
+                                   : ui::kSheetTitleTop + 4;
+    constexpr int kFoot = 22;
+    const int kPageRowH = std::max(52, lineBox(face::bodyStrong()) + 24);
+    const int maxH = ui::screenH() * 66 / 100;
+    int perPage = std::min(MAX_VISIBLE_OPTIONS, std::max(1, (maxH - rowsOff - kFoot) / rowH));
+    const bool paged = count > perPage;
+    if (paged) perPage = std::max(1, (maxH - rowsOff - kFoot - kPageRowH) / rowH);
+    const int pages = (count + perPage - 1) / perPage;
+    // Open on the page with the current value; a swipe or "Next page" turns it.
+    if (followSelection.exchange(false)) firstOption = chosen / perPage * perPage;
+    const int scroll = pendingScroll.exchange(0);
+    if (scroll != 0) firstOption += scroll > 0 ? perPage : -perPage;
+    if (pendingNextPage.exchange(false)) firstOption = firstOption + perPage < count ? firstOption + perPage : 0;
+    firstOption = std::max(0, std::min(firstOption, (pages - 1) * perPage));
+    visibleOptions = perPage;
+    const int shown = std::min(perPage, count - firstOption);
+    const int sheetH = rowsOff + (paged ? perPage : shown) * rowH + (paged ? kPageRowH : 0) + kFoot;
+    const int top = ui::screenH() - sheetH;
+    ui::sheetFrame(r, top);
+    frame.hit(
+        fui::Rect{0, static_cast<int16_t>(top), static_cast<int16_t>(ui::screenW()), static_cast<int16_t>(sheetH)},
+        ACTION_CHROME, 0, fui::InputTouch);
+    if (lead) {
+      // The subject (a book's or a file's name) leads the sheet, a rule under it.
+      const int ly = top + ui::kSheetTitleTop - 6;
+      const int lh = ui::itemRowHeight(false);
+      ui::textFrom(r, titleFace, ui::kSide, baseline(titleFace, ly + (lh - lineBox(titleFace)) / 2), headline.c_str(),
+                   kInk, ui::contentW());
+      hairline(r, ui::kSide, ly + lh, ui::contentW());
+    } else if (hasTitle) {
+      ui::textFrom(r, titleFace, ui::kSide, baseline(titleFace, top + ui::kSheetTitleTop), title.c_str(), kInk,
+                   ui::contentW());
+    }
+    int y = top + rowsOff;
+    for (int k = 0; k < shown; ++k) {
+      const int index = picker ? firstOption + k : actionIndex(firstOption + k);
+      ui::ItemRow row;
+      row.label = ownedStrings[index].c_str();
+      row.oneLine = true;  // the sheet's rows are of one height
+      if (picker && index == chosen) row.end = ui::RowEnd::Tick;
+      ui::itemRow(r, y, rowH, row, k + 1 < shown);
+      frame.hit(fui::Rect{static_cast<int16_t>(ui::kSide), static_cast<int16_t>(y),
+                          static_cast<int16_t>(ui::contentW()), static_cast<int16_t>(rowH)},
+                ACTION_OPTION, static_cast<int16_t>(index), fui::InputTouch);
+      y += rowH;
+    }
+    if (paged) {
+      const int py = top + rowsOff + perPage * rowH;
+      hairline(r, ui::kSide, py, ui::contentW());
+      const Face f = face::bodyStrong();
+      const int base = baseline(f, py + (kPageRowH - lineBox(f)) / 2);
+      char pageText[24];
+      snprintf(pageText, sizeof(pageText), tr(STR_CF_PAGE_OF), firstOption / perPage + 1, pages);
+      ui::textFrom(r, f, ui::kSide, base, pageText, kGrey);
+      const bool last = firstOption + perPage >= count;
+      ui::chevronNext(r, ui::contentRight() - 10, py + (kPageRowH - 16) / 2);
+      ui::textTo(r, f, ui::contentRight() - 18, base, last ? tr(STR_CF_FIRST_PAGE) : tr(STR_CF_NEXT_PAGE), kInk, 300);
+      const int half = ui::screenW() / 2;
+      frame.hit(fui::Rect{static_cast<int16_t>(ui::mx(half, half)), static_cast<int16_t>(py),
+                          static_cast<int16_t>(half), static_cast<int16_t>(kPageRowH)},
+                ACTION_NEXT_PAGE, 0, fui::InputTouch);
+    }
+  }
+#endif
+
+  // An action menu's options without its Cancel: how many, and the option shown k-th.
+  bool isCancel(const int i) const { return ownedStrings[i] == tr(STR_CANCEL); }
+  int actionCount() const {
+    int n = 0;
+    for (size_t i = 0; i < ownedStrings.size(); ++i) n += isCancel(static_cast<int>(i)) ? 0 : 1;
+    return n;
+  }
+  int actionIndex(const int k) const {
+    int n = 0;
+    for (size_t i = 0; i < ownedStrings.size(); ++i) {
+      if (isCancel(static_cast<int>(i))) continue;
+      if (n++ == k) return static_cast<int>(i);
+    }
+    return 0;
+  }
+
+#if CROSSFADE_AUDIO
+  // The prompt card on the page: title, the subject, the message, then the options as buttons. The way out (Cancel,
+  // No) is outlined and comes first; the others are filled. A tap off the card closes it (handleInput()).
+  template <typename Frame>
+  void renderCfDialog(const GfxRenderer& r, Frame& frame) const {
+    namespace fui = freeink::ui;
+    namespace ui = cf::ui;
+    constexpr int kMaxButtons = 4;
+    const int count = std::min(static_cast<int>(ownedStrings.size()), kMaxButtons);
+    ui::DialogButton buttons[kMaxButtons];
+    int order[kMaxButtons];
+    int n = 0;
+    const auto wayOut = [&](const int i) {
+      return ownedStrings[i] == tr(STR_CANCEL) || ownedStrings[i] == tr(STR_NO) || ownedStrings[i] == tr(STR_BACK);
+    };
+    for (int i = 0; i < count; ++i) {
+      if (wayOut(i)) order[n++] = i;
+    }
+    for (int i = 0; i < count; ++i) {
+      if (!wayOut(i)) order[n++] = i;
+    }
+    for (int k = 0; k < count; ++k) {
+      buttons[k].label = ownedStrings[order[k]].c_str();
+      buttons[k].filled = !wayOut(order[k]) || count == 1;
+    }
+    const ui::Box card =
+        ui::dialogCard(r, title.empty() ? nullptr : title.c_str(), headline.empty() ? nullptr : headline.c_str(),
+                       message.empty() ? nullptr : message.c_str(), buttons, count);
+    frame.hit(fui::Rect{static_cast<int16_t>(card.x), static_cast<int16_t>(card.y), static_cast<int16_t>(card.w),
+                        static_cast<int16_t>(card.h)},
+              ACTION_CHROME, 0, fui::InputTouch);
+    for (int k = 0; k < count; ++k) {
+      const ui::DialogButton& b = buttons[k];
+      frame.hit(fui::Rect{static_cast<int16_t>(b.x), static_cast<int16_t>(b.y), static_cast<int16_t>(b.w),
+                          static_cast<int16_t>(b.h)},
+                ACTION_OPTION, static_cast<int16_t>(order[k]), fui::InputTouch);
+    }
+  }
+#endif
+
   void confirmSelection() {
     active = false;
     // A selection can open another popup, for example to display an error.
@@ -320,6 +502,12 @@ class OptionPopup {
   void activate(int currentIndex, std::function<void(int)> onSelect) {
     const int count = static_cast<int>(ownedStrings.size());
     selectedIndex = currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+    chosen = selectedIndex.load();
+    look = nextLook;
+    lookRequested = nextLookSet;
+    nextLook = Look::Picker;
+    nextLookSet = false;
+    pendingNextPage = false;
     firstOption = 0;
     visibleOptions = 1;
     pendingScroll = 0;
@@ -330,7 +518,18 @@ class OptionPopup {
     active = count > 0;
   }
 
+  void requestLook(const Look l) {
+    nextLook = l;
+    nextLookSet = true;
+  }
+
   bool active = false;
+  Look look = Look::Picker;
+  Look nextLook = Look::Picker;
+  bool nextLookSet = false;
+  bool lookRequested = false;  // the look in force was asked for (not the show() variant's own)
+  int chosen = 0;              // the current value when shown (the sheet's tick)
+  mutable std::atomic<bool> pendingNextPage{false};
   std::string title;
   std::string headline;
   std::string message;

@@ -1,0 +1,9 @@
+{
+  "name": "Cosmos",
+  "version": "1.0.0",
+  "description": "The Cosmos data logic ported from WriteInk (lib/Cosmos at writeink-picco-leaudio 2bd8e6a3d): Open-Meteo weather, place and air parsers, TfL and NYC subway (GTFS-realtime) arrival parsers, the FreeAstroAPI personal reading parser and its on-device summary, and the sky computed on the device (Astronomy Engine, third_party/astronomy, MIT). Pure C++, host-tested by test/cosmos/run_host_tests.sh. Used by src/crossfade/cosmos.",
+  "license": "MIT",
+  "build": {
+    "flags": ["-DASTRONOMY_ENGINE_WHOLE_SECOND", "-DASTRONOMY_ENGINE_NO_ECLIPSE_DURATIONS"]
+  }
+}

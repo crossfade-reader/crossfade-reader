@@ -14,6 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "audio/AudioDevice.h"
+#endif
 #include "CrossPointSettings.h"
 #include "HomeButtonSettings.h"
 #include "KOReaderCredentialStore.h"
@@ -256,6 +260,9 @@ inline SettingInfo buildShortPowerButtonSetting() {
 inline std::vector<ShortPowerButtonOption> doublePowerButtonOptions() {
   auto options = shortPowerButtonOptions();
   if (Frontlight.present()) options.push_back({StrId::STR_FRONTLIGHT, CrossPointSettings::PWR_FRONTLIGHT});
+#if CROSSFADE_AUDIO
+  if (audio::deviceSupported()) options.push_back({StrId::STR_CF_PLAY_PAUSE, CrossPointSettings::PWR_PLAY_PAUSE});
+#endif
   return options;
 }
 
@@ -280,6 +287,11 @@ inline SettingInfo buildDoublePowerButtonSetting() {
 }
 
 inline std::vector<StrId> homeThemeValues() {
+#if CROSSFADE_AUDIO
+  // CrossFade builds need PSRAM, so Cover Grid is always offered and CrossFade follows it.
+  return {StrId::STR_THEME_CLASSIC,     StrId::STR_THEME_LYRA,       StrId::STR_THEME_LYRA_EXTENDED,
+          StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID, StrId::STR_THEME_CROSSFADE};
+#endif
   static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
                                      StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
   const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
@@ -310,6 +322,8 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // switch's position owns its bound function (the light at boot too).
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+    case StrId::STR_CF_LIGHT_SCHEDULE:
+      return !Frontlight.present();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
     case StrId::STR_TOUCH_READER_CONTROLS:
@@ -330,6 +344,10 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // power click (other touch boards) cover these shortcuts.
     case StrId::STR_LONG_PRESS_MENU:
       return BoardConfig::hasTouch();
+    // CrossFade's look only (UITheme::crossFadeLookOnly()): no theme to choose. Settings > Display adds UI Font
+    // after this row, so that row goes with it.
+    case StrId::STR_UI_THEME:
+      return UITheme::crossFadeLookOnly();
     default:
       return false;
   }

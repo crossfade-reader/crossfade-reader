@@ -1,9 +1,19 @@
 #pragma once
 #include <BoardConfig.h>
 
+#include <cstdint>
 #include <string>
 
 #include "activities/UiListActivity.h"
+
+// Also used by CrossFade's Device info page (src/crossfade/settings/CfDeviceInfoActivity.cpp).
+namespace about_info {
+// "14.5 GB" / "35 MB": GiB with one decimal, MiB below 1 GiB.
+std::string formatBytes(uint64_t bytes);
+// Chip part numbers; the touch name is nullptr for a board without touch.
+const char* displayControllerName(BoardConfig::DisplayController c);
+const char* touchControllerName(BoardConfig::TouchController c);
+}  // namespace about_info
 
 // Read-only device information: detected hardware (device profile, display
 // controller and panel, touch, frontlight, RTC, IMU), firmware version, MAC address, EEGO UID, and the SD card's

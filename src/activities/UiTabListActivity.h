@@ -59,6 +59,11 @@ class UiTabListActivity : public UiListActivity {
   // The shared tab band: theme-driven pill treatment (label-hugging Lyra vs
   // full-slot RoundedRaff), Lyra focused band wash, always-on divider.
   void buildTabBar(UiScreen& screen);
+  // buildTabBar's CrossFade branch: a segmented control (filled selected segment) across the content width at the
+  // top of the content band; false in the stock look.
+  bool cfTabBar(UiScreen& screen);
+  // CrossFade look: the rows start under the segmented control.
+  int cfListTop() const override;
   // Ring-aware counterpart of syncListViewport: measures rows, applies the
   // one-shot follow to the remembered row, clamps, and writes
   // props.selectedIndex = ring - 1.
@@ -77,4 +82,5 @@ class UiTabListActivity : public UiListActivity {
 
  private:
   static void tabActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  int cfTabBottom_ = 0;  // CrossFade look: under the segmented control (render task)
 };

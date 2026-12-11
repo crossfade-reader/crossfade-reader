@@ -38,11 +38,15 @@ class PluginCatalogActivity final : public CatalogActivity {
  public:
   // rootMode returns Home instead of popping to Settings.
   // Out-of-line construction/destruction needs the complete SecureHttpClient type.
-  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false);
+  // openPlugin: that plug-in's catalogue is opened at once (its folder name; after the restart its Wi-Fi asked
+  // for, CrossFade 6o).
+  explicit PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool rootMode = false,
+                                 std::string openPlugin = {});
   ~PluginCatalogActivity() override;
 
   void onEnter() override;
   void onExit() override;
+  const char* backLabelOverride() const override;
 
  private:
   struct Manifest {
@@ -145,6 +149,8 @@ class PluginCatalogActivity final : public CatalogActivity {
   bool ignoreHubInstallerBackRelease = false;
   OptionPopup pluginHubPopup;
   bool rootMode = false;
+  std::string openPlugin;  // CrossFade 6o: the catalogue to open on entry (once)
+  void declareWifiPage() override;
   std::string pickerReturnName;  // plugin identity to reselect after leaving a catalog
   std::string downloadFailure;   // shown after "Download failed", e.g. "HTTP 404"
   std::vector<Item> items;

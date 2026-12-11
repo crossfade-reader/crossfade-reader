@@ -1,0 +1,8 @@
+# Home -> Settings -> Display -> Home widgets (src/crossfade/cosmos); "tap 380 772" more for its second screen
+wait 2500
+tap 100 682
+settle
+tap 200 248
+settle
+tap 200 246
+shot @OUT@

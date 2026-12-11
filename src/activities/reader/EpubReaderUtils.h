@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ProgressFile.h"
+#include "util/BookProgress.h"
 
 namespace EpubReaderUtils {
 
@@ -37,6 +38,7 @@ inline bool saveProgress(const Epub& epub, int spineIndex, int pageNumber, int p
   if (!ProgressFile::writeAtomic(epub.getCachePath(), data, dataSize)) {
     return false;
   }
+  noteBookProgressSaved(epub, data, dataSize);  // 5j: Home's percent for this place, without opening the book
   LOG_DBG("ERS", "Progress saved: spine=%d offset=%u page=%d", spineIndex, visibleTextOffset.value_or(0), pageNumber);
   return true;
 }

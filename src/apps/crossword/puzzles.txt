@@ -1,0 +1,2146 @@
+# CrossInk Crossword bank. Made by scripts/crossword_bank.py; format in its docstring.
+# Grids filled from a common-word list; clues written for CrossInk.
+
+P|Puzzle 1|9x9
+G|#THE#HASH
+G|SOON#ECHO
+G|POSTERIOR
+G|ALTER#DEN
+G|###RAN###
+G|SAT#SUTRA
+G|CRITERION
+G|ACRE#SLOT
+G|THEN#ELF#
+A|1|"___ Great Gatsby"
+A|4|Corned beef ___
+A|8|Before long
+A|9|Repeat performer?
+A|10|Rear end
+A|12|Hem or take in
+A|13|Lion's home
+A|14|Sprinted
+A|16|Took a seat
+A|19|Buddhist scripture
+A|23|Standard for judging
+A|25|Farm measure
+A|26|Coin opening
+A|27|Next
+A|28|Santa's helper
+D|1|Hammer or wrench
+D|2|Party giver
+D|3|Come in
+D|4|"___ Majesty"
+D|5|Lemon juice, chemically
+D|6|Sole holder?
+D|7|Toot one's own ___
+D|8|Facial site?
+D|11|Wipe out
+D|15|Hospital worker
+D|16|"Shoo!"
+D|17|St. Louis landmark
+D|18|Wear out
+D|20|Cash drawer
+D|21|House top
+D|22|Picnic pest
+D|24|Perfect score
+
+P|Puzzle 2|9x9
+G|#ACRE#THE
+G|CLOUD#RAY
+G|ALONGSIDE
+G|TOP#ELM##
+G|#WET#YEN#
+G|##RAM#SEA
+G|CHARACTER
+G|OUT#SUEDE
+G|WEE#HERS#
+A|1|Farm measure
+A|5|"___ Great Gatsby"
+A|8|It has a silver lining, they say
+A|9|Sunbeam
+A|10|Next to
+A|12|Spinning toy
+A|13|Shade tree
+A|14|Soggy
+A|16|Craving
+A|18|Male sheep
+A|20|Ocean
+A|22|Role in a play
+A|25|Not in
+A|26|"Blue ___ Shoes"
+A|27|Tiny
+A|28|Not his
+D|1|Permit
+D|2|Work together
+D|3|Home ___
+D|4|Brink
+D|5|Pregnancy stage
+D|6|Owned
+D|7|Bird's-___ view
+D|8|Mouser
+D|11|Foxy
+D|15|Road goo
+D|17|Necessities
+D|19|Potato prep
+D|21|"You ___ my sunshine"
+D|22|Dairy farm animal
+D|23|Shade
+D|24|Actor's prompt
+
+P|Puzzle 3|9x9
+G|THE##HERE
+G|OIL#FADED
+G|OPERATING
+G|##VAN#TEE
+G|#MAY#NOW#
+G|POT#FOR##
+G|ANIMATION
+G|STOUT#AWE
+G|SEND##LET
+A|1|"___ Great Gatsby"
+A|4|Present
+A|8|Crude stuff
+A|9|Grew dim
+A|10|___ room
+A|12|Minibus
+A|13|Driver's seat?
+A|14|"___ I help you?"
+A|15|Right away
+A|16|Soup kettle
+A|17|"___ Whom the Bell Tolls"
+A|18|Cartoon art
+A|22|Sturdy
+A|23|Wonder
+A|24|Mail
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Height above sea level
+D|4|Fedora, e.g.
+D|5|Opinion page piece
+D|6|Extend, as a lease
+D|7|Brink
+D|9|Cool supporter?
+D|11|Sunbeam
+D|14|Three-card ___
+D|15|"To be or ___ to be"
+D|16|Mountain route
+D|17|Plump
+D|19|Pig's wallow
+D|20|Be in debt
+D|21|Tennis court divider
+
+P|Puzzle 4|9x9
+G|THE##HERE
+G|OIL#SIDED
+G|OPERATING
+G|##MAY#TEE
+G|#NEW#NOW#
+G|FIN#OUR##
+G|ATTENTION
+G|CRANE#ARE
+G|TOLD##LET
+A|1|"___ Great Gatsby"
+A|4|Present
+A|8|Crude stuff
+A|9|Teamed up (with)
+A|10|___ room
+A|12|"___ I help you?"
+A|13|Driver's seat?
+A|14|Fresh
+A|15|Right away
+A|16|Shark's back feature
+A|17|"___ Town" (Wilder play)
+A|18|"Pay ___!"
+A|22|Construction lifter
+A|23|"You ___ my sunshine"
+A|24|Related
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Basic
+D|4|Smash ___
+D|5|Opinion page piece
+D|6|Extend, as a lease
+D|7|Brink
+D|9|Utter
+D|11|Uncooked
+D|14|Explosive liquid, informally
+D|15|Acorn or pecan
+D|16|Reality
+D|17|Single
+D|19|Finish
+D|20|Mined rock
+D|21|Tennis court divider
+
+P|Puzzle 5|9x9
+G|INCH#THE#
+G|CORE#HAVE
+G|ENERGIZER
+G|DEW#ARENA
+G|###DID###
+G|ALIEN#BUS
+G|RESISTANT
+G|MALT#AIDE
+G|#KEY#BLOW
+A|1|Ruler unit
+A|5|"___ Great Gatsby"
+A|8|Apple center
+A|9|Possess
+A|11|Source of pep
+A|13|Morning moisture
+A|14|Concert venue
+A|15|Carried out
+A|16|E.T., for one
+A|19|School ride
+A|22|Water-___ watch
+A|24|Soda fountain treat
+A|25|Staff assistant
+A|26|___ lime pie
+A|27|Puff, as on candles
+D|1|Like summer tea
+D|2|Not a one
+D|3|Rowing team
+D|4|"___ Majesty"
+D|5|Bronze medal place
+D|6|Smog
+D|7|Level
+D|10|Historical period
+D|12|Profits
+D|15|God or goddess
+D|16|Limb with an elbow
+D|17|Faucet problem
+D|18|Key, e.g.
+D|19|Jail release money
+D|20|Reverse
+D|21|Hearty dish
+D|23|Bar bill
+
+P|Puzzle 6|9x9
+G|STUD##THE
+G|CANOE#RAY
+G|ALLEVIATE
+G|TEE#END##
+G|#SAW#NIB#
+G|##SEA#TAM
+G|OTHERWISE
+G|FOE#CHOIR
+G|FED##ONCE
+A|1|Earring type
+A|5|"___ Great Gatsby"
+A|8|Paddled boat
+A|10|Sunbeam
+A|11|Ease, as pain
+A|13|Driver's seat?
+A|14|Finish
+A|15|Carpenter's tool
+A|17|Pen point
+A|19|Ocean
+A|21|Scottish cap
+A|23|Or else
+A|26|Enemy
+A|27|Church singers
+A|28|Gave dinner to
+A|29|"___ upon a time..."
+D|1|"Shoo!"
+D|2|Stories
+D|3|Let loose
+D|4|"___, a deer, a female deer"
+D|5|Custom
+D|6|Fedora, e.g.
+D|7|Bird's-___ view
+D|9|Night before
+D|12|Roadside lodging
+D|16|Tiny
+D|18|Fundamental
+D|20|Rainbow shape
+D|22|No more than
+D|23|Day ___
+D|24|Little piggy?
+D|25|"___'s on First?"
+
+P|Puzzle 7|9x9
+G|#THE##OWN
+G|CHART#PIE
+G|REPRESENT
+G|IMP#AIR##
+G|BEER#TALL
+G|##NOT#TOE
+G|IMITATION
+G|RUN#BOOST
+G|EGG##ONE#
+A|1|"___ Great Gatsby"
+A|4|Possess
+A|7|Sailor's map
+A|9|Apple ___
+A|10|Speak for
+A|12|Little rascal
+A|13|What we breathe
+A|14|Brewery output
+A|16|___ order
+A|19|"To be or ___ to be"
+A|21|Little piggy?
+A|22|Sincerest form of flattery
+A|25|Home ___
+A|26|Leg up
+A|27|Easter ___ hunt
+A|28|Single
+D|1|Party motif
+D|2|Event
+D|3|Make a mistake
+D|4|Surgeon's job
+D|5|Victory
+D|6|Tennis court divider
+D|7|Baby's bed
+D|8|___ party
+D|11|Command to Fido
+D|15|Decay
+D|17|Not tight
+D|18|Pre-Easter season
+D|20|Bar bill
+D|22|Anger
+D|23|Coffee holder
+D|24|Also
+
+P|Puzzle 8|9x9
+G|STUD##THE
+G|CANOE#RAY
+G|ALLEVIATE
+G|TEE#END##
+G|#SAW#NIB#
+G|##SEA#TAM
+G|OTHERWISE
+G|FOE#CHOIR
+G|FED##ONCE
+A|1|Earring type
+A|5|"___ Great Gatsby"
+A|8|Paddled boat
+A|10|Sunbeam
+A|11|Ease, as pain
+A|13|Driver's seat?
+A|14|Finish
+A|15|Carpenter's tool
+A|17|Pen point
+A|19|Ocean
+A|21|Scottish cap
+A|23|Or else
+A|26|Enemy
+A|27|Church singers
+A|28|Gave dinner to
+A|29|"___ upon a time..."
+D|1|"Shoo!"
+D|2|Stories
+D|3|Let loose
+D|4|"___, a deer, a female deer"
+D|5|Custom
+D|6|Fedora, e.g.
+D|7|Bird's-___ view
+D|9|Night before
+D|12|Roadside lodging
+D|16|Tiny
+D|18|Fundamental
+D|20|Rainbow shape
+D|22|No more than
+D|23|Day ___
+D|24|Little piggy?
+D|25|"___'s on First?"
+
+P|Puzzle 9|9x9
+G|#CLAP#AND
+G|ELITE#MOO
+G|RIVERSIDE
+G|APE#SIDES
+G|###TOP###
+G|SHOWN#SEA
+G|CANONICAL
+G|ALL#ERASE
+G|TOY#LENT#
+A|1|Applaud
+A|5|"Rock ___ roll"
+A|8|Top-tier
+A|9|Barnyard sound
+A|10|Along the bank
+A|12|Mimic
+A|13|Fries and slaw, e.g.
+A|14|Spinning toy
+A|15|Displayed
+A|18|Ocean
+A|21|Officially accepted
+A|23|Every last one
+A|24|Wipe out
+A|25|Doll or yo-yo
+A|26|Pre-Easter season
+D|1|Paper holder
+D|2|Not taped
+D|3|Had dinner
+D|4|Staff
+D|5|In the middle of
+D|6|Network junction
+D|7|Bucks' mates
+D|8|Historical period
+D|11|Tiny taste
+D|14|Pair
+D|15|"Shoo!"
+D|16|Angel's ring
+D|17|Sole
+D|18|Look over quickly
+D|19|Sunrise direction
+D|20|Pub pour
+D|22|Anger
+
+P|Puzzle 10|9x9
+G|BEAT#AND#
+G|ARCH#CART
+G|RACE#TRAY
+G|##OIL#RIP
+G|HURRICANE
+G|END#DOT##
+G|EDIT#LITE
+G|LUNA#OVER
+G|#EGG#NEAR
+A|1|Drummer's rhythm
+A|5|"Rock ___ roll"
+A|8|St. Louis landmark
+A|9|Grocery store pushcart
+A|11|Marathon, e.g.
+A|12|Serving platter
+A|13|Crude stuff
+A|15|Tear
+A|16|Gulf storm
+A|19|Finish
+A|20|Period
+A|21|Revise
+A|23|Low-calorie, in ads
+A|26|Roman moon goddess
+A|27|Finished
+A|28|Easter ___ hunt
+A|29|Close by
+D|1|Candy ___
+D|2|Historical period
+D|3|___ to plan
+D|4|"___ Eyes Were Watching God"
+D|5|Play part
+D|6|Story
+D|7|Sink hole?
+D|10|Use a keyboard
+D|14|Jar top
+D|16|Shoe's back
+D|17|Excessive
+D|18|List-introducing mark
+D|22|Playground game
+D|24|___ party
+D|25|Make a mistake
+
+P|Puzzle 11|9x9
+G|#CLAP#AND
+G|ELITE#MOO
+G|RIVERSIDE
+G|APE#SIDES
+G|###TOP###
+G|SHOWN#SPA
+G|CANONICAL
+G|ALL#ERASE
+G|TOY#LENT#
+A|1|Applaud
+A|5|"Rock ___ roll"
+A|8|Top-tier
+A|9|Barnyard sound
+A|10|Along the bank
+A|12|Mimic
+A|13|Fries and slaw, e.g.
+A|14|Spinning toy
+A|15|Displayed
+A|18|Facial site?
+A|21|Officially accepted
+A|23|Every last one
+A|24|Wipe out
+A|25|Doll or yo-yo
+A|26|Pre-Easter season
+D|1|Paper holder
+D|2|Not taped
+D|3|Had dinner
+D|4|Staff
+D|5|In the middle of
+D|6|Network junction
+D|7|Bucks' mates
+D|8|Historical period
+D|11|Tiny taste
+D|14|Pair
+D|15|"Shoo!"
+D|16|Angel's ring
+D|17|Sole
+D|18|Look over quickly
+D|19|Bygone days
+D|20|Pub pour
+D|22|Anger
+
+P|Puzzle 12|9x9
+G|#THE##OWN
+G|CHART#PIE
+G|REPRESENT
+G|IMP#AIR##
+G|BEER#TALL
+G|##NOT#TOE
+G|IMITATION
+G|RUN#BOOST
+G|EGG##ONE#
+A|1|"___ Great Gatsby"
+A|4|Possess
+A|7|Sailor's map
+A|9|Apple ___
+A|10|Speak for
+A|12|Little rascal
+A|13|What we breathe
+A|14|Brewery output
+A|16|___ order
+A|19|"To be or ___ to be"
+A|21|Little piggy?
+A|22|Sincerest form of flattery
+A|25|Home ___
+A|26|Leg up
+A|27|Easter ___ hunt
+A|28|Single
+D|1|Party motif
+D|2|Event
+D|3|Make a mistake
+D|4|Surgeon's job
+D|5|Victory
+D|6|Tennis court divider
+D|7|Baby's bed
+D|8|___ party
+D|11|Command to Fido
+D|15|Decay
+D|17|Not tight
+D|18|Pre-Easter season
+D|20|Bar bill
+D|22|Anger
+D|23|Coffee holder
+D|24|Also
+
+P|Puzzle 13|9x9
+G|STEAM#NOT
+G|HINGE#AWE
+G|ENDOCRINE
+G|####HAVEN
+G|#GREATER#
+G|CLEAN####
+G|HOSTILITY
+G|EVE#CACHE
+G|WET#SWEET
+A|1|Kettle's output
+A|6|"To be or ___ to be"
+A|9|Door pivot
+A|10|Wonder
+A|11|___ system (hormone producers)
+A|13|Safe harbor
+A|14|Larger
+A|17|Spotless
+A|18|Enmity
+A|23|Night before
+A|24|Hidden stash
+A|25|Soggy
+A|26|Sugary
+D|1|"___ Loves You" (Beatles hit)
+D|2|Can metal
+D|3|Finish
+D|4|"Long, long ___"
+D|5|Garage workers
+D|6|Unworldly
+D|7|Title holder?
+D|8|Adolescent
+D|12|Snitch
+D|14|Catcher's need
+D|15|Start over
+D|16|Dine
+D|17|Gnaw
+D|19|Legislation
+D|20|Rink surface
+D|21|"___ Great Gatsby"
+D|22|Still
+
+P|Puzzle 14|9x9
+G|#TREE#THE
+G|AHEAD#RAY
+G|PESTICIDE
+G|EMU#TAM##
+G|#ELF#TEN#
+G|##TOW#SEA
+G|CHARACTER
+G|RUN#SUEDE
+G|YET#HERS#
+A|1|Family diagram?
+A|5|"___ Great Gatsby"
+A|8|In the lead
+A|9|Sunbeam
+A|10|Bug spray
+A|12|Flightless bird
+A|13|Scottish cap
+A|14|Santa's helper
+A|16|Perfect score
+A|18|Haul
+A|20|Ocean
+A|22|Role in a play
+A|25|Home ___
+A|26|"Blue ___ Shoes"
+A|27|Still
+A|28|Not his
+D|1|Party motif
+D|2|Following as a consequence
+D|3|Dine
+D|4|Revise
+D|5|Pregnancy stage
+D|6|Owned
+D|7|Bird's-___ view
+D|8|Mimic
+D|11|Mouser
+D|15|"___ Whom the Bell Tolls"
+D|17|Necessities
+D|19|Launder
+D|21|"You ___ my sunshine"
+D|22|Weep
+D|23|Shade
+D|24|Actor's prompt
+
+P|Puzzle 15|9x9
+G|STUD##THE
+G|CANOE#RAY
+G|ALLEVIATE
+G|TEE#END##
+G|#SAW#NIB#
+G|##SEA#TAM
+G|OTHERWISE
+G|FOE#CHOIR
+G|FED##ONCE
+A|1|Earring type
+A|5|"___ Great Gatsby"
+A|8|Paddled boat
+A|10|Sunbeam
+A|11|Ease, as pain
+A|13|Driver's seat?
+A|14|Finish
+A|15|Carpenter's tool
+A|17|Pen point
+A|19|Ocean
+A|21|Scottish cap
+A|23|Or else
+A|26|Enemy
+A|27|Church singers
+A|28|Gave dinner to
+A|29|"___ upon a time..."
+D|1|"Shoo!"
+D|2|Stories
+D|3|Let loose
+D|4|"___, a deer, a female deer"
+D|5|Custom
+D|6|Fedora, e.g.
+D|7|Bird's-___ view
+D|9|Night before
+D|12|Roadside lodging
+D|16|Tiny
+D|18|Fundamental
+D|20|Rainbow shape
+D|22|No more than
+D|23|Day ___
+D|24|Little piggy?
+D|25|"___'s on First?"
+
+P|Puzzle 16|9x9
+G|DART#PRAY
+G|AREA#HIRE
+G|TEAM#OVEN
+G|AND#ONE##
+G|#AIRPORT#
+G|##NOT#SAT
+G|IDEA#MINE
+G|MOSS#EDGE
+G|PEST#NEON
+A|1|Pub game missile
+A|5|Say grace
+A|9|Square footage
+A|10|Employ
+A|11|Squad
+A|12|Baker's need
+A|13|"Rock ___ roll"
+A|14|Single
+A|15|Terminal location?
+A|18|"To be or ___ to be"
+A|19|Took a seat
+A|21|Brainstorm
+A|23|Coal source
+A|24|Rolling stone's lack?
+A|25|Brink
+A|26|Nuisance
+A|27|Glowing sign gas
+D|1|Facts and figures
+D|2|Concert venue
+D|3|Preparedness
+D|4|Scottish cap
+D|5|Record player, informally
+D|6|Along the bank
+D|7|"You ___ my sunshine"
+D|8|Craving
+D|14|Choose
+D|16|Comic tribute to a guest of honor?
+D|17|Dance for two
+D|20|Adolescent
+D|21|Little rascal
+D|22|"___, a deer, a female deer"
+D|23|Gentlemen
+
+P|Puzzle 17|9x9
+G|SCAT##THE
+G|PATIO#HEY
+G|INTERFERE
+G|TOE#ERR##
+G|#END#YES#
+G|##DOG#FEE
+G|STATUTORY
+G|OWN#MERGE
+G|NOT##NEED
+A|1|"Shoo!"
+A|5|"___ Great Gatsby"
+A|8|Backyard deck
+A|10|"Over here!"
+A|11|Meddle
+A|13|Little piggy?
+A|14|Make a mistake
+A|15|Finish
+A|17|"Okay"
+A|19|Man's best friend
+A|21|Service charge
+A|23|Set by law
+A|26|Possess
+A|27|Combine, as two lanes
+A|28|"To be or ___ to be"
+A|29|Can't do without
+D|1|Rotisserie rod
+D|2|Paddled boat
+D|3|Flight crew member
+D|4|Even score
+D|5|Hence
+D|6|"___ Majesty"
+D|7|Bird's-___ view
+D|9|Mined rock
+D|12|Cook in oil
+D|16|Period
+D|18|Twill suit fabric
+D|20|Chewy treat
+D|22|Looked over
+D|23|Junior, often
+D|24|Pair
+D|25|Perfect score
+
+P|Puzzle 18|9x9
+G|#THE#SERA
+G|SOON#EDIT
+G|LOUD#RIPE
+G|ITS#BIT##
+G|THEREFORE
+G|##HUT#RID
+G|ATOP#SING
+G|ROLE#EASE
+G|CODE#ALE#
+A|1|"___ Great Gatsby"
+A|4|Vaccine fluids
+A|8|Before long
+A|9|Revise
+A|10|Noisy
+A|11|Ready to eat, as fruit
+A|12|___ a Wonderful Life
+A|13|Small piece
+A|14|Hence
+A|18|Simple shelter
+A|19|Free (of)
+A|20|Perched on
+A|22|Carry a tune
+A|23|Part in a play
+A|24|Comfort
+A|25|Morse ___
+A|26|Pub pour
+D|1|Molar, e.g.
+D|2|Family under one roof
+D|3|Finish
+D|4|Small stroke on a letter
+D|5|Opinion page piece
+D|6|Tear
+D|7|Had dinner
+D|8|Narrow opening
+D|13|Wager
+D|15|Currency of India
+D|16|Wash off
+D|17|Brink
+D|20|Rainbow shape
+D|21|Also
+D|22|Ocean
+
+P|Puzzle 19|9x9
+G|PATH#THE#
+G|LURE#HAVE
+G|ENERGIZER
+G|ATE#ARENA
+G|###RID###
+G|ASPEN#ITS
+G|CLASSICAL
+G|TONE#NOPE
+G|#WET#KNEW
+A|1|Off the beaten ___
+A|5|"___ Great Gatsby"
+A|8|Angler's bait
+A|9|Possess
+A|11|Source of pep
+A|13|Had dinner
+A|14|Concert venue
+A|15|Free (of)
+A|16|Tree with quaking leaves
+A|19|___ a Wonderful Life
+A|22|Like Mozart's music
+A|24|Musical sound
+A|25|"Not a chance!"
+A|26|Soggy
+A|27|Was aware of
+D|1|Earnest appeal
+D|2|Mom's sister
+D|3|Family diagram?
+D|4|"___ Majesty"
+D|5|Bronze medal place
+D|6|Smog
+D|7|Level
+D|10|Historical period
+D|12|Profits
+D|15|Start over
+D|16|Play part
+D|17|Like a tortoise
+D|18|Window glass
+D|19|Desktop symbol
+D|20|Packing roll
+D|21|Large number
+D|23|Pen filler
+
+P|Puzzle 20|9x9
+G|THE##HERE
+G|OIL#SIDED
+G|OPERATING
+G|##MAY#TEE
+G|#MEN#HOW#
+G|BAN#SIR##
+G|INTRUSION
+G|AGAIN#AWE
+G|SOLD##LET
+A|1|"___ Great Gatsby"
+A|4|Present
+A|8|Crude stuff
+A|9|Teamed up (with)
+A|10|___ room
+A|12|"___ I help you?"
+A|13|Driver's seat?
+A|14|Gentlemen
+A|15|"___ are you?"
+A|16|Prohibit
+A|17|Knight's title
+A|18|Unwelcome entry
+A|22|Once more
+A|23|Wonder
+A|24|Auctioneer's last word
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Basic
+D|4|Smash ___
+D|5|Opinion page piece
+D|6|Extend, as a lease
+D|7|Brink
+D|9|Utter
+D|11|Sprinted
+D|14|Tropical fruit
+D|15|Hers and ___
+D|16|Prejudice
+D|17|"Here Comes the ___"
+D|19|Free (of)
+D|20|Be in debt
+D|21|Tennis court divider
+
+P|Puzzle 21|9x9
+G|#THE#SERA
+G|SOON#EDIT
+G|LOUD#RIPE
+G|ITS#BIT##
+G|THEREFORE
+G|##HUE#RID
+G|ATOP#SING
+G|ROLE#EASE
+G|CODE#ALE#
+A|1|"___ Great Gatsby"
+A|4|Vaccine fluids
+A|8|Before long
+A|9|Revise
+A|10|Noisy
+A|11|Ready to eat, as fruit
+A|12|___ a Wonderful Life
+A|13|Small piece
+A|14|Hence
+A|18|Shade
+A|19|Free (of)
+A|20|Perched on
+A|22|Carry a tune
+A|23|Part in a play
+A|24|Comfort
+A|25|Morse ___
+A|26|Pub pour
+D|1|Molar, e.g.
+D|2|Family under one roof
+D|3|Finish
+D|4|Small stroke on a letter
+D|5|Opinion page piece
+D|6|Tear
+D|7|Had dinner
+D|8|Narrow opening
+D|13|Spelling ___
+D|15|Currency of India
+D|16|Wash off
+D|17|Brink
+D|20|Rainbow shape
+D|21|Also
+D|22|Ocean
+
+P|Puzzle 22|9x9
+G|SPAN#AND#
+G|COLA#SERA
+G|ALLY#ICON
+G|TOO#ADEPT
+G|##WAGES##
+G|ERASE#SAT
+G|LENS#PALE
+G|MACE#IRON
+G|#LET#EYED
+A|1|Bridge length
+A|5|"Rock ___ roll"
+A|8|Fizzy soft drink
+A|9|Vaccine fluids
+A|11|Wartime partner
+A|12|Desktop symbol
+A|13|Also
+A|14|Highly skilled
+A|15|Hourly pay
+A|17|Wipe out
+A|19|Took a seat
+A|22|Camera part
+A|23|Wan
+A|24|Medieval club
+A|25|Press clothes
+A|26|"___ It Be"
+A|27|Looked over
+D|1|"Shoo!"
+D|2|Sport on horseback
+D|3|Kid's weekly pay
+D|4|Opposite of yea
+D|5|Stage whisper
+D|6|Essential
+D|7|Bead of rain
+D|10|Picnic pest
+D|14|Bronze or Iron, e.g.
+D|16|Valuable resource
+D|17|Shade tree
+D|18|Genuine
+D|20|Sunburn soother
+D|21|Look after
+D|23|Apple ___
+
+P|Puzzle 23|9x9
+G|#THE#OVAL
+G|SEEN#AERO
+G|HEAT#KNIT
+G|ENDED#GAS
+G|##PROBE##
+G|ASH#GLASS
+G|LOOP#UNTO
+G|SANE#SCAN
+G|OPEN#HER#
+A|1|"___ Great Gatsby"
+A|4|Egg shape
+A|8|Spotted
+A|9|Prefix with space or dynamics
+A|10|Summer swelter
+A|11|Make a scarf, maybe
+A|12|Wrapped up
+A|14|Fuel
+A|15|Investigate
+A|17|Fireplace residue
+A|19|Window material
+A|22|Roller coaster feature
+A|24|"Do ___ others ..."
+A|25|Of sound mind
+A|26|Look over quickly
+A|27|"___ sesame!"
+A|28|"___ Majesty"
+D|1|Adolescent
+D|2|Personal listening device
+D|3|Come in
+D|4|Acorn source
+D|5|Revenge
+D|6|Opera solo
+D|7|Heaps
+D|8|"___ Loves You" (Beatles hit)
+D|13|Man's best friend
+D|16|Turn red
+D|17|In addition
+D|18|Bath bar
+D|20|Shooting ___
+D|21|Junior, often
+D|23|Pig's home
+
+P|Puzzle 24|9x9
+G|STUD##THE
+G|CANOE#RAY
+G|ALLEVIATE
+G|TEE#END##
+G|#SAW#NIB#
+G|##SEA#TAM
+G|OTHERWISE
+G|FOE#CHOIR
+G|FED##ONCE
+A|1|Earring type
+A|5|"___ Great Gatsby"
+A|8|Paddled boat
+A|10|Sunbeam
+A|11|Ease, as pain
+A|13|Driver's seat?
+A|14|Finish
+A|15|Carpenter's tool
+A|17|Pen point
+A|19|Ocean
+A|21|Scottish cap
+A|23|Or else
+A|26|Enemy
+A|27|Church singers
+A|28|Gave dinner to
+A|29|"___ upon a time..."
+D|1|"Shoo!"
+D|2|Stories
+D|3|Let loose
+D|4|"___, a deer, a female deer"
+D|5|Custom
+D|6|Fedora, e.g.
+D|7|Bird's-___ view
+D|9|Night before
+D|12|Roadside lodging
+D|16|Tiny
+D|18|Fundamental
+D|20|Rainbow shape
+D|22|No more than
+D|23|Day ___
+D|24|Little piggy?
+D|25|"___'s on First?"
+
+P|Puzzle 25|9x9
+G|#THE##OWN
+G|SHEAR#PIE
+G|PERTINENT
+G|IRE#PAR##
+G|NEAT#PACT
+G|##FEE#TOE
+G|DETERMINE
+G|ARE#RAVEN
+G|BAR##YES#
+A|1|"___ Great Gatsby"
+A|4|Possess
+A|7|Clip, as sheep
+A|9|Apple ___
+A|10|Relevant
+A|12|Anger
+A|13|Up to ___
+A|14|Tidy
+A|16|Treaty
+A|19|Service charge
+A|21|Little piggy?
+A|22|Figure out
+A|25|"You ___ my sunshine"
+A|26|Poe's bird
+A|27|Candy ___
+A|28|"Okay"
+D|1|Over yonder
+D|2|Life after death
+D|3|Dine
+D|4|Secret agent
+D|5|Victory
+D|6|Tennis court divider
+D|7|Twirl
+D|8|Tear
+D|11|Short snooze
+D|15|Driver's seat?
+D|17|Ice cream holders
+D|18|Adolescent
+D|20|Make a mistake
+D|22|Small amount
+D|23|Historical period
+D|24|"___ I help you?"
+
+P|Puzzle 26|9x9
+G|#THE#HASH
+G|SOON#ECHO
+G|POSTERIOR
+G|ALTER#DEN
+G|###RAN###
+G|SAG#SUTRA
+G|CRITERION
+G|AERO#SLOT
+G|MALE#ELF#
+A|1|"___ Great Gatsby"
+A|4|Corned beef ___
+A|8|Before long
+A|9|Repeat performer?
+A|10|Rear end
+A|12|Hem or take in
+A|13|Lion's home
+A|14|Sprinted
+A|16|Droop
+A|19|Buddhist scripture
+A|23|Standard for judging
+A|25|Prefix with space or dynamics
+A|26|Coin opening
+A|27|Buck or bull
+A|28|Santa's helper
+D|1|Hammer or wrench
+D|2|Party giver
+D|3|Come in
+D|4|"___ Majesty"
+D|5|Lemon juice, chemically
+D|6|Sole holder?
+D|7|Toot one's own ___
+D|8|Facial site?
+D|11|Wipe out
+D|15|Hospital worker
+D|16|Con game
+D|17|Square footage
+D|18|Young lady
+D|20|Cash drawer
+D|21|House top
+D|22|Picnic pest
+D|24|Little piggy?
+
+P|Puzzle 27|9x9
+G|BATCH#WAS
+G|AGILE#ELK
+G|GENERALLY
+G|###MORSE#
+G|#AWE#SHY#
+G|#RINSE###
+G|FORTUNATE
+G|USE#RADAR
+G|RED#FLORA
+A|1|Cookie sheet's worth
+A|6|Existed
+A|9|Nimble
+A|10|Large antlered beast
+A|11|As a rule
+A|13|___ code
+A|14|Wonder
+A|16|Bashful
+A|17|Wash off
+A|19|Lucky
+A|23|Employ
+A|24|Speed trap device
+A|25|Cherry color
+A|26|Plant life
+D|1|Grocery checkout request
+D|2|Bronze or Iron, e.g.
+D|3|Can metal
+D|4|Mild, as weather
+D|5|Sandwich or savior
+D|6|From Cardiff
+D|7|Bowling venue
+D|8|Where clouds float
+D|12|Stockpile of weapons
+D|14|Got out of bed
+D|15|Jittery, as from coffee
+D|18|Channel-hop
+D|19|Mink coat material
+D|20|Much ___ About Nothing
+D|21|Road goo
+D|22|Historical period
+
+P|Puzzle 28|9x9
+G|#TREE#THE
+G|AHEAD#RAY
+G|PESTICIDE
+G|EMU#TAM##
+G|#ELF#PEN#
+G|##TOW#SEA
+G|CHARACTER
+G|RUN#SUEDE
+G|YET#HERS#
+A|1|Family diagram?
+A|5|"___ Great Gatsby"
+A|8|In the lead
+A|9|Sunbeam
+A|10|Bug spray
+A|12|Flightless bird
+A|13|Scottish cap
+A|14|Santa's helper
+A|16|Pig's home
+A|18|Haul
+A|20|Ocean
+A|22|Role in a play
+A|25|Home ___
+A|26|"Blue ___ Shoes"
+A|27|Still
+A|28|Not his
+D|1|Party motif
+D|2|Following as a consequence
+D|3|Dine
+D|4|Revise
+D|5|Pregnancy stage
+D|6|Owned
+D|7|Bird's-___ view
+D|8|Mimic
+D|11|Bottle top
+D|15|"___ Whom the Bell Tolls"
+D|17|Necessities
+D|19|Launder
+D|21|"You ___ my sunshine"
+D|22|Weep
+D|23|Shade
+D|24|Actor's prompt
+
+P|Puzzle 29|9x9
+G|THE##HERE
+G|OIL#FADED
+G|OPERATING
+G|##VAN#TEE
+G|#MAP#NOW#
+G|POT#FOR##
+G|ANIMATION
+G|STOUT#AWE
+G|SEND##LET
+A|1|"___ Great Gatsby"
+A|4|Present
+A|8|Crude stuff
+A|9|Grew dim
+A|10|___ room
+A|12|Minibus
+A|13|Driver's seat?
+A|14|Road atlas page
+A|15|Right away
+A|16|Soup kettle
+A|17|"___ Whom the Bell Tolls"
+A|18|Cartoon art
+A|22|Sturdy
+A|23|Wonder
+A|24|Mail
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Height above sea level
+D|4|Fedora, e.g.
+D|5|Opinion page piece
+D|6|Extend, as a lease
+D|7|Brink
+D|9|Cool supporter?
+D|11|Knock on the door
+D|14|Three-card ___
+D|15|"To be or ___ to be"
+D|16|Mountain route
+D|17|Plump
+D|19|Pig's wallow
+D|20|Be in debt
+D|21|Tennis court divider
+
+P|Puzzle 30|9x9
+G|THE##HERE
+G|OIL#FADED
+G|OPERATING
+G|##VAN#TEE
+G|#MAY#NOW#
+G|POT#FOR##
+G|ANIMATION
+G|STOUT#AWE
+G|SEND##LET
+A|1|"___ Great Gatsby"
+A|4|Present
+A|8|Crude stuff
+A|9|Grew dim
+A|10|___ room
+A|12|Minibus
+A|13|Driver's seat?
+A|14|"___ I help you?"
+A|15|Right away
+A|16|Soup kettle
+A|17|"___ Whom the Bell Tolls"
+A|18|Cartoon art
+A|22|Sturdy
+A|23|Wonder
+A|24|Mail
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Height above sea level
+D|4|Fedora, e.g.
+D|5|Opinion page piece
+D|6|Extend, as a lease
+D|7|Brink
+D|9|Cool supporter?
+D|11|Sunbeam
+D|14|Three-card ___
+D|15|"To be or ___ to be"
+D|16|Mountain route
+D|17|Plump
+D|19|Pig's wallow
+D|20|Be in debt
+D|21|Tennis court divider
+
+P|Puzzle 31|9x9
+G|THE##CASH
+G|WING#ALTO
+G|OPAL#BURR
+G|##CUE#MUD
+G|SATELLITE
+G|HUM#MAN##
+G|IDEA#VIEW
+G|RING#AURA
+G|TOTE##MAY
+A|1|"___ Great Gatsby"
+A|4|Bills and coins
+A|8|Bird's flapper
+A|10|Choir voice below soprano
+A|11|October birthstone
+A|12|Prickly seed case
+A|13|Actor's prompt
+A|15|Pig's wallow
+A|16|Moon, to a planet
+A|19|Sing with closed lips
+A|20|Checkers piece
+A|21|Brainstorm
+A|23|Scenic vista
+A|26|Boxer's arena?
+A|27|Distinctive glow
+A|28|Carry
+A|29|"___ I help you?"
+D|1|Pair
+D|2|Trendy
+D|3|Passing of a law
+D|4|Taxi
+D|5|Foil metal, to a Brit
+D|6|Swagger
+D|7|Swarm
+D|9|Craft adhesive
+D|14|Shade tree
+D|16|Button-down, for one
+D|17|Sound portion of a broadcast
+D|18|Volcanic flow
+D|22|Bronze or Iron, e.g.
+D|24|Historical period
+D|25|Route
+
+P|Puzzle 32|9x9
+G|#THE#TART
+G|ARIA#IDEA
+G|RUST#EVEN
+G|METER#ELK
+G|##ONION##
+G|CAR#PATCH
+G|ARID#SURE
+G|LEAR#IRON
+G|MANY#SEW#
+A|1|"___ Great Gatsby"
+A|4|Sour
+A|8|Opera solo
+A|9|Brainstorm
+A|10|Iron oxide
+A|11|Level
+A|12|Parking spot device
+A|14|Large antlered beast
+A|15|Bulb that may make you cry
+A|17|Sedan or coupe
+A|19|Quilt square
+A|22|Like a desert
+A|24|Certain
+A|25|Shakespeare's tragic king
+A|26|Press clothes
+A|27|Numerous
+A|28|Hem, say
+D|1|Accurate
+D|2|Chronicler of the past
+D|3|Consumed
+D|4|Even score
+D|5|Daring journey
+D|6|Fishing rod attachment
+D|7|Fish home
+D|8|Limb with an elbow
+D|13|Tear
+D|16|Desert watering hole
+D|17|Serene
+D|18|Square footage
+D|20|Black bird
+D|21|Egg layer
+D|23|Like a desert
+
+P|Puzzle 33|9x9
+G|THE##END#
+G|HAD#DREAD
+G|ITINERARY
+G|SETUP#TEE
+G|###TOP###
+G|OPT#SEDAN
+G|FURNITURE
+G|FLEET#SEA
+G|#LET##TAR
+A|1|"___ Great Gatsby"
+A|4|Finish
+A|7|Owned
+A|8|Fear greatly
+A|10|Trip plan
+A|12|Frame job
+A|13|Driver's seat?
+A|14|Spinning toy
+A|16|Choose
+A|19|Four-door car
+A|23|Sofas and chairs
+A|25|Navy group
+A|26|Ocean
+A|27|"___ It Be"
+A|28|Road goo
+D|1|___ Old House
+D|2|Loathe
+D|3|Revise
+D|4|Make a mistake
+D|5|Tidy
+D|6|Truth or ___
+D|8|Bank transaction
+D|9|Hair color product
+D|11|Acorn or pecan
+D|15|Cat or dog
+D|16|Day ___
+D|17|Influence
+D|18|Family diagram?
+D|20|Bunnies under the bed?
+D|21|Square footage
+D|22|Close by
+D|24|Tennis court divider
+
+P|Puzzle 34|9x9
+G|FOR##IBIS
+G|EVIL#NONE
+G|DESIGNATE
+G|#REAL#TON
+G|###RAM###
+G|GAS#SORT#
+G|RECESSION
+G|ORAL#TORE
+G|WORM##TOW
+A|1|"___ Whom the Bell Tolls"
+A|4|Wading bird of the Nile
+A|8|Wicked
+A|10|Not a one
+A|11|Appoint
+A|13|Genuine
+A|14|Heavy weight
+A|15|Male sheep
+A|17|Fuel
+A|20|Classify
+A|23|Economic downturn
+A|26|Spoken
+A|27|Ripped
+A|28|Early bird's prize
+A|29|Haul
+D|1|Gave dinner to
+D|2|Finished
+D|3|Get up
+D|4|Roadside lodging
+D|5|Rowboat or canoe
+D|6|Really enjoying
+D|7|Spotted
+D|9|Pinocchio, notably
+D|12|Window material
+D|16|Majority
+D|17|Sprout
+D|18|Prefix with space or dynamics
+D|19|Lasting mark
+D|21|Hilarious person
+D|22|Bull in a bullring
+D|24|Shade tree
+D|25|Fresh
+
+P|Puzzle 35|9x9
+G|#THE#RED#
+G|AREA#EVIL
+G|DIRT#AERO
+G|DOE#SCREW
+G|##UNITY##
+G|OWNER#BUS
+G|RODE#TORE
+G|BRED#EDGE
+G|#DRY#EYE#
+A|1|"___ Great Gatsby"
+A|4|Cherry color
+A|7|Square footage
+A|8|Wicked
+A|10|Garden soil
+A|11|Prefix with space or dynamics
+A|12|"___, a deer, a female deer"
+A|13|Hardware store item
+A|14|Togetherness
+A|16|Title holder?
+A|18|School ride
+A|21|Took the bus
+A|22|Ripped
+A|23|Raised, as livestock
+A|24|Brink
+A|25|Like a desert
+A|26|Bird's-___ view
+D|1|Group of three
+D|2|Below, in a contract
+D|3|Dine
+D|4|Respond
+D|5|One and all
+D|6|Desperate
+D|7|Tack on
+D|9|Like a limbo bar
+D|13|Knight's title
+D|15|Poor
+D|16|Sphere
+D|17|Dictionary entry
+D|19|Strong desire
+D|20|Look at
+D|22|Driver's seat?
+
+P|Puzzle 36|9x9
+G|THE###BUT
+G|WOVEN#ASH
+G|OPERA#SUE
+G|###APPEAR
+G|MISS#ISLE
+G|ADHERE###
+G|TEA#OCEAN
+G|TAR#BELLE
+G|ELK###FEW
+A|1|"___ Great Gatsby"
+A|4|However
+A|7|Like a basket
+A|10|Fireplace residue
+A|11|Carmen or Aida
+A|12|Take to court
+A|13|Show up
+A|15|Fail to hit
+A|18|Key, e.g.
+A|19|Stick fast
+A|21|___ party
+A|22|Atlantic or Pacific
+A|26|Road goo
+A|27|Ball's star
+A|28|Large antlered beast
+A|29|Not many
+D|1|Pair
+D|2|Bunny's movement
+D|3|Night before
+D|4|Diamond corners
+D|5|Customary
+D|6|Over yonder
+D|8|Wipe out
+D|9|Short snooze
+D|14|___ of cake
+D|15|Not glossy
+D|16|Perfect
+D|17|Card ___
+D|20|Hold up
+D|23|Santa's helper
+D|24|Pub pour
+D|25|Fresh
+
+P|Puzzle 37|9x9
+G|ICED##ALL
+G|TALES#SEA
+G|SPICE#SAW
+G|##METRIC#
+G|#PIN#ASH#
+G|#INTENT##
+G|TEA#AGING
+G|ACT#REVUE
+G|BEE##DENT
+A|1|Like summer tea
+A|5|Every last one
+A|8|Stories
+A|10|Ocean
+A|11|Cinnamon or nutmeg
+A|12|Carpenter's tool
+A|13|Like the kilogram
+A|15|Bowling target
+A|16|Fireplace residue
+A|17|Purpose
+A|19|___ party
+A|20|Getting on in years
+A|23|Play part
+A|24|Song-and-dance show
+A|25|Spelling ___
+A|26|Fender bender result
+D|1|___ a Wonderful Life
+D|2|Bottle top
+D|3|Get rid of
+D|4|Respectable
+D|5|Helpful, as some devices for the disabled
+D|6|Drain away, as nutrients from soil
+D|7|Legislation
+D|9|Tennis match unit
+D|14|Varied
+D|15|___ of cake
+D|18|Corn unit
+D|19|Bar bill
+D|21|Convent dweller
+D|22|Receive
+
+P|Puzzle 38|9x9
+G|#THE##TOP
+G|SHELL#ERA
+G|PERFORMER
+G|ARE#TAP##
+G|#EAT#YES#
+G|##FOE#RAW
+G|AFTERMATH
+G|SEE#RATIO
+G|HER##YEN#
+A|1|"___ Great Gatsby"
+A|4|Spinning toy
+A|7|Turtle's home
+A|9|Historical period
+A|10|Juggler or singer
+A|12|"You ___ my sunshine"
+A|13|Faucet
+A|14|Dine
+A|16|"Okay"
+A|18|Enemy
+A|20|Uncooked
+A|22|Period following a disaster
+A|25|Look at
+A|26|Pi, for one
+A|27|"___ Majesty"
+A|28|Craving
+D|1|Over yonder
+D|2|Life after death
+D|3|Santa's helper
+D|4|Moderate
+D|5|Mined rock
+D|6|Up to ___
+D|7|Facial site?
+D|8|Parking area
+D|11|Sunbeam
+D|15|Little piggy?
+D|17|Shiny fabric
+D|19|Make a mistake
+D|21|"___'s on First?"
+D|22|Fireplace residue
+D|23|Service charge
+D|24|"___ I help you?"
+
+P|Puzzle 39|9x9
+G|THE##TEAR
+G|WAX#PARRY
+G|ORIGINATE
+G|#SLANG###
+G|#HER#END#
+G|###MANOR#
+G|POTENTIAL
+G|IRONY#SKI
+G|TENT##YET
+A|1|"___ Great Gatsby"
+A|4|Rip
+A|8|Candle material
+A|9|Fend off, as a sword thrust
+A|10|Start out
+A|12|Street talk
+A|13|"___ Majesty"
+A|14|Finish
+A|17|Country estate
+A|19|Untapped ability
+A|23|Sarcasm's cousin
+A|24|Hit the slopes
+A|25|Campsite shelter
+A|26|Still
+D|1|Pair
+D|2|Severe
+D|3|Banish
+D|4|Off-topic digression
+D|5|Historical period
+D|6|Museum display
+D|7|Bread for a Reuben
+D|9|Bowling target
+D|11|Article of clothing
+D|15|Loud and rowdy
+D|16|Male duck
+D|18|"___ questions?"
+D|19|Peach center
+D|20|Mined rock
+D|21|Heavy weight
+D|22|Ablaze
+
+P|Puzzle 40|9x9
+G|THE##GEL#
+G|OIL#MEDIA
+G|OPERATING
+G|##VAN#TEE
+G|#HAM#SON#
+G|WET#HER##
+G|ANIMATION
+G|SCOUT#AWE
+G|#END##LET
+A|1|"___ Great Gatsby"
+A|4|Hair-styling goo
+A|7|Crude stuff
+A|8|Press and TV, collectively
+A|10|___ room
+A|12|Minibus
+A|13|Driver's seat?
+A|14|Scene stealer
+A|15|Junior, often
+A|16|Soggy
+A|17|"___ Majesty"
+A|18|Cartoon art
+A|22|Talent seeker
+A|23|Wonder
+A|24|Finish
+A|25|"___ It Be"
+D|1|Also
+D|2|Trendy
+D|3|Height above sea level
+D|4|Receive
+D|5|Opinion page piece
+D|6|Bed sheets, collectively
+D|8|Checkers piece
+D|9|Bronze or Iron, e.g.
+D|11|Male sheep
+D|14|Therefore
+D|15|Tennis match unit
+D|16|Existed
+D|17|Fedora, e.g.
+D|19|Pig's wallow
+D|20|Be in debt
+D|21|Tennis court divider
+
+P|Puzzle 41|9x9
+G|#THE##OWN
+G|AWARE#PIE
+G|REPAYMENT
+G|TAP#EAR##
+G|#KEY#DAM#
+G|##NEW#TOO
+G|IMITATION
+G|RUN#SENSE
+G|EGG##AGE#
+A|1|"___ Great Gatsby"
+A|4|Possess
+A|7|In the know
+A|9|Apple ___
+A|10|Settling a loan
+A|12|Faucet
+A|13|Corn unit
+A|14|___ lime pie
+A|16|Beaver's construction
+A|18|Fresh
+A|20|Also
+A|22|Sincerest form of flattery
+A|25|Home ___
+A|26|Touch or taste
+A|27|Easter ___ hunt
+A|28|Bronze or Iron, e.g.
+D|1|Fine-tune
+D|2|Event
+D|3|Historical period
+D|4|___ room
+D|5|Victory
+D|6|Tennis court divider
+D|7|Museum display
+D|8|Bird's-___ view
+D|11|Angry
+D|15|Still
+D|17|Antlered animal of the North Woods
+D|19|Existed
+D|21|Single
+D|22|Anger
+D|23|Coffee holder
+D|24|___ party
+
+P|Puzzle 42|9x9
+G|THE##WEST
+G|WANT#AXLE
+G|ONCE#SPAN
+G|#DOES#APT
+G|##UNION##
+G|FAR#RUSH#
+G|LIAR#RIOT
+G|EDGE#SOLO
+G|WEED##NEW
+A|1|"___ Great Gatsby"
+A|4|Where the sun sets
+A|8|Desire
+A|10|Wheel rod
+A|11|"___ upon a time..."
+A|12|Bridge length
+A|13|Bucks' mates
+A|15|Fitting
+A|16|Workers' group
+A|18|Distant
+A|20|Hurry
+A|22|Pinocchio, notably
+A|24|Hilarious person
+A|26|Brink
+A|27|Unaccompanied
+A|28|Garden pest
+A|29|Fresh
+D|1|Pair
+D|2|Lend a ___
+D|3|Cheer on
+D|4|Existed
+D|5|Growth
+D|6|___ on the wrist
+D|7|Campsite shelter
+D|9|Adolescent
+D|14|Knight's title
+D|17|"The pleasure is all ___"
+D|18|Took wing
+D|19|Staff assistant
+D|21|Golf course target
+D|23|Cherry color
+D|25|Haul
+
+P|Puzzle 43|11x11
+G|#BUST##NEW#
+G|SONAR#NAVAL
+G|PARTICIPATE
+G|ARE#OUT#PET
+G|#DAD#ERROR#
+G|##LIP#OUR##
+G|#SIDED#GAS#
+G|BUS#RAM#TWO
+G|ATTRIBUTION
+G|TRIAL#SHORE
+G|#ACT##TEND#
+A|1|Head of sculpture?
+A|5|Fresh
+A|8|Sub's detector
+A|9|___ Academy (Annapolis school)
+A|11|Take part
+A|13|"You ___ my sunshine"
+A|14|Not in
+A|15|Cat or dog
+A|16|Pop
+A|18|Typo, e.g.
+A|20|Mouth edge
+A|22|"___ Town" (Wilder play)
+A|23|Teamed up (with)
+A|25|Fuel
+A|27|School ride
+A|28|Male sheep
+A|30|Pair
+A|32|Credit for a quote
+A|35|Court case
+A|36|Beach
+A|37|Play part
+A|38|Look after
+D|1|Get on, as a train
+D|2|Impractical
+D|3|Took a seat
+D|4|Group of three
+D|5|Short snooze
+D|6|Puddle's vanishing act?
+D|7|Liquid asset?
+D|8|Facial site?
+D|9|Explosive liquid, informally
+D|10|"___ It Be"
+D|12|Actor's prompt
+D|17|Carried out
+D|19|Floor covering
+D|21|Danger
+D|23|Buddhist scripture
+D|24|Small amount
+D|26|Knight's weapon
+D|27|Slugger's stick
+D|29|Have to
+D|31|Single
+D|33|Snitch
+D|34|"___ Great Gatsby"
+
+P|Puzzle 44|11x11
+G|GRASP###THE
+G|YORKER#WREN
+G|MARINE#HARD
+G|#DAD#GOOD##
+G|OWN#NUN#ICE
+G|LAG#ALL#TOY
+G|DYE#MAY#IRE
+G|##MEET#TOO#
+G|ITEM#OPENLY
+G|MENU#RESALE
+G|PET###ATLAS
+A|1|Grip
+A|6|"___ Great Gatsby"
+A|9|New ___ (Big Apple native)
+A|11|Small songbird
+A|12|Of the sea
+A|13|Tough
+A|14|Pop
+A|15|"___ morning!"
+A|17|Possess
+A|18|Convent dweller
+A|19|Rink surface
+A|22|Fall behind
+A|23|Every last one
+A|24|Doll or yo-yo
+A|25|Hair color product
+A|26|"___ I help you?"
+A|27|Anger
+A|28|Track event
+A|30|Also
+A|31|Thing on a list
+A|33|In plain sight
+A|36|Diner's list
+A|37|___ value
+A|38|Cat or dog
+A|39|Book of maps
+D|1|Workout spot
+D|2|Street surface
+D|3|Florist's creation
+D|4|Slide on ice
+D|5|Pig's home
+D|6|Customary
+D|7|"___ Majesty"
+D|8|Finish
+D|10|Scuba diver's air valve
+D|11|"___'s on First?"
+D|16|Sole
+D|17|Aged
+D|18|John or Jane, e.g.
+D|20|Flower's petals, collectively
+D|21|Bird's-___ view
+D|29|Flightless bird
+D|30|Exam
+D|31|Little rascal
+D|32|Driver's seat?
+D|34|Pod resident
+D|35|"Okay"
+
+P|Puzzle 45|11x11
+G|##THE##TAM#
+G|OCEAN#FATAL
+G|FUNDS#EXTRA
+G|FED#USE#AID
+G|###ARE#TINY
+G|#VALENTINE#
+G|GIRL#SEE###
+G|ERR#HEN#ITS
+G|AGILE#DECAL
+G|RIVER#EVERY
+G|#NET##RED##
+A|1|"___ Great Gatsby"
+A|4|Scottish cap
+A|7|Atlantic or Pacific
+A|9|Deadly
+A|11|Money on hand
+A|12|Movie background player
+A|13|Gave dinner to
+A|14|Employ
+A|16|First ___ kit
+A|17|"You ___ my sunshine"
+A|18|Teeny
+A|19|February card
+A|22|Young lady
+A|23|Look at
+A|24|Make a mistake
+A|25|Egg layer
+A|26|___ a Wonderful Life
+A|29|Nimble
+A|31|Stick-on design
+A|33|Mississippi or Nile
+A|34|Each
+A|35|Tennis court divider
+A|36|Cherry color
+D|1|Look after
+D|2|Owned
+D|3|Make certain
+D|4|April levy
+D|5|Achieve
+D|6|Of the sea
+D|7|Day ___
+D|8|Actor's prompt
+D|9|Service charge
+D|10|___ Liberty
+D|15|Touch or taste
+D|17|Every last one
+D|18|Even score
+D|19|Extra ___ olive oil
+D|20|Show up
+D|21|Legal ___
+D|22|Equipment
+D|25|"___ Majesty"
+D|26|Like summer tea
+D|27|Road goo
+D|28|Foxy
+D|30|"___ It Be"
+D|32|Night before
+
+P|Puzzle 46|11x11
+G|CAN##LAY###
+G|ALAS#EXEMPT
+G|RATE#VENEER
+G|PRINCE##DAY
+G|#MODAL#FIR#
+G|##NET#WET##
+G|#FAR#SATAN#
+G|ALL##CRITIC
+G|DELETE#SITE
+G|OXYGEN#HORN
+G|###GET##NOT
+A|1|Kick the ___ down the road
+A|4|Put down
+A|7|"Woe is me!"
+A|9|Free from duty
+A|13|Speed
+A|14|Thin wood layer
+A|15|Royal heir
+A|17|Seize the ___
+A|18|___ verb (can or must)
+A|19|Christmas tree choice
+A|20|Tennis court divider
+A|21|Soggy
+A|22|Distant
+A|23|Prince of Darkness
+A|25|Every last one
+A|26|Movie reviewer
+A|28|Erase
+A|31|Building location
+A|32|What we breathe in
+A|33|Toot one's own ___
+A|34|Receive
+A|35|"To be or ___ to be"
+D|1|Pond fish
+D|2|Wake-up call?
+D|3|From coast to coast
+D|4|Carpenter's tool
+D|5|Lumberjack's tool
+D|6|Craving
+D|8|Return address name
+D|10|Quiet practice on a yoga mat
+D|11|Bartlett or Bosc
+D|12|Give it a shot
+D|16|Mouser
+D|19|Obsessive fixation
+D|21|"___ and Peace"
+D|22|Show off a bicep
+D|23|Perfume
+D|24|Explosive liquid, informally
+D|25|Much ___ About Nothing
+D|27|Small change?
+D|29|Easter ___ hunt
+D|30|Driver's seat?
+
+P|Puzzle 47|11x11
+G|THE#ERA#MAD
+G|OUR#VICTORY
+G|PERSISTENCE
+G|###ELK#ASH#
+G|CARE####TIP
+G|ALE#####EVE
+G|TAG####AREA
+G|#MUD#OWL###
+G|RELIABILITY
+G|ADAPTER#LIE
+G|WAR#EYE#LET
+A|1|"___ Great Gatsby"
+A|4|Historical period
+A|7|Angry
+A|10|"___ Town" (Wilder play)
+A|11|Win
+A|13|Stick-to-itiveness
+A|15|Large antlered beast
+A|16|Fireplace residue
+A|17|Tender loving ___
+A|20|Advice for the waiter?
+A|22|Pub pour
+A|23|Night before
+A|24|Playground game
+A|25|Square footage
+A|26|Pig's wallow
+A|28|Night hooter
+A|30|Dependability
+A|35|Travel plug converter
+A|36|Fib
+A|37|"___ and Peace"
+A|38|Bird's-___ view
+A|39|"___ It Be"
+D|1|Spinning toy
+D|2|Shade
+D|3|Make a mistake
+D|4|Wicked
+D|5|Take a chance on
+D|6|Play part
+D|7|Creature under the bed?
+D|8|Store of old records
+D|9|Hair color product
+D|12|___ party
+D|14|Look at
+D|17|Mouser
+D|18|County east of San Francisco
+D|19|Diner's frequent customer
+D|21|Pod resident
+D|25|Every last one
+D|27|Brief swim
+D|28|Follow orders
+D|29|Electrical cable
+D|30|Uncooked
+D|31|Had dinner
+D|32|Under the weather
+D|33|Even score
+D|34|Still
+
+P|Puzzle 48|11x11
+G|#AND##FEAR#
+G|#FEE#HORROR
+G|#FAN#ORACLE
+G|CARTON#SHED
+G|OIL#VOTE###
+G|DRY#ERA#BIT
+G|###ORAL#ONE
+G|ODOR#BLONDE
+G|FUNGAL#USE#
+G|FACADE#CAN#
+G|#LEND##HIT#
+A|1|"Rock ___ roll"
+A|4|Dread
+A|8|Service charge
+A|9|Scary movie genre
+A|11|Cool supporter?
+A|12|Delphi seer
+A|13|Milk container
+A|15|Lose, as fur
+A|16|Crude stuff
+A|17|Cast a ballot
+A|19|Like a desert
+A|20|Historical period
+A|21|Small piece
+A|24|Spoken
+A|25|Single
+A|26|Smell
+A|29|Fair-haired woman
+A|31|Like mushrooms
+A|33|Employ
+A|34|Building front
+A|35|Kick the ___ down the road
+A|36|Loan
+A|37|Smash ___
+D|1|Event or occasion
+D|2|Almost
+D|3|Fender bender result
+D|4|"___ Whom the Bell Tolls"
+D|5|Wipe out
+D|6|St. Louis landmark
+D|7|Part in a play
+D|9|Upright
+D|10|Cherry color
+D|13|Fish-and-chips fish
+D|14|Finished
+D|18|___ order
+D|21|Miniature potted tree
+D|22|Start a paragraph
+D|23|Driver's seat?
+D|24|Heart or liver
+D|26|Day ___
+D|27|Twofold
+D|28|"___ upon a time..."
+D|30|"That hurt!"
+D|32|Tack on

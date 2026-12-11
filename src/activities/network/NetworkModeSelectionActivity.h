@@ -39,6 +39,7 @@ class NetworkModeSelectionActivity final : public UiListActivity {
   void activateIndex(int index) override;
   void onBackButton() override { onCancel(); }
   const char* headerTitle() const override;
+  bool cfRowOpens(int) const override { return true; }
 
   // Row storage: built once in the constructor instead of every buildScreen()
   // call, into fixed-capacity storage that avoids any heap allocation for the

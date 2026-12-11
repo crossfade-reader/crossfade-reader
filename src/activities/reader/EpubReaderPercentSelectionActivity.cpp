@@ -172,6 +172,7 @@ void EpubReaderPercentSelectionActivity::buildPercentScreen(UiScreen& screen) {
   spec.chromeAction = ACTION_CHROME;
   spec.hintLine1 = hint1;
   spec.hintLine2 = hint2;
+  spec.okLabel = tr(STR_CF_RS_GO);
   buildSliderDialogScreen(screen, uiTarget, mappedInput, spec);
 }
 

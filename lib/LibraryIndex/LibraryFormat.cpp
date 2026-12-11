@@ -18,6 +18,8 @@ const char* clixValidityName(const ClixValidity v) {
       return "book count out of range";
     case ClixValidity::SectionsInconsistent:
       return "section offsets inconsistent";
+    case ClixValidity::StaleFilterVersion:
+      return "stale filter version";
   }
   return "unknown";
 }

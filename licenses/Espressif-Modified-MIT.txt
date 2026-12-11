@@ -1,0 +1,53 @@
+Espressif esp_audio_codec notices (CrossFade audio, AAC decoding)
+
+A CrossFade build made with CROSSFADE_AAC=1 (the default) links Espressif's esp_audio_codec library.
+The library is not in this repository. The build downloads release 2.6.2 from the ESP Component Registry,
+checks its SHA-256 and links the prebuilt ESP32-S3 archive (lib/AudioCore/aac_switch.py).
+It is distributed by Espressif in binary form only, and its licence allows use with Espressif products only.
+A build with CROSSFADE_AAC=0 contains none of it.
+
+========================================================================
+esp_audio_codec 2.6.2, LICENSE
+Source: https://github.com/espressif/esp-adf-libs/tree/f9110cbb471b4017b0faf9bd48fcac84c61ecb6d/esp_audio_codec
+========================================================================
+
+Espressif Modified MIT License
+
+Copyright (c) 2025 Espressif Systems (Shanghai) CO., LTD
+
+Permission is hereby granted for use EXCLUSIVELY with Espressif Systems products.
+This includes the right to use, copy, modify, merge, publish, distribute, and sublicense
+the Software, subject to the following conditions:
+
+1. This Software MUST BE USED IN CONJUNCTION WITH ESPRESSIF SYSTEMS PRODUCTS.
+2. The above copyright notice and this permission notice shall be included in all copies
+or substantial portions of the Software.
+3. Redistribution of the Software in source or binary form FOR USE WITH NON-ESPRESSIF PRODUCTS
+is strictly prohibited.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+SPDX-License-Identifier: LicenseRef-Espressif-Modified-MIT
+
+========================================================================
+Third-party code inside the library
+Source: https://docs.espressif.com/projects/esp-adf/en/latest/COPYRIGHT.html (read 2026-12-01)
+========================================================================
+
+Espressif lists the third-party code in its audio libraries on the page above. CrossFade links only the
+AAC decoder objects of the library, for which the page says:
+
+  aac library is Copyright (c) 2005-2008, The Android Open Source Project, and is licensed under the
+  Apache License Version 2.0.
+
+The Apache License 2.0 text is in licenses/Apache-2.0.txt.
+
+The same page lists these for other codecs in the library archive, none of which CrossFade calls or links:
+mp3 (The Android Open Source Project, Apache-2.0), amr (Martin Storsjo, Apache-2.0), opus (Xiph.Org and
+others, 3-clause BSD), flac (Xiph.Org Foundation, Xiph.Org BSD-like), vorbis (Xiph.org Foundation,
+3-clause BSD), aac-enc (VisualOn, Apache-2.0), adpcm (aikiriao), alac (Apple, Apache-2.0).

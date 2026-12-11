@@ -1,5 +1,10 @@
 #include "KOReaderAuthActivity.h"
 
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
+
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -62,6 +67,9 @@ void KOReaderAuthActivity::onEnter() {
     return;
   }
 
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::KOReaderSettings);  // CrossFade 6o: where a restart for Wi-Fi comes back to
+#endif
   // Launch WiFi selection
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });

@@ -1,3 +1,5 @@
+#include "network/WifiHostname.h"
+#include "network/WifiStart.h"
 #include "WifiSelectionActivity.h"
 
 #include <GfxRenderer.h>
@@ -12,10 +14,18 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SilentRestart.h"
 #include "WifiCredentialStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#if CROSSFADE_AUDIO
+#include "leaudio/LeAudioRadio.h"
+#endif
+#endif
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -24,6 +34,7 @@ namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 constexpr fui::ActionId ACTION_SCAN = 2;
 constexpr fui::ActionId ACTION_PROMPT = 3;
+constexpr fui::ActionId ACTION_CF_PAGE = 4;  // the CrossFade look's "Next page"
 }  // namespace
 
 WifiSelectionActivity::WifiSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -137,6 +148,8 @@ void WifiSelectionActivity::onEnter() {
   app.on(ACTION_ROW, &WifiSelectionActivity::onRowEvent, this);
   app.on(ACTION_SCAN, &WifiSelectionActivity::onScanEvent, this);
   app.on(ACTION_PROMPT, &WifiSelectionActivity::onPromptEvent, this);
+  app.on(ACTION_CF_PAGE, &WifiSelectionActivity::onCfPageEvent, this);
+  cfPager.reset();
   app.setScreen(&WifiSelectionActivity::listScreen, this);
 
   // Trigger first update to show scanning message
@@ -191,12 +204,30 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan) {
   requestUpdate();
 
   // Set WiFi mode to station
-  WiFi.mode(WIFI_STA);
+  if (!stationModeOn()) return;
   WiFi.disconnect();
   delay(100);
 
   // Start async scan
   WiFi.scanNetworks(true);  // true = async scan
+}
+
+bool WifiSelectionActivity::stationModeOn() {
+  // 6n: the earbud link goes, and the memory is checked, before Wi-Fi is touched (network/WifiStart.h).
+  const bool mayStart = net::wifiMayStart();
+  if (mayStart) WiFi.mode(WIFI_STA);
+#if CROSSFADE_AUDIO
+  if (!mayStart || leaudio::wifiRefusedForMemory()) {
+    LOG_ERR("WIFI", "Wi-Fi set-up refused: too little internal memory; a restart is offered");
+    wifiNeedsRestart = true;
+    autoConnecting = false;
+    connectionError = tr(STR_CF_WIFI_NEEDS_RESTART);
+    state = WifiSelectionState::CONNECTION_FAILED;
+    requestUpdate();
+    return false;
+  }
+#endif
+  return true;  // any other failure shows as it always did (the scan or the join reports it)
 }
 
 void WifiSelectionActivity::processWifiScanResults() {
@@ -293,7 +324,12 @@ void WifiSelectionActivity::rebuildNetworkRowItems() {
   networkRowItems.reserve(networks.size());
   for (size_t i = 0; i < networks.size(); i++) {
     const auto& network = networks[i];
-    if (!network.isHiddenPlaceholder) {
+    if (cf::active()) {
+      // The CrossFade look has no legend for the stock marks: a saved or an open network says so in words.
+      if (!network.isHiddenPlaceholder && (network.hasSavedPassword || !network.isEncrypted)) {
+        networkStatuses[i] = network.hasSavedPassword ? tr(STR_CF_LE_SAVED) : tr(STR_OPEN);
+      }
+    } else if (!network.isHiddenPlaceholder) {
       networkStatuses[i] = std::string(network.hasSavedPassword ? "+ " : "") + (network.isEncrypted ? "* " : "") +
                            getSignalStrengthIndicator(network.rssi);
     }
@@ -347,18 +383,22 @@ void WifiSelectionActivity::promptPasswordEntry() {
   // Show password entry
   state = WifiSelectionState::PASSWORD_ENTRY;
   // Don't allow screen updates while changing activity
-  startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_PASSWORD),
-                                                                 "",  // No initial text
-                                                                 64,  // Max password length
-                                                                 InputType::Text),
-                         [this](const ActivityResult& result) {
-                           if (result.isCancelled) {
-                             state = WifiSelectionState::NETWORK_LIST;
-                           } else {
-                             enteredPassword = std::get<KeyboardResult>(result.data).text;
-                             // state will be updated in next loop iteration
-                           }
-                         });
+  // The CrossFade look titles the page with the network's name, labels the field and masks it (with show / hide).
+  const bool cfLook = cf::active();
+  auto keyboard = std::make_unique<KeyboardEntryActivity>(
+      renderer, mappedInput, cfLook ? selectedSSID : std::string(tr(STR_ENTER_WIFI_PASSWORD)),
+      "",  // No initial text
+      64,  // Max password length
+      cfLook ? InputType::Password : InputType::Text);
+  if (cfLook) keyboard->setFieldLabel(tr(STR_PASSWORD));
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      state = WifiSelectionState::NETWORK_LIST;
+    } else {
+      enteredPassword = std::get<KeyboardResult>(result.data).text;
+      // state will be updated in next loop iteration
+    }
+  });
 }
 
 void WifiSelectionActivity::promptHiddenSsid() {
@@ -466,8 +506,11 @@ void WifiSelectionActivity::attemptConnection() {
   requestUpdate();
 
   WiFi.persistent(false);  // Credentials are managed by WifiCredentialStore; suppress SDK NVS auto-connect
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
+  if (!stationModeOn()) return;
+  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID. CrossFade 6o-3: Wi-Fi stays on (was
+  // disconnect(true, true)): switching it off here made every page set Wi-Fi up a second time for the join, in a
+  // heap the first set-up had already split (largest block 31,732 on the Picco).
+  WiFi.disconnect(false, true);
   delay(100);
 
   // Scan all channels so networks with multiple APs use the strongest matching
@@ -475,17 +518,9 @@ void WifiSelectionActivity::attemptConnection() {
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
-  // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
-  uint8_t mac[6] = {};
-  const esp_err_t macResult = esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  if (macResult == ESP_OK) {
-    char hostname[sizeof("CrossPoint-Reader-") + 12];
-    snprintf(hostname, sizeof(hostname), "CrossPoint-Reader-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3],
-             mac[4], mac[5]);
-    WiFi.setHostname(hostname);
-  } else {
-    LOG_ERR("WIFI", "Failed to read station MAC for hostname (err=%d)", static_cast<int>(macResult));
-  }
+  // Set hostname so routers show "CrossFade-Reader-AABBCCDDEEFF" (CrossPoint's boards: "CrossPoint-Reader-...")
+  // instead of "esp32-XXXXXXXXXXXX".
+  net::applyWifiHostname();
 
   if (selectedRequiresPassword && !enteredPassword.empty()) {
     WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str());
@@ -732,6 +767,41 @@ void WifiSelectionActivity::loop() {
 
   // Handle connection failed state
   if (state == WifiSelectionState::CONNECTION_FAILED) {
+    int tapX = 0;
+    int tapY = 0;
+    if (cf::active() && mappedInput.wasScreenTapped(tapX, tapY)) {
+      // The CrossFade page: "Try again" joins the same network again, "Choose another network" goes to the list.
+      int hit = 0;
+      {
+        RenderLock lock(*this);
+        const cf::ui::Hit* h = cfHits.find(tapX, tapY);
+        hit = h ? h->id : 0;
+      }
+      if (hit == 1 && wifiNeedsRestart) {
+        // Frees the memory the earbuds and audio left in pieces. 6o: a quiet restart, which goes back to where the
+        // Wi-Fi screen was opened from and plays on what it paused (net::holdBeforeRestart(), in silentRestart()).
+        silentRestart();
+        return;
+      }
+      if (hit == 1) {
+        autoConnecting = false;
+        const auto it = std::find_if(networks.begin(), networks.end(),
+                                     [this](const WifiNetworkInfo& n) { return n.ssid == selectedSSID; });
+        if (it != networks.end()) {
+          selectNetwork(static_cast<int>(it - networks.begin()));
+        } else {
+          state = WifiSelectionState::NETWORK_LIST;
+        }
+        requestUpdate();
+        return;
+      }
+      if (hit == 2) {
+        autoConnecting = false;
+        state = WifiSelectionState::NETWORK_LIST;
+        requestUpdate();
+        return;
+      }
+    }
     if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
         mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
       // If we were auto-connecting or using a saved credential, offer to forget
@@ -802,6 +872,11 @@ void WifiSelectionActivity::loop() {
       // Swipes scroll the viewport; the selection stays put and button
       // navigation pulls the view back to it.
       const auto swipe = mappedInput.wasSwipe();
+      if ((swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) && cf::active()) {
+        cfPager.request(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+        requestUpdate();
+        return;
+      }
       if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
         const int delta = swipe == MappedInputManager::SwipeDir::Up ? listNav.visibleRows : -listNav.visibleRows;
         if (listNav.scrollBy(delta, static_cast<int>(networks.size()))) requestUpdate();
@@ -860,9 +935,11 @@ void WifiSelectionActivity::render(RenderLock&&) {
   // safe-area `screen` would inset it twice.
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
                  tr(STR_WIFI_NETWORKS), countStr);
-  GUI.drawSubHeader(renderer,
-                    Rect{screen.x, metrics.topPadding + metrics.headerHeight, screen.width, metrics.tabBarHeight},
-                    cachedMacAddress.c_str());
+  if (!cf::active()) {
+    GUI.drawSubHeader(renderer,
+                      Rect{screen.x, metrics.topPadding + metrics.headerHeight, screen.width, metrics.tabBarHeight},
+                      cachedMacAddress.c_str());
+  }
 
   switch (state) {
     case WifiSelectionState::AUTO_CONNECTING:
@@ -957,8 +1034,22 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
   props.balanceWrappedLabelWithValue = false;
   listNav.selected = static_cast<int>(selectedNetworkIndex);
   props.partialTrailingRow = true;
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    cfPager.sync(props, listNav, cf::ui::kListTop, cf::ui::screenH() - 8);
+    cfPager.draw(screen, props, listNav, cf::ui::kListTop, CfListPager::RowInfo{}, ACTION_CF_PAGE);
+    return;
+  }
+#endif
   screen.syncListViewport(listNav, props, static_cast<int>(networks.size()));
   screen.list(props);
+}
+
+void WifiSelectionActivity::onCfPageEvent(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<WifiSelectionActivity*>(user);
+  self->app.clearTapFlash();
+  self->cfPager.request(CfListPager::kNextWrapping);
+  self->requestUpdate();
 }
 
 void WifiSelectionActivity::buildPromptDialog(UiScreen& screen) {
@@ -967,6 +1058,26 @@ void WifiSelectionActivity::buildPromptDialog(UiScreen& screen) {
   // Owned for the duration of the draw; the dialog wraps long SSIDs itself.
   const std::string ssidInfo = std::string(tr(STR_NETWORK_PREFIX)) + selectedSSID;
 
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // The CrossFade card: the network, the question, the way out outlined first and the action filled.
+    // Option values: forget = Cancel 0, Forget 1; save = Yes 0, No 1.
+    cf::ui::DialogButton buttons[2];
+    const int16_t values[2] = {0, static_cast<int16_t>(1)};
+    const int16_t saveValues[2] = {1, 0};
+    buttons[0].label = isForget ? tr(STR_CANCEL) : tr(STR_NO);
+    buttons[1].label = isForget ? tr(STR_FORGET_NETWORK) : tr(STR_YES);
+    buttons[1].filled = true;
+    cf::ui::dialogCard(renderer, isForget ? tr(STR_FORGET_NETWORK) : tr(STR_CONNECTED), selectedSSID.c_str(),
+                       isForget ? tr(STR_FORGET_AND_REMOVE) : tr(STR_SAVE_PASSWORD), buttons, 2);
+    for (int i = 0; i < 2; ++i) {
+      screen.frame().hit(fui::Rect{static_cast<int16_t>(buttons[i].x), static_cast<int16_t>(buttons[i].y),
+                                   static_cast<int16_t>(buttons[i].w), static_cast<int16_t>(buttons[i].h)},
+                         ACTION_PROMPT, isForget ? values[i] : saveValues[i], fui::InputTouch);
+    }
+    return;
+  }
+#endif
   const int selection = isForget ? forgetPromptSelection : savePromptSelection;
   fui::DialogOption options[2];
   options[0].label = isForget ? tr(STR_CANCEL) : tr(STR_YES);
@@ -1027,9 +1138,11 @@ void WifiSelectionActivity::renderNetworkList(const Rect* screen, const ThemeMet
     UITheme::drawCenteredText(renderer, *screen, SMALL_FONT_ID, top + height + 10, tr(STR_PRESS_OK_SCAN));
   }
 
-  GUI.drawHelpText(renderer,
-                   Rect{screen->x, screen->y + screen->height - metrics->contentSidePadding - 15, screen->width, 20},
-                   tr(STR_NETWORK_LEGEND));
+  if (!cf::active()) {
+    GUI.drawHelpText(renderer,
+                     Rect{screen->x, screen->y + screen->height - metrics->contentSidePadding - 15, screen->width, 20},
+                     tr(STR_NETWORK_LEGEND));
+  }
 
   const bool hasSavedPassword = !networks.empty() && networks[selectedNetworkIndex].hasSavedPassword;
   const char* forgetLabel = hasSavedPassword ? tr(STR_FORGET_BUTTON) : "";
@@ -1039,6 +1152,18 @@ void WifiSelectionActivity::renderNetworkList(const Rect* screen, const ThemeMet
 }
 
 void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetrics* metrics) const {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    if (state == WifiSelectionState::SCANNING) {
+      cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Wifi,
+                           autoConnecting ? tr(STR_FINDING_SAVED_WIFI) : tr(STR_SCANNING), nullptr);
+    } else {
+      cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Wifi,
+                           autoConnecting ? tr(STR_CONNECTING_SAVED_WIFI) : tr(STR_CONNECTING), selectedSSID.c_str());
+    }
+    return;
+  }
+#endif
   constexpr int MAX_STATUS_LINES = 2;
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = screen->y + (screen->height - height) / 2;
@@ -1070,6 +1195,13 @@ void WifiSelectionActivity::renderConnecting(const Rect* screen, const ThemeMetr
 }
 
 void WifiSelectionActivity::renderConnected(const Rect* screen, const ThemeMetrics* metrics) const {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    const std::string note = selectedSSID + " \xC2\xB7 " + connectedIP;
+    cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Wifi, tr(STR_CF_RS_JOINED), note.c_str());
+    return;
+  }
+#endif
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = screen->y + (screen->height - height * 4) / 2;
 
@@ -1089,6 +1221,32 @@ void WifiSelectionActivity::renderConnected(const Rect* screen, const ThemeMetri
 }
 
 void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const ThemeMetrics* metrics) const {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // E1: the network that could not be joined, why, then "Try again" and "Choose another network".
+    cf::ui::HitTable& hits = cfHits;
+    hits.clear();
+    char line[96];
+    if (wifiNeedsRestart) {
+      snprintf(line, sizeof(line), "%s", tr(STR_CF_WIFI_NOT_STARTED));
+    } else {
+      snprintf(line, sizeof(line), tr(STR_CF_RS_COULD_NOT_JOIN), selectedSSID.c_str());
+    }
+    int y = cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::WifiOff, line,
+                                 connectionError.c_str());
+    y += 16;
+    const cf::ui::Box retry =
+        cf::ui::messageButton(renderer, y, wifiNeedsRestart ? tr(STR_CF_RESTART) : tr(STR_CF_RS_TRY_AGAIN));
+    hits.add(retry.x, retry.y, retry.w, retry.h, 1);
+    y += retry.h + 12;
+    if (wifiNeedsRestart) return;  // no other network would start either
+    const int rowH = cf::ui::itemRowHeight(false);
+    cf::hairline(renderer, cf::ui::kSide, y, cf::ui::contentW());
+    cf::ui::chevronRow(renderer, y + 1, rowH, tr(STR_CF_RS_CHOOSE_ANOTHER), nullptr, true);
+    hits.add(cf::ui::kSide, y, cf::ui::contentW(), rowH, 2);
+    return;
+  }
+#endif
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = screen->y + (screen->height - height * 2) / 2;
 

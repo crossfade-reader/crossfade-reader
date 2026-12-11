@@ -34,6 +34,8 @@ class EpubReaderChapterSelectionActivity final : public UiListActivity {
   bool handleButtons() override;
   // Header is drawn inside the safe area (not full-width like the base).
   void drawChrome() override;
+  // The CrossFade look ticks the chapter being read.
+  bool cfRowChosen(const int index) const override { return index == currentTocIndex; }
 
  public:
   explicit EpubReaderChapterSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,

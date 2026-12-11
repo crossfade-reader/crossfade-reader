@@ -37,6 +37,40 @@ class HttpDownloader {
   using Header = std::pair<std::string, std::string>;
 
   /**
+   * While one of these is alive, every log line here names an address by its
+   * scheme and host only. For addresses that are a secret in themselves or
+   * may carry one (a calendar's private address, podcast feeds and episodes,
+   * OPDS catalogs). Outside it a user name and password in an address are
+   * still left out.
+   */
+  struct PrivateAddresses {
+    PrivateAddresses();
+    ~PrivateAddresses();
+    PrivateAddresses(const PrivateAddresses&) = delete;
+    PrivateAddresses& operator=(const PrivateAddresses&) = delete;
+  };
+
+  /**
+   * While one of these is alive, every request here sends `agent` as its
+   * User-Agent instead of the firmware's default (CrossPoint's, which OPDS
+   * servers, plug-in hubs and the like may know the device by). For a
+   * product's own services: CrossFade's weather, calendars, podcasts and
+   * update checks identify as CrossFade. The string must outlive the object.
+   */
+  struct AgentOverride {
+    explicit AgentOverride(const char* agent);
+    ~AgentOverride();
+    AgentOverride(const AgentOverride&) = delete;
+    AgentOverride& operator=(const AgentOverride&) = delete;
+
+   private:
+    const char* previous_;
+  };
+
+  /** An address as this class's own log lines show it (see PrivateAddresses). */
+  static std::string addressForLog(const std::string& url);
+
+  /**
    * HTTP status of the last request, or 0 when it never got a response (DNS,
    * connect, TLS, timeout). fetchUrl() returns only success or failure; this
    * lets a caller tell a dead server from a catalog that wants a password.
@@ -112,6 +146,17 @@ class HttpDownloader {
    * downloadToFile. Single attempt, no redirects or Range resume: the
    * endpoint is ours and answers directly.
    */
+#if CROSSFADE_AUDIO
+  /**
+   * Like downloadToFile, but an unfinished "<dest>.part" from an earlier try is
+   * kept and continued with a Range request (a server that ignores the Range
+   * starts it again from byte 0). A failure or a cancel keeps the .part for the
+   * next try. For podcast episodes (tens of MB over Wi-Fi that may drop).
+   */
+  static DownloadError downloadToFileResumable(const std::string& url, const std::string& destPath,
+                                               ProgressCallback progress = nullptr, const bool* cancelFlag = nullptr);
+#endif
+
   static DownloadError postToFile(const std::string& url, const std::string& body, const std::string& contentType,
                                   const std::string& destPath, ProgressCallback progress = nullptr,
                                   const bool* cancelFlag = nullptr);

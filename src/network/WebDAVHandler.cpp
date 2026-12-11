@@ -43,6 +43,7 @@ bool WebDAVHandler::canHandle(WebServer& server, HTTPMethod method, const String
 
 bool WebDAVHandler::canRaw(WebServer& server, const String& uri) {
   (void)uri;
+  if (allowed_ && !allowed_(server)) return false;
   return server.method() == HTTP_PUT;
 }
 
@@ -238,11 +239,12 @@ void WebDAVHandler::handlePropfind(WebServer& s) {
         }
       }
 
-      if (!shouldHide) {
-        String childPath = path;
-        if (!childPath.endsWith("/")) childPath += "/";
-        childPath += fileName;
+      String childPath = path;
+      if (!childPath.endsWith("/")) childPath += "/";
+      childPath += fileName;
+      if (!shouldHide) shouldHide = protectedpaths::isSensitivePath(childPath.c_str());
 
+      if (!shouldHide) {
         if (file.isDirectory()) {
           sendPropEntry(s, childPath, true, 0, FIXED_DATE);
         } else {
@@ -786,7 +788,7 @@ void WebDAVHandler::urlEncodePath(const String& path, String& out) const {
 }
 
 bool WebDAVHandler::isProtectedPath(const String& path) const {
-  // Covers the credential stores' 8.3 aliases, which no segment check can map.
+  // Covers the protected files and their 8.3 aliases, which no segment check can map.
   if (protectedpaths::isSensitivePath(path.c_str())) return true;
 
   // Check every segment of the path, not just the last one.

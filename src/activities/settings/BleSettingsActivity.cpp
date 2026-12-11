@@ -11,6 +11,9 @@
 #include "I18nKeys.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#if CROSSFADE_AUDIO_LE
+#include "leaudio/LeAudioRadio.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -121,6 +124,10 @@ void BleSettingsActivity::refresh() {
     status = tr(STR_STATE_OFF);
   } else if (bleturner::takeConnectFailure(failure, sizeof(failure))) {
     status = failure;
+#if CROSSFADE_AUDIO_LE
+  } else if (!st.running && leaudio::radioClaimed()) {
+    status = tr(STR_AUDIO_LE_PAGE_TURNER_OFF);
+#endif
   } else if (!st.running) {
     status = tr(STR_BT_START_FAILED);
   } else if (st.connected) {
@@ -373,5 +380,5 @@ void BleSettingsActivity::buildScreen(UiScreen& screen) {
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch | fui::InputLongPress;  // physical buttons stay in loop()
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

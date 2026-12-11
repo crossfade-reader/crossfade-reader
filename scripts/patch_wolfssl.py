@@ -105,3 +105,42 @@ def patch_internal(env, node):
 
 
 env.AddBuildMiddleware(patch_internal, "*internal.c")
+
+
+# Some servers still send GoDaddy's old root "Go Daddy Root Certificate Authority - G2" in their chain (the last hop
+# of iHeart / Omny podcast downloads, iheartmedia.mc.tritondigital.com). Its serial number is 0, which the ASN.1
+# template parser rejects (ASN_PARSE_E) unless WOLFSSL_NO_ASN_STRICT turns off every strict check. With
+# FREEINK_WOLFSSL_ALLOW_SERIAL_ZERO only that one check is skipped. The original (non-template) parser, which this
+# build does not compile, has no such check in this version.
+SERIAL_BEFORE = """    #if !defined(WOLFSSL_NO_ASN_STRICT) && !defined(WOLFSSL_PYTHON)
+        /* RFC 5280 section 4.1.2.2 states that non-conforming CAs may issue
+         * a negative or zero serial number and should be handled gracefully.
+"""
+
+SERIAL_AFTER = """    #if !defined(WOLFSSL_NO_ASN_STRICT) && !defined(WOLFSSL_PYTHON) && \\
+        !defined(FREEINK_WOLFSSL_ALLOW_SERIAL_ZERO)
+        /* RFC 5280 section 4.1.2.2 states that non-conforming CAs may issue
+         * a negative or zero serial number and should be handled gracefully.
+"""
+
+
+def patch_asn(env, node):
+    upstream = Path(node.srcnode().get_abspath()).resolve()
+    library = upstream.parents[3]
+    if upstream.parent.name != "src" or upstream.parent.parent.name != "wolfcrypt" or library.name != "Arduino-wolfSSL":
+        return node
+    source = upstream.read_text(encoding="utf-8")
+    version = (library / "library.properties").read_text(encoding="utf-8")
+    if "\nversion=5.7.2\n" not in version or source.count(SERIAL_BEFORE) != 1 or "serialSz == 1" not in source:
+        raise RuntimeError("Review the wolfSSL serial-number patch for this wolfSSL version")
+
+    patched = source.replace(SERIAL_BEFORE, SERIAL_AFTER)
+    target = Path(env.subst("$BUILD_DIR")) / "patched/wolfssl_asn.c"
+    if not target.is_file() or target.read_text(encoding="utf-8") != patched:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(patched, encoding="utf-8")
+        print(f"Patched wolfSSL serial-number check: {target}")
+    return env.File(str(target))
+
+
+env.AddBuildMiddleware(patch_asn, "*asn.c")

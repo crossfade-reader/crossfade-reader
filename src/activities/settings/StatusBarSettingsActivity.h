@@ -15,6 +15,8 @@ class StatusBarSettingsActivity final : public UiListActivity {
 
   void onEnter() override;
   void render(RenderLock&&) override;
+  // The CrossFade look keeps the preview at the page's foot, under the rows.
+  int cfListBottom() const override;
 
  private:
   OptionPopup optionPopup;

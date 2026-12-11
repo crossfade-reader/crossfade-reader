@@ -183,6 +183,7 @@ Full terms: see the shared OFL 1.1 section at the end of this file.
 ========================================================================
 Inter
 Source: https://raw.githubusercontent.com/google/fonts/main/ofl/inter/OFL.txt
+Built-in CrossFade UI fonts: lib/EpdFont/builtinFonts/source/Inter (Inter 4.1, rsms/inter release; OFL.txt there)
 ========================================================================
 
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
@@ -905,6 +906,21 @@ Source: https://raw.githubusercontent.com/google/fonts/main/ofl/notoserifsinhala
 ========================================================================
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/sinhala)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
+HankenGrotesk
+Source: https://github.com/marcologous/hanken-grotesk
+Web transfer pages: src/network/html/assets/HankenGrotesk-Latin.ttf (the variable font, weights 400 to 800,
+reduced to Latin letters, digits and common punctuation; no Reserved Font Name is declared)
+========================================================================
+
+Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

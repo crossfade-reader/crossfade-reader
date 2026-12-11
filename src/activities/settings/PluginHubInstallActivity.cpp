@@ -1,5 +1,10 @@
 #include "PluginHubInstallActivity.h"
 
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
+
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -162,4 +167,11 @@ void PluginHubInstallActivity::buildScreen(UiScreen& screen) {
   if (state == State::DONE) {
     catalogCenteredBlock(screen, {{tr(STR_PLUGIN_HUB_INSTALLED), true}, {tr(STR_PLUGIN_HUB_INSTALLED_HINT)}});
   }
+}
+
+// CrossFade 6o: where a restart for Wi-Fi comes back to (network/NetSession.h, "Wi-Fi pages").
+void PluginHubInstallActivity::declareWifiPage() {
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::Plugins);
+#endif
 }

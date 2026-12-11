@@ -13,10 +13,12 @@ class GfxRenderer;
 
 // Draw the unified themed header (status band, title, rule, and a back button
 // on touch boards) and reserve the button-hint band below the content. A
-// trailing icon (e.g. search) becomes a header button.
-void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
-                         const freeink::ui::BitmapRef& trailingIcon = {},
-                         freeink::ui::ActionId trailingAction = freeink::ui::NO_ACTION);
+// trailing icon (e.g. search) becomes a header button. The CrossFade look
+// draws `note` (when given) as one grey line under the title. Returns the y
+// under the header (0 outside the CrossFade look).
+int catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
+                        const freeink::ui::BitmapRef& trailingIcon = {},
+                        freeink::ui::ActionId trailingAction = freeink::ui::NO_ACTION, const char* note = nullptr);
 
 // One line of a centered message block; bold marks a heading line.
 struct CatalogLine {

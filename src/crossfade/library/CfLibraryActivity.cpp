@@ -1,0 +1,1054 @@
+#include "CfLibraryActivity.h"
+
+#include "network/NetSession.h"
+
+#if CROSSFADE_AUDIO
+
+#include <Arduino.h>
+#include <GfxRenderer.h>
+#include <HalStorage.h>
+#include <I18n.h>
+#include <LibraryBuilder.h>
+#include <LibraryText.h>
+#include <Logging.h>
+#include <Memory.h>
+#include <esp_heap_caps.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "CrossPointSettings.h"
+#include "HapticFeedback.h"
+#include "MappedInputManager.h"
+#include "activities/ActivityManager.h"
+#include "activities/util/ConfirmationActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
+#include "audio/AudioOutput.h"
+#include "audio/AudioPlayer.h"
+#include "components/UITheme.h"
+#include "util/BookCacheUtils.h"
+#include "util/BookProgress.h"
+#include "util/ButtonNavigator.h"
+
+namespace cf::library {
+
+namespace {
+
+constexpr int kRecent = 0;
+constexpr int kTitle = 1;
+constexpr int kAuthor = 2;
+
+// The mock-ups' measures (480 x 800). The list and the grid fill the height the screen has.
+constexpr int kButtonY = 84;
+constexpr int kButton = 44;
+constexpr int kButtonGap = 12;
+constexpr int kTabsY = 144;
+constexpr int kTabsH = 44;
+constexpr int kListTop = 196;
+constexpr int kCountFromBottom = 36;  // the count's baseline above the bottom edge
+constexpr int kListFromBottom = 64;   // the list ends this far above it
+
+// A row: the cover in 48 x 64 at the left, the title (two lines at most) over the author, and the percent at the
+// right in a column as wide as "100%".
+constexpr int kThumbW = 48;
+constexpr int kThumbH = 64;  // the height list covers are made at (thumb_64.bmp)
+constexpr int kRowTextX = ui::kSide + kThumbW + 16;
+constexpr int kRowPad = 8;  // at least this above and below a row's text
+
+// The empty screen (mock-library-empty): the open book, the line, then File Transfer and Browse Files.
+constexpr int kEmptyIconY = 232;
+constexpr int kEmptyIcon = 64;
+constexpr int kEmptyRowH = 78;
+
+// Cover making needs the image decoders' working memory: never while sound plays or the earbuds stream (about
+// 20 KB of internal RAM is free then), and not on less than this.
+constexpr size_t kCoverMinInternal = 48 * 1024;
+// 6i: covers are made only once the screen has been left alone this long (paging quickly never waits for one).
+constexpr unsigned long kCoverQuietMs = 700;
+
+// Where the Library was last left (Place): RTC memory, checked before use.
+RTC_NOINIT_ATTR Place g_place;
+
+constexpr bool isDescending(const ::library::SortOrder order) {
+  return order == ::library::SortOrder::RecentDesc || order == ::library::SortOrder::TitleDesc ||
+         order == ::library::SortOrder::AuthorDesc;
+}
+
+::library::SortOrder orderFor(const int tab, const uint8_t descendingTabs) {
+  const bool descending = (descendingTabs & (1u << tab)) != 0;
+  if (tab == kTitle) return descending ? ::library::SortOrder::TitleDesc : ::library::SortOrder::TitleAsc;
+  if (tab == kAuthor) return descending ? ::library::SortOrder::AuthorDesc : ::library::SortOrder::AuthorAsc;
+  return descending ? ::library::SortOrder::RecentDesc : ::library::SortOrder::RecentAsc;
+}
+
+const char* tabLabel(const int tab) {
+  if (tab == kTitle) return tr(STR_LIBRARY_TAB_TITLE);
+  if (tab == kAuthor) return tr(STR_LIBRARY_TAB_AUTHOR);
+  return tr(STR_LIBRARY_TAB_RECENT);
+}
+
+// The header's buttons from the right: search, refresh, then the view button to the left of refresh.
+int buttonX(const int fromRight) { return ui::contentRight() - kButton - fromRight * (kButton + kButtonGap); }
+
+uint64_t keyOf(const std::string& path) { return ::library::clixPathHash(path.data(), path.size()); }
+
+// --- Icons, drawn in a 24 px box ---------------------------------------------------------------------------------
+void searchIcon(const GfxRenderer& r, const int x, const int y) {
+  disc(r, x + 10, y + 10, 8, true);
+  disc(r, x + 10, y + 10, 6, false);
+  stroke(r, x + 15, y + 15, x + 21, y + 21, 2);
+}
+
+// Four covers: the view button's picture while the list shows (it switches to the covers).
+void gridIcon(const GfxRenderer& r, const int x, const int y) {
+  for (int i = 0; i < 4; ++i) r.fillRect(x + 2 + (i % 2) * 11, y + 2 + (i / 2) * 11, 9, 9, true);
+}
+
+// Rows with a small cover: its picture while the covers show (it switches back to the list). x is the box as
+// drawn; right to left the covers are at its right, as the rows have them.
+void listIcon(const GfxRenderer& r, const int x, const int y) {
+  const int coverX = rtl() ? x + 17 : x + 1;
+  const int lineX = rtl() ? x + 1 : x + 10;
+  for (int i = 0; i < 3; ++i) {
+    r.fillRect(coverX, y + 3 + i * 7, 6, 5, true);
+    r.fillRect(lineX, y + 4 + i * 7, 13, 3, true);
+  }
+}
+
+// The open book of the empty screen (64 x 64): two pages from a spine, 2 px strokes.
+void openBookIcon(const GfxRenderer& r, const int x, const int y) {
+  const int s = kEmptyIcon;
+  const int spineX = x + s / 2;
+  stroke(r, spineX, y + s * 24 / 100, spineX, y + s * 84 / 100, 2);
+  const int left[] = {spineX, y + s * 24 / 100, x + s * 30 / 100, y + s * 16 / 100, x + s * 8 / 100, y + s * 20 / 100,
+                      x + s * 8 / 100, y + s * 78 / 100, x + s * 30 / 100, y + s * 74 / 100, spineX, y + s * 84 / 100};
+  for (int i = 0; i + 3 < 12; i += 2) {
+    stroke(r, left[i], left[i + 1], left[i + 2], left[i + 3], 2);
+    stroke(r, 2 * spineX - left[i], left[i + 1], 2 * spineX - left[i + 2], left[i + 3], 2);
+  }
+}
+
+// A sort direction mark (9 x 5) in white on the selected segment: down for newest or Z first, up for A first.
+void directionMark(const GfxRenderer& r, const int x, const int y, const bool down) {
+  for (int k = 0; k < 5; ++k) {
+    const int row = down ? k : 4 - k;
+    r.fillRect(x + k, y + row, 9 - 2 * k, 1, false);
+  }
+}
+
+// Wrapped text, at most maxLines, each line starting at x of the left-to-right layout (mirrored right to left).
+int drawLines(const GfxRenderer& r, const Face& f, const int x, const int firstBase, const int maxW, const char* s,
+              const int maxLines, const uint8_t level = kInk) {
+  const auto lines = r.wrappedText(f.id, s, maxW, maxLines, f.style);
+  int base = firstBase;
+  for (const auto& line : lines) {
+    ui::textFrom(r, f, x, base, line.c_str(), level, maxW);
+    base += lineBox(f);
+  }
+  return static_cast<int>(lines.size());
+}
+
+}  // namespace
+
+// --- Lifecycle ----------------------------------------------------------------------------------------------------
+
+void CfLibraryActivity::onEnter() {
+  const unsigned long t0 = millis();
+  {
+    // One lock over the base lifecycle and the data: the render task must not read the page before it is in place,
+    // and a rebuild wants the card to itself.
+    RenderLock lock(*this);
+    Activity::onEnter();
+    grid_ = SETTINGS.cfLibraryView == CrossPointSettings::CF_LIBRARY_COVERS;
+    const bool back = returnToPlace_ && placeValid(g_place, kTabs);
+    if (back) {
+      tab_ = g_place.tab;
+      descendingTabs_ = g_place.descendingTabs;
+      order_ = orderFor(tab_, descendingTabs_);
+    }
+    // Recent is backed by the resident store; prune it before the index handle opens.
+    if (RECENT_BOOKS.pruneMissing()) RECENT_BOOKS.saveToFile();
+    const bool readMetadata = SETTINGS.libraryUseMetadata != 0;
+    if (::library::isLibraryIndexDirty() || !openIndex() || index_.header().metadataEnabled != readMetadata) {
+      index_.close();
+      GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+      ::library::BuildStats stats;
+      if (!::library::buildLibraryIndex("/", stats, readMetadata)) LOG_ERR("CFLIB", "index build failed");
+      openIndex();
+    }
+    resolvePins();
+    applyFilter();
+    first_ = back ? g_place.first : 0;  // loadPage() keeps it on a page of the list as it is now
+  }
+  if (degraded_) LOG_ERR("CFLIB", "the index has no sort orders (walk order)");
+  const unsigned long t1 = millis();
+  loadPage();
+  LOG_INF("CFLIB", "open: %u books, index %lu ms, page %lu ms, internal free %u, largest %u",
+          static_cast<unsigned>(index_.bookCount()), t1 - t0, millis() - t1,
+          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+          static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  cleanNext_ = true;
+  requestUpdate();
+}
+
+void CfLibraryActivity::onExit() {
+  // No RenderLock here: ActivityManager calls onExit with the render lock already held (exitActivity), and it is not
+  // a recursive lock. Taking it again froze the reader on every way out of the Library (6h on the device).
+  sealPlace(g_place, tab_, descendingTabs_, query_.empty() ? first_ : 0);
+  for (Item& item : items_) item.cover.release();
+  itemCount_ = 0;
+  index_.close();
+  Activity::onExit();
+}
+
+bool CfLibraryActivity::openIndex() {
+  const bool ok = index_.open(::library::libraryIndexPath());
+  degraded_ = ok && index_.ranksDegraded();
+  return ok;
+}
+
+void CfLibraryActivity::rebuildIndex() {
+  {
+    RenderLock lock(*this);
+    GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+    index_.close();
+    ::library::BuildStats stats;
+    if (!::library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0)) {
+      LOG_ERR("CFLIB", "index build failed");
+    }
+    openIndex();
+    resolvePins();
+    applyFilter();
+    first_ = clampPage(first_, entryCount(), perPage_);
+  }
+  afterChange(true);
+  // 6i: Refresh also makes every cover the library still lacks (stopped by a touch; not with the earbuds connected).
+  allCovers_ = true;
+  allNext_ = 0;
+}
+
+// --- Data ---------------------------------------------------------------------------------------------------------
+
+// The pinned books' rows in the index, matched by path (and size, a cheap first test).
+void CfLibraryActivity::resolvePins() {
+  const auto& books = RECENT_BOOKS.getBooks();
+  pinTotal_ = static_cast<uint8_t>(std::min<size_t>(books.size(), std::min(RecentBooksStore::MAX_RECENT_BOOKS, kMaxPins)));
+  for (int i = 0; i < pinTotal_; i++) pinAscRows_[i] = kNoRow;
+  if (pinTotal_ > 0 && index_.isOpen()) {
+    ::library::BookIdentity ids[kMaxPins];
+    for (int i = 0; i < pinTotal_; i++) {
+      const std::string& path = books[static_cast<size_t>(i)].path;
+      ids[i].pathHash = ::library::clixPathHash(path.data(), path.size());
+      ids[i].fileSize = 0;
+      HalFile file;
+      if (Storage.exists(path.c_str()) && Storage.openFileForRead("CFLIB", path.c_str(), file)) {
+        ids[i].fileSize = static_cast<uint32_t>(file.fileSize());
+      }
+    }
+    if (!index_.recentRowsFor(ids, pinTotal_, pinAscRows_)) {
+      // Without the match every pinned book in the index would show twice: no pins rather than doubles.
+      LOG_ERR("CFLIB", "recent-book lookup failed; no pins");
+      pinTotal_ = 0;
+    }
+  }
+  refreshPins();
+}
+
+bool CfLibraryActivity::openedOnly() const {
+  return SETTINGS.libraryRecentOpenedOnly != 0 && tab_ == kRecent && query_.empty();
+}
+
+void CfLibraryActivity::refreshPins() {
+  // On top of the Recent tab, newest first, with nothing searched (the setting: the opened books alone).
+  const bool onTop = !openedOnly() && tab_ == kRecent && query_.empty() && isDescending(order_);
+  pins_ = pinsFor(pinAscRows_, pinTotal_, index_.bookCount(), isDescending(order_), onTop);
+}
+
+int CfLibraryActivity::entryCount() const {
+  if (!query_.empty()) return filteredCount_;
+  if (openedOnly()) return pinTotal_;
+  return ::cf::library::entryCount(pins_, index_.bookCount());
+}
+
+// The store book behind entry; oldest first reads the store backwards.
+const RecentBook* CfLibraryActivity::storeBook(const int entry) const {
+  const auto& books = RECENT_BOOKS.getBooks();
+  const int count = std::min(static_cast<int>(books.size()), static_cast<int>(pinTotal_));
+  if (entry < 0 || entry >= count) return nullptr;
+  return &books[static_cast<size_t>(isDescending(order_) ? entry : count - 1 - entry)];
+}
+
+bool CfLibraryActivity::readEntry(const int entry, Item& out) {
+  out.title.clear();
+  out.author.clear();
+  out.path.clear();
+  if (query_.empty() && (openedOnly() || entry < pins_.shown)) {
+    const RecentBook* book = storeBook(entry);
+    if (!book) return false;
+    out.title = book->title;
+    out.author = book->author;
+    out.path = book->path;
+    if (out.title.empty()) {
+      const size_t slash = out.path.find_last_of('/');
+      out.title = out.path.substr(slash == std::string::npos ? 0 : slash + 1);
+    }
+    return true;
+  }
+  int row = entry;
+  if (!query_.empty()) {
+    if (!filtered_ || entry < 0 || entry >= filteredCount_) return false;
+    row = filtered_[entry];
+  } else {
+    row = rowFor(pins_, entry);
+  }
+  const uint16_t ordinal = index_.ordinalForRow(order_, static_cast<uint16_t>(row));
+  ::library::ClixRecord record{};
+  if (ordinal == 0xFFFF || !index_.readRecord(ordinal, record) || !index_.readPath(record, out.path)) return false;
+  // The build chose both: the book's own title and author when it has them, one spelling per author.
+  if (!index_.readAuthor(record, out.author)) out.author.clear();
+  if (!index_.readTitle(record, out.title) || out.title.empty()) index_.readName(record, out.title);
+  if (out.title.empty()) out.title = tr(STR_LIBRARY_UNKNOWN_TITLE);
+  return true;
+}
+
+// One pass over the sort order, keeping what matches the title or the author (as the stock Library).
+void CfLibraryActivity::applyFilter() {
+  filtered_.reset();
+  filteredCount_ = 0;
+  filterFailed_ = false;
+  refreshPins();
+  if (query_.empty()) return;
+  const int total = static_cast<int>(index_.bookCount());
+  if (total <= 0) return;
+  auto matches = makeUniqueNoThrow<uint16_t[]>(static_cast<size_t>(total));
+  if (!matches) {
+    LOG_ERR("CFLIB", "cannot allocate %u-byte search result", static_cast<unsigned>(total * sizeof(uint16_t)));
+    filterFailed_ = true;
+    return;
+  }
+  const std::string needle = ::library::fold(query_);
+  std::string author;
+  uint16_t n = 0;
+  for (int row = 0; row < total; row++) {
+    const uint16_t ordinal = index_.ordinalForRow(order_, static_cast<uint16_t>(row));
+    ::library::ClixRecord record{};
+    if (ordinal == 0xFFFF || !index_.readRecord(ordinal, record)) continue;
+    if (::library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
+      matches[n++] = static_cast<uint16_t>(row);
+      continue;
+    }
+    author.clear();
+    if (index_.readAuthor(record, author) && ::library::matchesQuery(::library::fold(author), needle)) {
+      matches[n++] = static_cast<uint16_t>(row);
+    }
+  }
+  filtered_ = std::move(matches);
+  filteredCount_ = n;
+}
+
+int CfLibraryActivity::coverH() const { return grid_ ? gridLayout_.coverH : kThumbH; }
+
+// The one cover file a book has: the grid's height, whichever view shows.
+int CfLibraryActivity::coverFileH() const { return gridLayout_.coverH; }
+
+// The item's cover from its file, shrunk for the list. Leaves a placeholder when the file is empty or unreadable.
+void CfLibraryActivity::loadItemCover(Item& item) {
+  const std::string thumb = home::bookThumbPath(item.path, coverFileH());
+  if (thumb.empty()) return;
+  if (!home::loadThumb(thumb.c_str(), item.cover)) return;
+  if (!grid_ && !home::shrinkThumb(item.cover, kThumbW, kThumbH)) item.cover.release();
+}
+
+// Rows (or covers) per page for the text size and screen: called with the render lock held.
+void CfLibraryActivity::layout() {
+  const int top = kListTop;
+  const int bottom = ui::screenH() - kListFromBottom;
+  const Face tf = face::rowLabel();
+  const Face af = face::tiny();
+  const int minRow = std::max(kThumbH + 2 * kRowPad, 2 * lineBox(tf) + lineBox(af) + 2 * kRowPad);
+  list_ = listLayout(top, bottom, minRow);
+  const Face gf = face::bodyStrong();
+  gridLayout_ = gridLayout(ui::contentW(), top + 8, bottom, 8 + 2 * lineBox(gf) + 10);
+  perPage_ = std::min(kMaxPage, grid_ ? gridLayout_.cols * gridLayout_.rows : list_.rows);
+}
+
+void CfLibraryActivity::loadPage() {
+  const unsigned long t0 = millis();
+  // The page is read under the render lock: a frame is never drawn from half a page.
+  RenderLock lock(*this);
+  layout();
+  count_ = entryCount();
+  first_ = clampPage(first_, count_, perPage_);
+  title_ = query_.empty() ? std::string(tr(STR_LIBRARY)) : "\xE2\x80\x9C" + query_ + "\xE2\x80\x9D";
+  shown_ = Shown{tab_, isDescending(order_), !query_.empty(), first_};
+  if (count_ > 0) {
+    empty_ = Empty::None;
+  } else if (filterFailed_) {
+    empty_ = Empty::SearchFailed;
+  } else if (!query_.empty()) {
+    empty_ = Empty::NoMatches;
+  } else if (openedOnly() && index_.bookCount() > 0) {
+    empty_ = Empty::NoOpened;
+  } else {
+    empty_ = Empty::NoBooks;
+  }
+  const int h = coverFileH();
+  coversPaused_ = false;
+  if (!allCovers_) loading_ = Loading{};
+  quietSinceMs_ = millis();
+  int n = 0;
+  for (int e = first_; e < count_ && n < perPage_; ++e) {
+    Item& item = items_[n];
+    item.cover.release();
+    item.percent = -1;
+    item.percentPending = false;
+    item.coverWanted = false;
+    if (!readEntry(e, item)) continue;
+    item.entry = e;
+    // How far it is read: remembered percents only now; a saved place not remembered is worked out after the page
+    // is up (it opens the book's cache).
+    const uint64_t key = keyOf(item.path);
+    bool memo = false;
+    for (const PercentMemo& m : percents_) {
+      if (m.key == key) {
+        item.percent = m.percent;
+        memo = true;
+        break;
+      }
+    }
+    if (!memo) {
+      const int pct = loadBookProgress(item.path, ProgressLookup::RememberedOnly);
+      item.percentPending = pct == kProgressNotRemembered;
+      item.percent = static_cast<int8_t>(pct >= 0 ? pct : -1);
+    }
+    // The cover, if it is on the card already.
+    const std::string thumb = home::bookThumbPath(item.path, h);
+    if (!thumb.empty()) {
+      if (Storage.exists(thumb.c_str())) {
+        loadItemCover(item);  // an empty file (no usable cover) stays a placeholder
+      } else {
+        item.coverWanted = std::find(std::begin(noCover_), std::end(noCover_), key) == std::end(noCover_);
+      }
+    }
+    ++n;
+  }
+  for (int i = n; i < itemCount_; ++i) items_[i].cover.release();
+  itemCount_ = n;
+  pageChanged_ = false;
+  LOG_DBG("CFLIB", "page %d-%d of %d (%s): %lu ms", first_ + 1, first_ + n, count_, grid_ ? "covers" : "rows",
+          millis() - t0);
+}
+
+bool CfLibraryActivity::coverWorkAllowed() const {
+  if (audio::Player::get().playing()) return false;
+  audio::OutputStatus out;
+  audio::Output::get().status(out);
+  if (out.leLanes != 0) return false;
+  return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= kCoverMinInternal;
+}
+
+bool CfLibraryActivity::percentPending() const {
+  for (int i = 0; i < itemCount_; ++i) {
+    if (items_[i].percentPending) return true;
+  }
+  return false;
+}
+
+bool CfLibraryActivity::coverWanted() const {
+  for (int i = 0; i < itemCount_; ++i) {
+    if (items_[i].coverWanted) return true;
+  }
+  return false;
+}
+
+// Only the main task writes the page, so it reads it here without the lock; what it writes, it writes under it.
+bool CfLibraryActivity::percentOnce() {
+  for (int i = 0; i < itemCount_; ++i) {
+    if (!items_[i].percentPending) continue;
+    const std::string path = items_[i].path;
+    const int pct = loadBookProgress(path, ProgressLookup::OpenNotRemember);
+    percents_[percentsNext_] = PercentMemo{keyOf(path), static_cast<int8_t>(pct >= 0 ? pct : -1)};
+    percentsNext_ = (percentsNext_ + 1) % static_cast<int>(sizeof(percents_) / sizeof(percents_[0]));
+    RenderLock lock(*this);
+    items_[i].percentPending = false;
+    items_[i].percent = static_cast<int8_t>(pct >= 0 ? pct : -1);
+    return true;
+  }
+  return false;
+}
+
+// Makes the book's one cover file (slow: this task does nothing else meanwhile). A book without a usable cover
+// gets an empty file in its place, so it is not opened again on every visit.
+bool CfLibraryActivity::makeCover(const std::string& path) {
+  const int h = coverFileH();
+  const unsigned long t0 = millis();
+  const size_t freeBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  const bool made = home::makeBookThumb(path, h);
+#ifdef SIMULATOR
+  // The simulator makes a cover in milliseconds; SIM_COVER_MS gives it the device's seconds, to see the note.
+  if (const char* ms = getenv("SIM_COVER_MS")) delay(static_cast<uint32_t>(atoi(ms)));
+#endif
+  if (!made && !home::markNoBookThumb(path, h)) {
+    noCover_[noCoverNext_] = keyOf(path);
+    noCoverNext_ = (noCoverNext_ + 1) % static_cast<int>(sizeof(noCover_) / sizeof(noCover_[0]));
+  }
+  LOG_DBG("CFLIB", "cover %s (%d px): %s, %lu ms, internal free %u before, lowest ever %u", path.c_str(), h,
+          made ? "made" : "none", millis() - t0, static_cast<unsigned>(freeBefore),
+          static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
+  return made;
+}
+
+// A touch while covers are being made: no more for this page (or of a Refresh pass), and the note goes.
+void CfLibraryActivity::stopCovers() {
+  // Only once the note is up: the tap that opened this screen or pressed Refresh must not cancel what it started.
+  if (!loading_.active) return;
+  allCovers_ = false;
+  coversPaused_ = true;
+  {
+    RenderLock lock(*this);
+    loading_ = Loading{};
+  }
+  LOG_INF("CFLIB", "covers stopped by a touch");
+  requestUpdate();
+}
+
+// One of the page's missing covers, after the note (or the cover before it) is on the screen.
+void CfLibraryActivity::coverStep() {
+  if (frames_.load() < coverAfterFrame_) return;
+  int wanted = 0;
+  int slot = -1;
+  for (int i = 0; i < itemCount_; ++i) {
+    if (!items_[i].coverWanted) continue;
+    if (slot < 0) slot = i;
+    ++wanted;
+  }
+  if (slot < 0) return;
+  if (!loading_.active) {
+    // The note first: it is on the page before the first cover stops this task.
+    {
+      RenderLock lock(*this);
+      loading_ = Loading{true, 0, wanted};
+    }
+    coverAfterFrame_ = frames_.load() + 1;
+    requestUpdate();
+    return;
+  }
+  const std::string path = items_[slot].path;
+  const bool made = makeCover(path);
+  Item loaded;
+  loaded.path = path;
+  if (made) loadItemCover(loaded);
+  {
+    RenderLock lock(*this);
+    items_[slot].coverWanted = false;
+    items_[slot].cover.release();
+    items_[slot].cover = loaded.cover;  // the page owns the pixels now
+    loaded.cover = home::Thumb{};
+    loading_.done++;
+    if (wanted <= 1) loading_ = Loading{};
+  }
+  coverAfterFrame_ = frames_.load() + 1;
+  requestUpdate();
+}
+
+// Refresh: the next book in the index without a cover file. Books that have one are passed over quickly.
+void CfLibraryActivity::allCoversStep() {
+  if (frames_.load() < coverAfterFrame_) return;
+  const int total = static_cast<int>(index_.bookCount());
+  const unsigned long t0 = millis();
+  bool made = false;
+  while (allNext_ < total && millis() - t0 < 80) {
+    const uint16_t ordinal = static_cast<uint16_t>(allNext_++);
+    ::library::ClixRecord record{};
+    std::string path;
+    if (!index_.readRecord(ordinal, record) || !index_.readPath(record, path)) continue;
+    const std::string thumb = home::bookThumbPath(path, coverFileH());
+    if (thumb.empty() || Storage.exists(thumb.c_str())) continue;
+    if (std::find(std::begin(noCover_), std::end(noCover_), keyOf(path)) != std::end(noCover_)) continue;
+    if (!loading_.active) {
+      // The note first, then this book on the next pass.
+      --allNext_;
+      {
+        RenderLock lock(*this);
+        loading_ = Loading{true, allNext_, total};
+      }
+      coverAfterFrame_ = frames_.load() + 1;
+      requestUpdate();
+      return;
+    }
+    makeCover(path);
+    made = true;
+    break;
+  }
+  const bool finished = allNext_ >= total;
+  if (finished) {
+    allCovers_ = false;
+    const bool shown = loading_.active;
+    if (shown || made) {
+      loadPage();  // the page's own covers, now on the card (clears the note)
+      coverAfterFrame_ = frames_.load() + 1;
+      requestUpdate();
+    }
+    LOG_INF("CFLIB", "refresh: every cover is made");
+    return;
+  }
+  if (made) {
+    {
+      RenderLock lock(*this);
+      loading_.done = allNext_;
+      // The page's own books show their covers as the pass reaches them.
+      for (int i = 0; i < itemCount_; ++i) {
+        if (!items_[i].coverWanted) continue;
+        const std::string thumb = home::bookThumbPath(items_[i].path, coverFileH());
+        if (thumb.empty() || !Storage.exists(thumb.c_str())) continue;
+        items_[i].coverWanted = false;
+        loadItemCover(items_[i]);
+      }
+    }
+    coverAfterFrame_ = frames_.load() + 1;
+    requestUpdate();
+  }
+}
+
+// Anything the reader did on the screen or the Back button this pass.
+bool CfLibraryActivity::anyInput() const {
+  int x = 0;
+  int y = 0;
+  return mappedInput.isScreenTouchHeld(x, y) || mappedInput.wasScreenTapped(x, y) ||
+         mappedInput.wasScreenLongPress(x, y) || mappedInput.wasScreenTouchReleased() ||
+         mappedInput.wasSwipe() != MappedInputManager::SwipeDir::None ||
+         mappedInput.wasReleased(MappedInputManager::Button::Back);
+}
+
+// --- Input --------------------------------------------------------------------------------------------------------
+
+void CfLibraryActivity::afterChange(const bool cleanRefresh) {
+  loadPage();
+  if (cleanRefresh || ++turnsSinceClean_ >= 5) {
+    // Covers leave ghosts on fast refreshes: every fifth page is a cleaning refresh.
+    turnsSinceClean_ = 0;
+    cleanNext_ = true;
+  }
+  requestUpdate();
+}
+
+void CfLibraryActivity::handleBack() {
+  if (!query_.empty()) {
+    query_.clear();
+    applyFilter();
+    first_ = 0;
+    afterChange(false);
+    return;
+  }
+  onGoHome();
+}
+
+void CfLibraryActivity::turnPage(const int direction) {
+  const int next = direction > 0 ? nextPage(first_, count_, perPage_) : previousPage(first_, perPage_);
+  if (next == first_) return;
+  const unsigned long t0 = millis();
+  first_ = next;
+  afterChange(false);
+  LOG_INF("CFLIB", "page turn to %d: %lu ms", first_ + 1, millis() - t0);
+}
+
+void CfLibraryActivity::selectTab(const int tab) {
+  if (tab < 0 || tab >= kTabs) return;
+  // A tap on the selected one turns its order round.
+  if (tab == tab_) descendingTabs_ ^= static_cast<uint8_t>(1u << tab);
+  tab_ = tab;
+  order_ = orderFor(tab_, descendingTabs_);
+  applyFilter();
+  first_ = 0;
+  afterChange(false);
+}
+
+void CfLibraryActivity::toggleView() {
+  {
+    RenderLock lock(*this);
+    grid_ = !grid_;
+    for (Item& item : items_) item.cover.release();  // made at the other view's size
+  }
+  SETTINGS.cfLibraryView = grid_ ? CrossPointSettings::CF_LIBRARY_COVERS : CrossPointSettings::CF_LIBRARY_LIST;
+  SETTINGS.saveToFile();
+  afterChange(true);
+}
+
+void CfLibraryActivity::openSearch() {
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_LIBRARY_SEARCH), query_, 48,
+                                                           InputType::Text);
+  if (!keyboard) {
+    LOG_ERR("CFLIB", "OOM: search keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      query_ = std::get<KeyboardResult>(result.data).text;
+      applyFilter();
+      first_ = 0;
+    }
+    afterChange(true);
+  });
+}
+
+void CfLibraryActivity::openEntry(const int slot) {
+  if (slot < 0 || slot >= itemCount_) return;
+  const std::string path = items_[slot].path;  // only the main task writes the page
+  if (path.empty()) return;
+  // The reader opens files of its own: the index handle goes first.
+  index_.close();
+  onSelectBook(path);
+}
+
+// Hold on a book: open it, take it off the recent books (a pinned one), or delete it.
+void CfLibraryActivity::showOptions(const int slot) {
+  if (slot < 0 || slot >= itemCount_) return;
+  const std::string path = items_[slot].path;
+  const std::string title = items_[slot].title;
+  const bool pinned = query_.empty() && (openedOnly() || items_[slot].entry < pins_.shown);
+  const char* withRecent[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE)};
+  const char* plain[] = {tr(STR_OPEN), tr(STR_DELETE)};
+  popup_.show(tr(STR_LIBRARY), title.c_str(), pinned ? withRecent : plain, pinned ? 3 : 2, 0,
+              [this, path, title, pinned](const int choice) {
+                if (choice == 0) {
+                  index_.close();
+                  onSelectBook(path);
+                } else if (pinned && choice == 1) {
+                  promptRemoveRecent(path, title);
+                } else if (choice == (pinned ? 2 : 1)) {
+                  promptDelete(path, title);
+                }
+                requestUpdate();
+              });
+  requestUpdate();
+}
+
+void CfLibraryActivity::promptRemoveRecent(const std::string& path, const std::string& title) {
+  auto confirm = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_REMOVE_FROM_RECENTS), title);
+  if (!confirm) return;
+  startActivityForResult(std::move(confirm), [this, path](const ActivityResult& result) {
+    if (!result.isCancelled && RECENT_BOOKS.removeByPath(path)) {
+      RenderLock lock(*this);
+      resolvePins();
+    }
+    afterChange(true);
+  });
+}
+
+void CfLibraryActivity::promptDelete(const std::string& path, const std::string& title) {
+  index_.close();
+  auto confirm = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE_ITEM_CONFIRM), title);
+  if (!confirm) {
+    openIndex();
+    return;
+  }
+  startActivityForResult(std::move(confirm), [this, path](const ActivityResult& result) {
+    if (result.isCancelled) {
+      openIndex();
+      afterChange(true);
+      return;
+    }
+    if (!removeBookFile(path)) LOG_ERR("CFLIB", "cannot delete %s", path.c_str());
+    RECENT_BOOKS.removeByPath(path);
+    rebuildIndex();
+  });
+}
+
+void CfLibraryActivity::loop() {
+  // 6i: any touch ends cover making for this page (and a Refresh pass), then does what it always does.
+  if (anyInput()) {
+    quietSinceMs_ = millis();
+    stopCovers();
+  }
+  if (popup_.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+
+  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    handleBack();
+    return;
+  }
+
+  // Pages: a vertical swipe or the side buttons (no selection is shown; Confirm does nothing).
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+    turnPage(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
+    return;
+  }
+  bool paged = false;
+  ButtonNavigator::onNextPress([&] {
+    turnPage(1);
+    paged = true;
+  });
+  ButtonNavigator::onPreviousPress([&] {
+    turnPage(-1);
+    paged = true;
+  });
+  if (paged) return;
+
+  int tx = 0;
+  int ty = 0;
+  const bool held = mappedInput.wasScreenLongPress(tx, ty);
+  if (held || mappedInput.wasScreenTapped(tx, ty)) {
+    ui::Hit hit{};
+    bool found = false;
+    {
+      RenderLock lock(*this);
+      if (const ui::Hit* h = hits_.find(tx, ty)) {
+        hit = *h;
+        found = true;
+      }
+    }
+    if (!found) return;
+    haptic_feedback::touchAction();
+    switch (hit.id) {
+      case HitItem:
+        if (held) {
+          showOptions(hit.value);
+        } else {
+          openEntry(hit.value);
+        }
+        return;
+      case HitSegment:
+        selectTab(hit.value);
+        return;
+      case HitView:
+        toggleView();
+        return;
+      case HitRefresh:
+        rebuildIndex();
+        return;
+      case HitSearch:
+        openSearch();
+        return;
+      case HitTransfer:
+        index_.close();
+        net::wifiPageOrigin(net::Screen::Library);  // 6o: leaving File Transfer comes back here
+        activityManager.goToFileTransfer();
+        return;
+      case HitFiles:
+        index_.close();
+        activityManager.goToFileBrowser();
+        return;
+      default:
+        return;
+    }
+  }
+
+  // After the page is up: the percents and covers it still lacks, one per pass. The page is drawn again once they
+  // are done, or once the rest has to wait (no covers are made while sound plays).
+  if (!firstFrameDone_ || popup_.isActive()) return;
+  if (percentPending()) {
+    if (percentOnce()) pageChanged_ = true;
+    if (!percentPending() && pageChanged_) {
+      pageChanged_ = false;
+      requestUpdate();
+    }
+    return;
+  }
+  // Covers: only on a screen left alone for a moment, and asked again a second later while sound says no.
+  if (!allCovers_ && (coversPaused_ || !coverWanted())) return;
+  if (millis() - quietSinceMs_ < kCoverQuietMs) return;
+  if (static_cast<int32_t>(millis() - nextCoverCheckMs_) < 0) return;
+  if (!coverWorkAllowed()) {
+    nextCoverCheckMs_ = millis() + 1000;
+    if (loading_.active) {
+      RenderLock lock(*this);
+      loading_ = Loading{};
+      requestUpdate();
+    }
+    allCovers_ = false;
+    return;
+  }
+  if (allCovers_) {
+    allCoversStep();
+  } else {
+    coverStep();
+  }
+}
+
+// --- Drawing ------------------------------------------------------------------------------------------------------
+
+void CfLibraryActivity::render(RenderLock&&) {
+  if (popup_.processRender(renderer, mappedInput)) return;
+  renderer.clearScreen();
+  hits_.clear();
+  ui::statusBar(renderer);
+  drawHeader();
+  drawTabs();
+  if (empty_ != Empty::None) {
+    drawEmpty();
+  } else if (grid_) {
+    drawGrid();
+  } else {
+    drawList();
+  }
+  drawCount();
+  drawLoading();
+  renderer.displayBuffer(cleanNext_.exchange(false) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+  firstFrameDone_ = true;
+  frames_.fetch_add(1);
+}
+
+void CfLibraryActivity::drawHeader() {
+  const int viewX = buttonX(2);
+  ui::pageHeader(renderer, ui::kBackTop, shown_.searching ? tr(STR_LIBRARY) : tr(STR_CF_HOME), title_.c_str(),
+                 viewX - kButtonGap - ui::kSide);
+  struct Button {
+    int x;
+    Hit hit;
+  };
+  const Button buttons[] = {{viewX, HitView}, {buttonX(1), HitRefresh}, {buttonX(0), HitSearch}};
+  for (const Button& b : buttons) {
+    const int x = ui::mx(b.x, kButton);
+    frame(renderer, x, kButtonY, kButton, kButton, 2);
+    const int ix = x + (kButton - 24) / 2;
+    const int iy = kButtonY + (kButton - 24) / 2;
+    if (b.hit == HitView) {
+      if (grid_) {
+        listIcon(renderer, ix, iy);
+      } else {
+        gridIcon(renderer, ix, iy);
+      }
+    } else if (b.hit == HitRefresh) {
+      refreshIcon(renderer, ix, iy, true, 24);
+    } else {
+      searchIcon(renderer, ix, iy);
+    }
+    hits_.add(x, kButtonY, kButton, kButton, b.hit);
+  }
+}
+
+void CfLibraryActivity::drawTabs() {
+  const char* labels[kTabs] = {tabLabel(kRecent), tabLabel(kTitle), tabLabel(kAuthor)};
+  const Face f = face::bodyStrong();
+  int segX[kTabs + 1] = {};
+  ui::segmented(renderer, ui::kSide, kTabsY, ui::contentW(), kTabsH, labels, kTabs, shown_.tab, f, segX, true);
+  for (int i = 0; i < kTabs; ++i) {
+    int sx = 0;
+    int sw = 0;
+    ui::segmentSpan(segX, kTabs, i, sx, sw);
+    hits_.add(sx, kTabsY, sw, kTabsH, HitSegment, i);
+  }
+  // The selected one again, with its direction mark after the label (before it, right to left).
+  int sx = 0;
+  int sw = 0;
+  ui::segmentSpan(segX, kTabs, shown_.tab, sx, sw);
+  const char* label = labels[shown_.tab];
+  const int lw = textWidth(renderer, f, label);
+  constexpr int kMarkW = 9;
+  constexpr int kMarkGap = 6;
+  if (lw + kMarkGap + kMarkW > sw - 12) return;  // too long for a mark: as segmented() drew it
+  renderer.fillRect(sx, kTabsY + 2, sw, kTabsH - 4, true);
+  const int start = sx + (sw - lw - kMarkGap - kMarkW) / 2;
+  const int base = baseline(f, kTabsY + 2 + (kTabsH - 4 - lineBox(f)) / 2);
+  const int labelX = rtl() ? start + kMarkW + kMarkGap : start;
+  const int markX = rtl() ? start : start + lw + kMarkGap;
+  textWhite(renderer, f, labelX, base, label);
+  directionMark(renderer, markX, kTabsY + kTabsH / 2 - 3, shown_.descending);
+}
+
+void CfLibraryActivity::drawList() {
+  const Face tf = face::rowLabel();
+  const Face af = face::tiny();
+  const Face pf = face::rowValue();
+  const int pctW = textWidth(renderer, pf, "100%") + 12;
+  const int maxW = ui::contentRight() - pctW - kRowTextX;
+  for (int i = 0; i < itemCount_; ++i) {
+    const Item& item = items_[i];
+    const int y = kListTop + i * list_.rowH;
+    const int h = list_.rowH;
+    home::drawBookFit(renderer, item.cover, ui::mx(ui::kSide, kThumbW), y + (h - kThumbH) / 2, kThumbW, kThumbH, true);
+    const auto lines = renderer.wrappedText(tf.id, item.title.c_str(), maxW, 2, tf.style);
+    const int n = std::max(1, static_cast<int>(lines.size()));
+    const bool hasAuthor = !item.author.empty();
+    const int block = n * lineBox(tf) + (hasAuthor ? lineBox(af) : 0);
+    const int top = y + (h - block) / 2;
+    for (int k = 0; k < static_cast<int>(lines.size()); ++k) {
+      ui::textFrom(renderer, tf, kRowTextX, baseline(tf, top + k * lineBox(tf)), lines[k].c_str(), kInk, maxW);
+    }
+    if (hasAuthor) {
+      ui::textFrom(renderer, af, kRowTextX, baseline(af, top + n * lineBox(tf)), item.author.c_str(), kGrey, maxW);
+    }
+    if (item.percent >= 0) {
+      char pct[8];
+      snprintf(pct, sizeof(pct), "%d%%", item.percent);
+      ui::textTo(renderer, pf, ui::contentRight(), baseline(pf, top), pct, kInk);
+    }
+    if (i + 1 < itemCount_) hairline(renderer, ui::kSide, y + h - 1, ui::contentW());
+    hits_.add(ui::kSide, y, ui::contentW(), h, HitItem, i);
+  }
+}
+
+void CfLibraryActivity::drawGrid() {
+  const GridLayout& g = gridLayout_;
+  const Face f = face::bodyStrong();
+  for (int i = 0; i < itemCount_; ++i) {
+    const Item& item = items_[i];
+    const int x = ui::kSide + (i % g.cols) * (g.cellW + g.gap);
+    const int y = kListTop + 8 + (i / g.cols) * g.pitch;
+    const int cellX = ui::mx(x, g.cellW);
+    home::drawBookFit(renderer, item.cover, cellX, y, g.cellW, g.coverH, true);
+    const int textTop = y + g.coverH + 8;
+    const int n = drawLines(renderer, f, x, baseline(f, textTop), g.cellW, item.title.c_str(), 2);
+    if (item.percent >= 0) meter(renderer, cellX, textTop + std::max(1, n) * lineBox(f) + 4, g.cellW, item.percent);
+    hits_.add(cellX, y, g.cellW, g.pitch - 12, HitItem, i);
+  }
+}
+
+void CfLibraryActivity::drawEmpty() {
+  openBookIcon(renderer, ui::mx(ui::kSide, kEmptyIcon), kEmptyIconY);
+  const char* message = tr(STR_CF_LIBRARY_EMPTY);
+  if (empty_ == Empty::NoMatches) message = tr(STR_LIBRARY_NO_RESULTS);
+  if (empty_ == Empty::NoOpened) message = tr(STR_LIBRARY_NO_OPENED);
+  if (empty_ == Empty::SearchFailed) message = tr(STR_LIBRARY_SEARCH_UNAVAILABLE);
+  const Face f = face::homeTitle();
+  const int firstBase = kEmptyIconY + kEmptyIcon + 40;
+  const int n = drawLines(renderer, f, ui::kSide, firstBase, ui::contentW(), message, 3);
+  if (empty_ != Empty::NoBooks) return;
+  // Where books come from.
+  const int ruleY = firstBase + (n - 1) * lineBox(f) + 20;
+  renderer.fillRect(ui::kSide, ruleY, ui::contentW(), 1, true);
+  int y = ruleY + 14;
+  ui::listRow(renderer, y, kEmptyRowH, tr(STR_FILE_TRANSFER), tr(STR_CF_FILE_TRANSFER_NOTE), true, true);
+  hits_.add(ui::kSide, y, ui::contentW(), kEmptyRowH, HitTransfer);
+  y += kEmptyRowH;
+  ui::listRow(renderer, y, kEmptyRowH, tr(STR_BROWSE_FILES), tr(STR_CF_BROWSE_FILES_NOTE), true, true);
+  hits_.add(ui::kSide, y, ui::contentW(), kEmptyRowH, HitFiles);
+}
+
+// 6i: "Loading covers 2 / 6" in a framed box at the foot of the page, clear of the covers it reports on, its text on
+// the count's baseline (6k). It sits at the centre; beside a long count it moves to the left edge, away from the
+// count, which is at the right in either direction.
+void CfLibraryActivity::drawLoading() {
+  if (!loading_.active || empty_ != Empty::None) return;
+  char note[64];
+  snprintf(note, sizeof(note), "%s %d / %d", tr(STR_CF_LOADING_COVERS), std::min(loading_.done + 1, loading_.total),
+           loading_.total);
+  const Face f = face::bodyStrong();
+  const int tw = textWidth(renderer, f, note);
+  const int w = tw + 28;
+  const int h = lineBox(f) + 16;
+  const int base = ui::screenH() - kCountFromBottom;  // drawCount()'s
+  const int y = base - baseline(f, 0) - 8;            // the line box 8 px under the box's top, as before
+  char count[40];
+  countLabel(count, sizeof(count), shown_.first, perPage_, count_);
+  const int countW = count[0] ? textWidth(renderer, face::bodyMedium(), count) + 12 : 0;
+  int x = (ui::screenW() - w) / 2;
+  if (x + w > ui::contentRight() - countW) x = ui::kSide;
+  renderer.fillRect(x, y, w, h, false);
+  frame(renderer, x, y, w, h, 2);
+  text(renderer, f, x + 14, base, note, kInk, tw + 2);
+}
+
+void CfLibraryActivity::drawCount() {
+  char count[40];
+  countLabel(count, sizeof(count), shown_.first, perPage_, count_);
+  if (!count[0]) return;
+  // At the bottom right in either direction, as the mock-ups keep it.
+  textRight(renderer, face::bodyMedium(), ui::contentRight(), ui::screenH() - kCountFromBottom, count);
+}
+
+}  // namespace cf::library
+
+#endif  // CROSSFADE_AUDIO

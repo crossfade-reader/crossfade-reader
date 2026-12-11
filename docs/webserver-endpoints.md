@@ -95,9 +95,21 @@ Response:
 Hidden dotfiles are omitted unless the device setting `showHiddenFiles` is
 enabled. `System Volume Information` and `XTCache` are always hidden/protected.
 
-The saved-credential stores (`/.crosspoint/wifi.json`, `opds.json`,
-`koreader.json`) can never be downloaded, uploaded, renamed, moved, deleted or
-written by a plugin over the network, however the path is spelled.
+The protected files listed in `src/network/ProtectedPaths.h` are never listed,
+downloaded, uploaded, renamed, moved, deleted or written by a plugin over the
+network, however the path is spelled (case, `..`, repeated slashes, trailing
+dots or spaces, 8.3 aliases). They are the saved-credential stores
+(`/.crosspoint/wifi.json`, `opds.json`, `koreader.json`, `opds_tokens.json`,
+`lcp_passphrases.json`, `lcp_device.json`) and CrossFade's private files: the
+FreeAstroAPI key (`/cosmos/freeastro-key.txt`), the Cosmos settings and caches
+(`/.crosspoint/cosmos/`), the calendar subscriptions (`/data/calendars.txt`) and
+fetched events, the podcast subscriptions (`/podcasts/feeds.txt`) and each
+show's `show.bin` and `episodes.bin`, and the diagnostic logs
+(`/audio-log*.txt`, `/audio-trace*.txt`, `/crash_report.txt`).
+
+`/podcasts/feeds.txt`, `/data/calendars.txt` and `/cosmos/freeastro-key.txt`
+can be uploaded while the card has none, to set them up; once there, they are
+not read back or replaced over the network (use USB or the device's screens).
 
 ### `GET /download`
 
@@ -113,8 +125,9 @@ Query parameters:
 |-----------|----------|-------------|
 | `path` | Yes | File path to download |
 
-Protected dotfiles, `System Volume Information`, `XTCache`, and the credential
-stores cannot be downloaded. EPUB files are served as `application/epub+zip`; other files use
+Files in hidden folders (any path component that starts with `.`),
+`System Volume Information`, `XTCache`, and the protected files cannot be
+downloaded. EPUB files are served as `application/epub+zip`; other files use
 `application/octet-stream`.
 
 ### `POST /upload`
@@ -221,7 +234,7 @@ Form parameters:
 | `path` | Yes, unless `paths` is provided | Single path to delete |
 | `paths` | Yes, unless `path` is provided | JSON array of paths to delete |
 
-`System Volume Information`, `XTCache` and the saved-credential stores cannot be
+`System Volume Information`, `XTCache` and the protected files cannot be
 deleted. Hidden items (names that start with `.`) can be deleted. Non-empty
 folders are rejected. EPUB cache data for deleted files is cleared.
 
@@ -539,6 +552,25 @@ The final field is the WebSocket upload port.
 
 ## Network Modes
 
+### Lock code
+
+A File Transfer session (not the Calibre connection) is locked. When the web server starts the reader makes a random
+six-digit code and shows it on its File Transfer screen. Until a browser has sent it (`POST /api/unlock` with
+`{"code":"123456"}`, answered with the `cfSession` cookie, HttpOnly and SameSite=Strict) every route is refused except
+`GET /lock` and the page's stylesheet, icons and font: pages redirect to `/lock`, API calls, uploads and WebDAV
+requests get `401`. The cookie also gates the WebSocket upload handshake (port 81). A WebDAV client may send the code
+as the password of HTTP Basic authentication (any user name). Five wrong codes in a row make the reader refuse every
+try for 30 seconds, doubling with each further five, up to 15 minutes (`429`, `Retry-After`). The Calibre desktop
+plug-in cannot type a code, so it does not connect to a locked File Transfer session.
+
+### Set-up endpoints
+
+`GET /api/setup` returns `{"feeds":[{"id","name"}],"calendars":[{"id","name"}],"keySaved":bool}`: names only, never an
+address or the key. `POST /api/setup/feeds {"url"}` and `/api/setup/feeds/delete {"id"}` edit `/podcasts/feeds.txt`;
+`POST /api/setup/calendars {"name","url"}` and `/api/setup/calendars/delete {"id"}` edit `/data/calendars.txt`;
+`POST /api/setup/key {"key"}` replaces `/cosmos/freeastro-key.txt`. The first four answer with the new state; errors are
+`400 {"error":"..."}`. The generic file routes and WebDAV still refuse these files (`ProtectedPaths.h`).
+
 ### Station Mode (STA)
 
 - Device joins an existing 2.4 GHz Wi-Fi network.
@@ -547,7 +579,8 @@ The final field is the WebSocket upload port.
 
 ### Access Point Mode (AP)
 
-- Device creates an open hotspot named `CrossPoint-Reader`.
+- Device creates a WPA2 hotspot named `CrossFade-Reader`. Its password is 12 random characters made from the
+  hardware random source each time the hotspot starts; the screen shows it and the Wi-Fi QR code carries it.
 - The device shows a Wi-Fi QR code and URL QR code.
 - The fallback IP is typically `192.168.4.1`.
 - `/api/status` returns `"mode": "AP"` and `"rssi": 0`.
@@ -700,8 +733,8 @@ plus optional `"method"` (`GET`, `POST`, `PUT`, `PATCH`, or `DELETE`; default
 Writes one small file to SD. The content is sent as a multipart file part
 (`api.writeFile()` builds it), so binary data, including NUL bytes, arrives
 intact. It streams to `<path>.tmp` and replaces `path` only after a complete,
-non-empty body. `path` must be absolute, without `..`, and not a credential
-store. A plugin keeps its own files in its install folder (`api.dir`). As with
+non-empty body. `path` must be absolute, without `..`, and not a protected
+file. A plugin keeps its own files in its install folder (`api.dir`). As with
 `/api/fetch`, writing a book file marks the Library index stale.
 
 - **Success:** `200 {"ok":true,"bytes":N}`.

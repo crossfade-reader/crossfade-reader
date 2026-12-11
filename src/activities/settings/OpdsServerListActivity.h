@@ -27,6 +27,8 @@ class OpdsServerListActivity final : public UiListActivity {
   // Picker mode backs out to the home menu rather than finishing.
   void onBackButton() override;
   const char* headerTitle() const override;
+  int cfListTop() const override;
+  bool cfRowOpens(int index) const override;
 
   bool pickerMode = false;
   OptionPopup optionPopup;

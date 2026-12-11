@@ -24,10 +24,15 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   static constexpr unsigned long START_FAILURE_TIMEOUT_MS = 30UL * 1000UL;
   static constexpr unsigned long FORCED_DISCONNECT_TIMEOUT_MS = 1000UL;
   static constexpr unsigned long HOST_SUSPEND_TIMEOUT_MS = 2000UL;
+  // A computer may reset the bus once or twice while it takes the drive: only a disconnect that lasts ends it.
+  static constexpr unsigned long DISCONNECT_HOLD_MS = 2000UL;
 
   static void driveScreen(UiScreen& screen, void* user);
   void buildDriveScreen(UiScreen& screen) const;
-  void restartToHome();
+  // Why the session ended, kept across the restart (serial is gone while the drive is up) and logged at the next
+  // start by reportLastExit().
+  enum class Exit : uint8_t { None, StartFailed, NoComputer, Back, Ejected, Disconnected, Suspended, IoError, Unsupported };
+  void restartToHome(Exit why);
 
   State state = State::Unsupported;
   bool preparing = true;
@@ -39,4 +44,12 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   unsigned long startFailureStartedAt = 0;
   unsigned long forcedDisconnectRequestedAt = 0;
   unsigned long hostSuspendStartedAt = 0;
+  unsigned long disconnectedAt = 0;
+  bool disconnectPending = false;
+  bool everConnected = false;
+  unsigned long connectedAfterMs = 0;
+
+ public:
+  // Logs how the last USB Drive session ended, once (main.cpp calls it at start-up).
+  static void reportLastExit();
 };

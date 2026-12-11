@@ -1,0 +1,987 @@
+#include "audio/AudioConfig.h"
+
+#if CROSSFADE_AUDIO
+
+#include <Arduino.h>
+#include <Controls.h>
+#include <HalStorage.h>
+#include <I18n.h>
+#include <Logging.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "MusicApp.h"
+#include "apps/AudioApps.h"
+#include "apps/audioui/AudioUi.h"
+#include "apps/audioui/WheelUi.h"
+#include "audio/AudioLog.h"
+#include "audio/AudioSettings.h"
+#include "audio/CoverArt.h"
+#if CROSSFADE_AUDIO_LE
+#include "audio/LeAudioLink.h"
+#include "audio/LeStatusLine.h"
+#endif
+#include "audio/MusicLibrary.h"
+#include "crossfade/settings/CfAudioStatus.h"
+
+namespace apps::music {
+
+using namespace apps::audioui;
+using audio::MusicLibrary;
+using audio::Player;
+using audio::PlayState;
+
+namespace {
+
+// The player screen (top) and the wheel (bottom), as drawn in D1-D3.
+constexpr int kBarH = 50;
+constexpr int kListTop = 56;
+constexpr int kRowWheel = 42;
+constexpr int kRowFull = 52;
+// The wheel: kWheelTop, kWheelInner, wheelCx(), wheelCy() and wheelR() from WheelUi.h.
+constexpr float kStepRadians = 3.14159265f / 6.0f;  // 30 degrees per row
+constexpr unsigned long kPauseRedrawMs = 280;       // Now Playing: the seek once the ring rests this long
+// c.9.9: while a song plays, Now Playing's times and bar move every 5 s (a fast refresh of the changed pixels; the
+// render task runs below the earbuds' encoder, priority 1 against 5 on core 1, so it cannot hold the encoder up).
+constexpr uint32_t kTimesEveryMs = 5000;
+constexpr int kNpCover = 150;  // drawn and made at the same size
+
+enum MenuItem : int { kPlaylists, kArtists, kAlbums, kSongs, kShuffleSongs, kSettings, kNowPlaying, kMenuCount };
+enum SettingItem : int { kSetWheel, kSetShuffle, kSetRepeat, kSetStartVolume, kSetRescan, kSettingCount };
+constexpr int kStartVolumes[] = {10, 15, 20, 25, 30, 40};
+
+// Wheel-off tap targets.
+enum Target : int { kRowTarget = 1, kNpPrev = 40, kNpPlay, kNpNext, kNpShuffle, kNpRepeat };
+
+const char* menuLabel(const int i) {
+  switch (i) {
+    case kPlaylists:
+      return tr(STR_MUSIC_PLAYLISTS);
+    case kArtists:
+      return tr(STR_MUSIC_ARTISTS);
+    case kAlbums:
+      return tr(STR_MUSIC_ALBUMS);
+    case kSongs:
+      return tr(STR_MUSIC_SONGS);
+    case kShuffleSongs:
+      return tr(STR_MUSIC_SHUFFLE_SONGS);
+    case kSettings:
+      return tr(STR_SETTINGS_TITLE);
+    case kNowPlaying:
+      return tr(STR_MUSIC_NOW_PLAYING);
+    default:
+      return "";
+  }
+}
+
+const char* repeatLabel(const audio::Repeat r) {
+  switch (r) {
+    case audio::Repeat::Off:
+      return tr(STR_STATE_OFF);
+    case audio::Repeat::All:
+      return tr(STR_MUSIC_REPEAT_ALL);
+    case audio::Repeat::One:
+      return tr(STR_MUSIC_REPEAT_ONE);
+  }
+  return "";
+}
+
+void stemOf(const char* path, char* out, const size_t cap) {
+  const char* slash = strrchr(path, '/');
+  snprintf(out, cap, "%s", slash ? slash + 1 : path);
+  char* dot = strrchr(out, '.');
+  if (dot && dot != out) *dot = '\0';
+}
+
+}  // namespace
+
+void MusicApp::init(const int width, const int height) {
+  width_ = width;
+  height_ = height;
+  wheel_ = audio::settings().wheel != 0;
+  stack_[0] = Frame{Level::Menu, 0, 0, 0};
+  depth_ = 0;
+  Player::get().prepareOutput();  // not the wired USB host: that starts with the first play
+  Player::get().snapshot(np_);
+  busy_ = Busy::Check;
+  busyShown_ = false;
+  openOnPlayer_ = audio_apps::takeOpenOnPlayer("music");
+  fromHome_ = false;
+  full_ = true;
+}
+
+void MusicApp::enterPlayerIfAsked() {
+  if (!openOnPlayer_) return;
+  openOnPlayer_ = false;
+  if (noMusic_ || np_.source != audio::Source::Music) return;
+  push(Level::NowPlaying, 0);
+  fromHome_ = true;
+}
+
+bool MusicApp::fullScreen() const { return wheel_; }
+
+bool MusicApp::takeFullRefresh() {
+  const bool r = full_;
+  full_ = false;
+  return r;
+}
+
+AppHints MusicApp::hints() const {
+  AppHints h;
+  h.back = tr(STR_BACK);
+  h.confirm = tr(STR_OK_BUTTON);
+  return h;
+}
+
+// --- Lists -------------------------------------------------------------------
+
+int MusicApp::visibleRows() const {
+  if (wheel_) return (kWheelTop - kListTop) / kRowWheel;
+  return std::max(1, (d_.height() - kListTop - 2) / kRowFull);
+}
+
+const char* MusicApp::levelTitle() const {
+  // One level down: the album, artist or playlist by name.
+  static char named[96];
+  MusicLibrary& lib = MusicLibrary::get();
+  const Frame& f = cur();
+  if (f.level == Level::AlbumSongs && lib.isOpen()) {
+    audio::IndexAlbum al;
+    if (lib.index().getAlbum(f.param, al) && al.name[0]) {
+      snprintf(named, sizeof(named), "%s", al.name);
+      return named;
+    }
+  } else if (f.level == Level::ArtistAlbums && lib.isOpen()) {
+    audio::IndexArtist ar;
+    if (lib.index().getArtist(f.param, ar) && ar.name[0]) {
+      snprintf(named, sizeof(named), "%s", ar.name);
+      return named;
+    }
+  } else if (f.level == Level::PlaylistSongs && static_cast<int>(f.param) < lib.playlistCount()) {
+    snprintf(named, sizeof(named), "%s", lib.playlistName(static_cast<int>(f.param)).c_str());
+    return named;
+  }
+  switch (cur().level) {
+    case Level::Menu:
+      return tr(STR_APP_MUSIC);
+    case Level::Playlists:
+    case Level::PlaylistSongs:
+      return tr(STR_MUSIC_PLAYLISTS);
+    case Level::Artists:
+    case Level::ArtistAlbums:
+      return tr(STR_MUSIC_ARTISTS);
+    case Level::Albums:
+    case Level::AlbumSongs:
+      return tr(STR_MUSIC_ALBUMS);
+    case Level::Songs:
+      return tr(STR_MUSIC_SONGS);
+    case Level::Settings:
+      return tr(STR_SETTINGS_TITLE);
+    case Level::NowPlaying:
+      return tr(STR_MUSIC_NOW_PLAYING);
+  }
+  return "";
+}
+
+void MusicApp::loadIds() {
+  const Frame& f = cur();
+  if (idsFor_ == f.level && idsParam_ == f.param) return;
+  ids_.clear();
+  idsFor_ = f.level;
+  idsParam_ = f.param;
+  MusicLibrary& lib = MusicLibrary::get();
+  if (!lib.isOpen()) return;
+  audio::IndexReader& idx = lib.index();
+  switch (f.level) {
+    case Level::Songs: {
+      const uint32_t n = idx.trackCount();
+      ids_.reserve(n);
+      for (uint32_t i = 0; i < n; i++) ids_.push_back(idx.trackIdAt(i));
+      break;
+    }
+    case Level::AlbumSongs: {
+      audio::IndexAlbum album;
+      if (!idx.getAlbum(f.param, album)) break;
+      ids_.resize(album.trackCount);
+      const int got = idx.albumTracks(f.param, ids_.data(), static_cast<int>(album.trackCount));
+      ids_.resize(std::max(0, got));
+      break;
+    }
+    case Level::PlaylistSongs:
+      lib.playlistTracks(static_cast<int>(f.param), ids_);
+      break;
+    default:
+      break;
+  }
+}
+
+int MusicApp::rowCount() const {
+  MusicLibrary& lib = MusicLibrary::get();
+  switch (cur().level) {
+    case Level::Menu:
+      return kMenuCount;
+    case Level::Playlists:
+      return lib.playlistCount();
+    case Level::Artists:
+      return lib.isOpen() ? static_cast<int>(lib.index().artistCount()) : 0;
+    case Level::ArtistAlbums: {
+      audio::IndexArtist a;
+      return lib.isOpen() && lib.index().getArtist(cur().param, a) ? static_cast<int>(a.albumCount) : 0;
+    }
+    case Level::Albums:
+      return lib.isOpen() ? static_cast<int>(lib.index().albumCount()) : 0;
+    case Level::Songs:
+    case Level::AlbumSongs:
+    case Level::PlaylistSongs:
+      const_cast<MusicApp*>(this)->loadIds();
+      return static_cast<int>(ids_.size());
+    case Level::Settings:
+      return kSettingCount;
+    case Level::NowPlaying:
+      return 0;
+  }
+  return 0;
+}
+
+void MusicApp::rowLabel(const int i, char* out, const size_t cap) {
+  out[0] = '\0';
+  MusicLibrary& lib = MusicLibrary::get();
+  audio::IndexReader& idx = lib.index();
+  switch (cur().level) {
+    case Level::Menu:
+      snprintf(out, cap, "%s", menuLabel(i));
+      return;
+    case Level::Playlists:
+      snprintf(out, cap, "%s", lib.playlistName(i).c_str());
+      return;
+    case Level::Artists: {
+      audio::IndexArtist a;
+      if (idx.getArtist(static_cast<uint32_t>(i), a))
+        snprintf(out, cap, "%s", a.name[0] ? a.name : tr(STR_MUSIC_UNKNOWN_ARTIST));
+      return;
+    }
+    case Level::ArtistAlbums: {
+      uint32_t albumIdx = 0;
+      if (idx.artistAlbums(cur().param, &albumIdx, 1, static_cast<uint32_t>(i)) == 1) {
+        audio::IndexAlbum al;
+        if (idx.getAlbum(albumIdx, al)) snprintf(out, cap, "%s", al.name);
+      }
+      return;
+    }
+    case Level::Albums: {
+      audio::IndexAlbum al;
+      if (idx.getAlbum(static_cast<uint32_t>(i), al)) snprintf(out, cap, "%s", al.name);
+      return;
+    }
+    case Level::Songs:
+    case Level::AlbumSongs:
+    case Level::PlaylistSongs: {
+      loadIds();
+      audio::IndexTrack t;
+      if (i < static_cast<int>(ids_.size()) && lib.track(ids_[i], t)) {
+        if (t.title[0]) {
+          snprintf(out, cap, "%s", t.title);
+        } else {
+          stemOf(t.path, out, cap);
+        }
+      }
+      return;
+    }
+    case Level::Settings: {
+      const audio::AudioSettings& s = audio::settings();
+      switch (i) {
+        case kSetWheel:
+          snprintf(out, cap, "%s: %s", tr(STR_MUSIC_WHEEL), s.wheel ? tr(STR_STATE_ON) : tr(STR_STATE_OFF));
+          return;
+        case kSetShuffle:
+          snprintf(out, cap, "%s: %s", tr(STR_MUSIC_SHUFFLE), s.shuffle ? tr(STR_STATE_ON) : tr(STR_STATE_OFF));
+          return;
+        case kSetRepeat:
+          snprintf(out, cap, "%s: %s", tr(STR_MUSIC_REPEAT), repeatLabel(static_cast<audio::Repeat>(s.repeat)));
+          return;
+        case kSetStartVolume:
+          snprintf(out, cap, "%s: %d%%", tr(STR_MUSIC_START_VOLUME), s.musicStartVolume);
+          return;
+        case kSetRescan:
+          snprintf(out, cap, "%s", tr(STR_MUSIC_RESCAN));
+          return;
+        default:
+          return;
+      }
+    }
+    case Level::NowPlaying:
+      return;
+  }
+}
+
+void MusicApp::push(const Level level, const uint32_t param) {
+  if (depth_ + 1 >= static_cast<int>(sizeof(stack_) / sizeof(stack_[0]))) return;
+  stack_[++depth_] = Frame{level, 0, 0, param};
+  full_ = true;
+}
+
+void MusicApp::back() {
+  if (depth_ > 0) {
+    depth_--;
+    full_ = true;
+  }
+}
+
+void MusicApp::moveCursor(const int delta) {
+  Frame& f = cur();
+  if (f.level == Level::NowPlaying) return;
+  const int n = rowCount();
+  if (n <= 0) return;
+  f.cursor = std::max(0, std::min(n - 1, f.cursor + delta));
+  const int rows = visibleRows();
+  if (f.cursor < f.top) f.top = f.cursor;
+  if (f.cursor >= f.top + rows) f.top = f.cursor - rows + 1;
+}
+
+void MusicApp::playFrom(const int index, const bool shuffle) {
+  pendingQueue_ = index;
+  pendingShuffle_ = shuffle;
+  busy_ = Busy::Queue;
+  busyShown_ = false;
+}
+
+void MusicApp::select() {
+  Frame& f = cur();
+  MusicLibrary& lib = MusicLibrary::get();
+  switch (f.level) {
+    case Level::Menu:
+      switch (f.cursor) {
+        case kPlaylists:
+          push(Level::Playlists, 0);
+          return;
+        case kArtists:
+          push(Level::Artists, 0);
+          return;
+        case kAlbums:
+          push(Level::Albums, 0);
+          return;
+        case kSongs:
+          push(Level::Songs, 0);
+          return;
+        case kShuffleSongs:
+          if (!lib.isOpen() || lib.index().trackCount() == 0) return;
+          push(Level::NowPlaying, 0);
+          playFrom(-1, true);
+          return;
+        case kSettings:
+          push(Level::Settings, 0);
+          return;
+        case kNowPlaying:
+          if (np_.source == audio::Source::Music) push(Level::NowPlaying, 0);
+          return;
+        default:
+          return;
+      }
+    case Level::Playlists:
+      push(Level::PlaylistSongs, static_cast<uint32_t>(f.cursor));
+      return;
+    case Level::Artists:
+      push(Level::ArtistAlbums, static_cast<uint32_t>(f.cursor));
+      return;
+    case Level::ArtistAlbums: {
+      uint32_t albumIdx = 0;
+      if (lib.index().artistAlbums(f.param, &albumIdx, 1, static_cast<uint32_t>(f.cursor)) == 1) {
+        push(Level::AlbumSongs, albumIdx);
+      }
+      return;
+    }
+    case Level::Albums:
+      push(Level::AlbumSongs, static_cast<uint32_t>(f.cursor));
+      return;
+    case Level::Songs:
+    case Level::AlbumSongs:
+    case Level::PlaylistSongs: {
+      const int at = f.cursor;
+      loadIds();
+      if (ids_.empty()) return;
+      std::vector<uint32_t> songs = ids_;
+      push(Level::NowPlaying, 0);
+      ids_ = std::move(songs);
+      playFrom(at, audio::settings().shuffle != 0);
+      return;
+    }
+    case Level::Settings: {
+      audio::AudioSettings& s = audio::settings();
+      switch (f.cursor) {
+        case kSetWheel:
+          s.wheel = s.wheel ? 0 : 1;
+          wheel_ = s.wheel != 0;
+          f.top = 0;
+          full_ = true;
+          break;
+        case kSetShuffle:
+          Player::get().setShuffle(s.shuffle == 0);
+          break;
+        case kSetRepeat:
+          Player::get().setRepeat(static_cast<audio::Repeat>((s.repeat + 1) % 3));
+          break;
+        case kSetStartVolume: {
+          int i = 0;
+          for (int k = 0; k < 6; k++) {
+            if (kStartVolumes[k] == s.musicStartVolume) i = k;
+          }
+          s.musicStartVolume = static_cast<uint8_t>(kStartVolumes[(i + 1) % 6]);
+          break;
+        }
+        case kSetRescan:
+          busy_ = Busy::Check;
+          busyShown_ = false;
+          Storage.remove("/music/.picco-index/signature.bin");
+          break;
+        default:
+          break;
+      }
+      audio::saveSettings();
+      return;
+    }
+    case Level::NowPlaying:
+      Player::get().togglePause();
+      return;
+  }
+}
+
+// --- Drawing -----------------------------------------------------------------
+
+void MusicApp::drawTitleBar(const char* title) {
+  const bool playing = np_.source == audio::Source::Music && np_.state == PlayState::Playing;
+  const bool paused = np_.source == audio::Source::Music && np_.state == PlayState::Paused;
+  if (playing) icon(d_, Icon::Play, 14, 12, 26);
+  if (paused) icon(d_, Icon::Pause, 14, 12, 26);
+  textCenter(d_, sansLarge(), width_ / 2, 10, title, 300);
+  battery(d_, 420, 15, 44, 22, batteryPercent());
+  d_.fillRect(0, kBarH, width_, 3, true);
+}
+
+void MusicApp::drawList() {
+  const int n = rowCount();
+  const int rows = visibleRows();
+  const int rowH = wheel_ ? kRowWheel : kRowFull;
+  Frame& f = cur();
+  if (f.cursor >= n) f.cursor = std::max(0, n - 1);
+  if (f.top > f.cursor) f.top = f.cursor;
+  if (n == 0) {
+    const char* empty = cur().level == Level::Playlists ? tr(STR_MUSIC_NO_PLAYLISTS) : tr(STR_MUSIC_EMPTY);
+    const Face fc = sansBody();
+    d_.setFace(fc.id, fc.style);
+    auto lines = d_.wrapText(empty, width_ - 60, 6);
+    int y = kListTop + 30;
+    for (const auto& l : lines) {
+      textCenter(d_, fc, width_ / 2, y, l.c_str());
+      y += lineHeight(d_, fc);
+    }
+    return;
+  }
+  char label[160];
+  for (int r = 0; r < rows; r++) {
+    const int i = f.top + r;
+    if (i >= n) break;
+    const int y = kListTop + r * rowH;
+    rowLabel(i, label, sizeof(label));
+    drawListRow(d_, width_, y, rowH, label, i == f.cursor, true);
+    if (!wheel_) d_.addTarget(0, y, width_, rowH, kRowTarget + r);
+  }
+}
+
+void MusicApp::drawNowPlaying() {
+  if (np_.source != audio::Source::Music) {
+    textCenter(d_, sansBody(), width_ / 2, 150, tr(STR_MUSIC_NOTHING_PLAYING), width_ - 40);
+    return;
+  }
+  char buf[96];
+  // "2 of 12": right to left at the right. The cover, the controls and the bars keep their places; the lines beside
+  // the cover sit by their own direction (AudioUi.h textOwn).
+  snprintf(buf, sizeof(buf), tr(STR_MUSIC_N_OF_M_FORMAT), np_.index + 1, np_.count);
+  const int countW = textFrom(d_, sansBody(), 20, 56, buf);
+  if (!cover(d_, np_.cover, 20, 96, kNpCover, false))
+    covers_.want(np_.cover, kNpCover);  // made on a tick, then redrawn
+  noteNoCover(d_, np_, kNpCover);
+  const int columnW = width_ - 20 - 188;
+  textOwn(d_, sansLarge(), 188, columnW, 100, np_.title, true, 276);
+  textOwn(d_, sansBody(), 188, columnW, 140, np_.artist, true, 276);
+  textOwn(d_, sansBody(), 188, columnW, 172, np_.album, true, 276);
+  snprintf(buf, sizeof(buf), "%s %s \xC2\xB7 %s %s", tr(STR_MUSIC_SHUFFLE),
+           np_.shuffle ? tr(STR_STATE_ON) : tr(STR_STATE_OFF), tr(STR_MUSIC_REPEAT), repeatLabel(np_.repeat));
+  textOwn(d_, sansSmall(), 188, columnW, 210, buf, true, 276);
+  // c.9.9: while the ring scrubs, the bar and times show where the seek will land (it runs when the ring rests).
+  const uint32_t pos = scrubSteps_ != 0 && np_.durationMs > 0
+                           ? audio::scrubTarget(np_.positionMs, scrubSteps_, np_.durationMs)
+                           : np_.positionMs;
+  const int permille = np_.durationMs ? static_cast<int>(static_cast<uint64_t>(pos) * 1000 / np_.durationMs) : 0;
+  pill(d_, 20, 272, 440, 20, permille);
+  clock(pos, buf, sizeof(buf));
+  text(d_, sansLarge(), 20, 298, buf);
+  remaining(np_.durationMs > pos ? np_.durationMs - pos : 0, buf, sizeof(buf));
+  textRight(d_, sansLarge(), 460, 298, buf);
+  // Volume: speaker, one solid bar, the percentage.
+  constexpr int kVolY = 366;  // the bar's centre line
+  icon(d_, Icon::Speaker, 18, kVolY - 13, 26);
+  snprintf(buf, sizeof(buf), "%d%%", np_.volume);
+  const Face vf = sansBodyBold();
+  const int vw = textWidth(d_, vf, "100%");
+  textRight(d_, vf, 460, kVolY - lineStep(d_, vf) / 2 - 2, buf);
+  volumeBar(d_, 54, kVolY - 7, 460 - vw - 12 - 54, 14, np_.volume);
+  if (!np_.outputReady) {
+    const bool earbuds = audio::Player::get().outputRoute() == audio::OutputRoute::LeAudio;
+    // 6p: the earbuds' note names the device as Settings > Audio does (a pair, a single device, LE Audio).
+    char leNote[96];
+    const char* note =
+        earbuds ? cf::settings::leNotConnectedNote(leNote, sizeof(leNote)) : tr(STR_AUDIO_NO_EARPHONES_SHORT);
+#if CROSSFADE_AUDIO_LE
+    // 4c: while the earbud link looks for them (a play asked for them, or they dropped off), the note says so.
+    if (audio::LeLink* link = earbuds ? audio::defaultLeLink() : nullptr) {
+      audio::LeLinkStatus st;
+      link->status(st);
+      const audio::LeLine line = audio::leStatusLine(st);
+      if (line == audio::LeLine::Looking) note = tr(STR_AUDIO_LE_LOOKING);
+      if (line == audio::LeLine::Connecting) note = tr(STR_AUDIO_LE_CONNECTING);
+      if (line == audio::LeLine::Reconnecting) note = tr(STR_AUDIO_LE_RECONNECTING);
+    }
+#endif
+    // Right to left at the left, across from "2 of 12"; a note too long for the room beside it goes on a second line.
+    const Face nf = sansTiny();
+    const int room = 460 - 20 - countW - 16;
+    if (textWidth(d_, nf, note) <= room) {
+      textTo(d_, nf, 460, 66, note);
+    } else {
+      d_.setFace(nf.id, nf.style);
+      int ny = 66;
+      for (const auto& l : d_.wrapText(note, room, 2)) {
+        textTo(d_, nf, 460, ny, l.c_str());
+        ny += lineStep(d_, nf);
+      }
+    }
+  }
+  if (!wheel_) {
+    // Wheel off: big buttons below.
+    const bool playing = np_.state == PlayState::Playing;
+    circle(d_, 60, 420, 90, false);
+    icon(d_, Icon::Prev, 60 + 25, 445, 40);
+    circle(d_, 180, 405, 120, true);
+    icon(d_, playing ? Icon::Pause : Icon::Play, 180 + 33, 438, 54, false);
+    circle(d_, 330, 420, 90, false);
+    icon(d_, Icon::Next, 330 + 25, 445, 40);
+    d_.addTarget(60, 420, 90, 90, kNpPrev);
+    d_.addTarget(180, 405, 120, 120, kNpPlay);
+    d_.addTarget(330, 420, 90, 90, kNpNext);
+    circle(d_, 160, 560, 64, np_.shuffle);
+    icon(d_, Icon::Shuffle, 160 + 16, 576, 32, !np_.shuffle);
+    circle(d_, 256, 560, 64, np_.repeat != audio::Repeat::Off);
+    icon(d_, Icon::Repeat, 256 + 16, 576, 32, np_.repeat == audio::Repeat::Off);
+    d_.addTarget(160, 560, 64, 64, kNpShuffle);
+    d_.addTarget(256, 560, 64, 64, kNpRepeat);
+  }
+}
+
+void MusicApp::drawWheel() {
+  d_.fillRect(0, kWheelTop, width_, 3, true);
+  // Ring and centre.
+  d_.fillCircle(wheelCx(), wheelCy(), wheelR(), false);
+  ring(d_, wheelCx(), wheelCy(), wheelR(), 4);
+  ring(d_, wheelCx(), wheelCy(), kWheelInner, 4);
+  // MENU, previous, next, play/pause.
+  drawMenuWord(d_);
+  icon(d_, Icon::Prev, wheelCx() - wheelR() + 30, wheelCy() - 18, 36);
+  icon(d_, Icon::Next, wheelCx() + wheelR() - 66, wheelCy() - 18, 36);
+  icon(d_, Icon::PlayPause, wheelCx() - 18, wheelCy() + wheelR() - 62, 36);
+}
+
+void MusicApp::drawBusy() {
+  drawTitleBar(tr(STR_APP_MUSIC));
+  char buf[96];
+  if (busy_ == Busy::Scan) {
+    snprintf(buf, sizeof(buf), tr(STR_MUSIC_READING_FORMAT), MusicLibrary::get().scanDone(),
+             MusicLibrary::get().scanTotal());
+  } else if (busy_ == Busy::Queue) {
+    snprintf(buf, sizeof(buf), "%s", tr(STR_AUDIO_OPENING));
+  } else {
+    snprintf(buf, sizeof(buf), "%s", tr(STR_MUSIC_CHECKING));
+  }
+  textCenter(d_, sansLarge(), width_ / 2, 170, buf, width_ - 40);
+}
+
+void MusicApp::drawNoMusic() {
+  drawTitleBar(tr(STR_APP_MUSIC));
+  const Face fc = sansBody();
+  d_.setFace(fc.id, fc.style);
+  auto lines = d_.wrapText(tr(STR_MUSIC_NO_MUSIC), width_ - 60, 10);
+  int y = 90;
+  for (const auto& l : lines) {
+    textCenter(d_, fc, width_ / 2, y, l.c_str());
+    y += lineHeight(d_, fc);
+  }
+}
+
+void MusicApp::draw() {
+  // Full-screen frames are drawn over the last one: start from white.
+  width_ = d_.width();
+  height_ = d_.height();  // the canvas size changes with the wheel setting
+  // c.9.9: a frame this app asked for to show a wheel step or the times changes only the player screen above the
+  // wheel. In an Update pass the framebuffer still holds the wheel the last full frame drew, so it is not drawn again
+  // (the ring and its labels, on a core the earbuds' encoder keeps about 70 % busy). Other frames (after the light
+  // panel, say) draw everything.
+  const bool topOnly = topOnlyFrame_ && wheel_ && d_.pass() == AppPass::Update;
+  topOnlyFrame_ = false;
+  d_.fillRect(0, 0, width_, topOnly ? kWheelTop : height_, false);
+  wheelFrames_.drawn(millis());
+  drawnPosMs_ = np_.positionMs;
+  covers_.clear();
+  dirty_ = false;
+  if (busy_ != Busy::None) {
+    busyShown_ = true;
+    busyDrawn_ = millis();
+    drawBusy();
+  } else if (noMusic_) {
+    drawNoMusic();
+  } else if (cur().level == Level::NowPlaying) {
+    drawTitleBar(tr(STR_MUSIC_NOW_PLAYING));
+    drawNowPlaying();
+  } else {
+    drawTitleBar(levelTitle());
+    drawList();
+  }
+  if (wheel_ && !topOnly) drawWheel();
+  // The volume card, where the screen does not show the volume itself.
+  if (cardShown_) {
+    const int top = wheel_ ? (kWheelTop - kVolumeCardH) / 2 + 16 : (height_ - kVolumeCardH) / 2;
+    volumeCard(d_, width_ / 2, top, np_.volume);
+  }
+}
+
+// Main task, no render lock (see App::volumeKey): the earphones get the new
+// volume now; tick() redraws when the screen is free.
+void MusicApp::volumeKey(const int direction, const bool repeat) { volumeKeys_.key(direction, repeat); }
+
+// Seeks to where the ring's steps since the last seek point.
+void MusicApp::applyScrub() {
+  if (scrubSteps_ == 0) return;
+  Player::get().snapshot(np_);
+  if (np_.source == audio::Source::Music && np_.durationMs > 0) {
+    Player::get().seekInItem(audio::scrubTarget(np_.positionMs, scrubSteps_, np_.durationMs));
+  }
+  scrubSteps_ = 0;
+  Player::get().snapshot(np_);
+}
+
+// c.9.9: called with the render lock held (tick(), handleTouch()), so the last frame and its refresh are done: one
+// log line per frame that showed a wheel step, with the step-to-screen time.
+void MusicApp::logWheelFrame() {
+  uint32_t total = 0;
+  uint32_t waited = 0;
+  if (wheelFrames_.takeDone(millis(), total, waited)) {
+    LOG_INF("MUSIC",
+            "wheel step on screen: %lu ms from the step to the refresh done (%lu ms of it before the frame began)",
+            static_cast<unsigned long>(total), static_cast<unsigned long>(waited));
+  }
+}
+
+bool MusicApp::tick() {
+  logWheelFrame();
+  MusicLibrary& lib = MusicLibrary::get();
+  if (busy_ == Busy::Check) {
+    if (!busyShown_) return false;
+    noMusic_ = !Storage.exists(audio::kMusicDir);
+    if (noMusic_) {
+      busy_ = Busy::None;
+      full_ = true;
+      return true;
+    }
+    if (lib.checkForChanges() && lib.beginScan()) {
+      busy_ = Busy::Scan;
+      busyShown_ = false;
+      return true;
+    }
+    lib.open();
+    busy_ = Busy::None;
+    idsFor_ = Level::Menu;
+    enterPlayerIfAsked();
+    full_ = true;
+    return true;
+  }
+  if (busy_ == Busy::Scan) {
+    if (lib.scanStep()) {
+      // Show progress every few seconds.
+      return millis() - busyDrawn_ > 3000;
+    }
+    busy_ = Busy::None;
+    idsFor_ = Level::Menu;
+    enterPlayerIfAsked();
+    full_ = true;
+    return true;
+  }
+  if (busy_ == Busy::Queue) {
+    if (!busyShown_) return false;
+    busy_ = Busy::None;
+    if (pendingQueue_ < 0) {
+      // Shuffle Songs: every song, mixed.
+      std::vector<uint32_t> all(lib.isOpen() ? lib.index().trackCount() : 0);
+      for (size_t i = 0; i < all.size(); i++) all[i] = static_cast<uint32_t>(i);
+      if (!all.empty()) {
+        const int start = static_cast<int>(random(static_cast<long>(all.size())));
+        Player::get().playSongs(all, start, true, true);
+        Player::get().setShuffle(true);
+      }
+    } else {
+      Player::get().playSongs(ids_, pendingQueue_, pendingShuffle_);
+    }
+    Player::get().snapshot(np_);
+    full_ = true;
+    return true;
+  }
+  // Volume keys since the last frame: one redraw with the latest value.
+  if (volumeKeys_.takeRedraw()) {
+    Player::get().snapshot(np_);
+    // Now Playing shows the volume itself; elsewhere a card does.
+    cardShown_ =
+        !(busy_ == Busy::None && !noMusic_ && cur().level == Level::NowPlaying && np_.source == audio::Source::Music);
+    return true;
+  }
+  if (cardShown_ && volumeKeys_.cardTimeUp()) {
+    cardShown_ = false;
+    return true;
+  }
+  // A missing cover: made once (one that cannot be made is not tried again, so no redraw loop).
+  if (busy_ == Busy::None && covers_.tick()) return true;
+  // A drag on the wheel: each step asked for its frame (handleTouch()). On Now Playing the seek runs once the ring
+  // rests, then the frame with the new position; a step no frame has shown yet is drawn now.
+  if (scrubSteps_ != 0 && millis() - lastMove_ >= kPauseRedrawMs) {
+    applyScrub();
+    topOnlyFrame_ = true;
+    return true;
+  }
+  if (dirty_ && millis() - lastMove_ >= kPauseRedrawMs) {
+    topOnlyFrame_ = true;
+    return true;
+  }
+  audio::NowPlaying now;
+  Player::get().snapshot(now);
+  const bool changed = now.version != np_.version || now.state != np_.state;
+  np_ = now;
+  if (changed) return true;
+  // The song's times and bar: every 5 s while it plays (c.9.9; c.8.3 to c.9.8 only when the minute changed, so they
+  // stood still between presses). A fast refresh changes only their pixels; the wheel is not drawn again.
+  if (cur().level == Level::NowPlaying && np_.state == PlayState::Playing && scrubSteps_ == 0 &&
+      audio::timesDue(drawnPosMs_, np_.positionMs, kTimesEveryMs)) {
+    drawnPosMs_ = np_.positionMs;  // asked for: a tick before the frame starts does not ask again
+    topOnlyFrame_ = true;
+    return true;
+  }
+  return false;
+}
+
+// --- Input -------------------------------------------------------------------
+
+bool MusicApp::handleInput(const AppButton button) {
+  // The side buttons are volume keys on every screen: volumeKey().
+  if (button == AppButton::Up || button == AppButton::Down) return true;
+  if (busy_ != Busy::None) return button != AppButton::Back;
+  switch (button) {
+    case AppButton::Back:
+      if (atRoot() || noMusic_) return false;
+      if (fromHome_ && depth_ == 1 && cur().level == Level::NowPlaying) return false;  // back to Home
+      back();
+      return true;
+    case AppButton::Up:
+    case AppButton::Down:
+      return true;  // handled above
+    case AppButton::Left:
+    case AppButton::Right: {
+      // ◀ ▶ and sideways swipes: a page of the list, or the previous / next
+      // song on Now Playing.
+      const int dir = button == AppButton::Left ? -1 : 1;
+      if (cur().level == Level::NowPlaying) {
+        if (np_.source == audio::Source::Music) Player::get().skip(dir);
+        Player::get().snapshot(np_);
+      } else {
+        const int rows = std::max(1, visibleRows());
+        Frame& f = cur();
+        const int n = rowCount();
+        if (n > 0) {
+          f.top = std::max(0, std::min(std::max(0, n - rows), f.top + dir * rows));
+          f.cursor = std::max(f.top, std::min(f.top + rows - 1, std::min(n - 1, f.cursor + dir * rows)));
+        }
+      }
+      return true;
+    }
+    case AppButton::Confirm:
+      if (!noMusic_) select();
+      return true;
+  }
+  return true;
+}
+
+void MusicApp::wheelTapAt(const int x, const int y) {
+  const int dx = x - wheelCx();
+  const int dy = y - wheelCy();
+  const float dist = sqrtf(static_cast<float>(dx * dx + dy * dy));
+  if (dist <= kWheelInner) {
+    if (!noMusic_) select();
+    return;
+  }
+  if (dist > wheelR()) return;
+  const float a = atan2f(static_cast<float>(dy), static_cast<float>(dx));  // 0 = right, +pi/2 = down
+  const float q = 3.14159265f / 4.0f;
+  Player& p = Player::get();
+  if (a > -3 * q && a < -q) {
+    // MENU: up a level, and out of the app from the top one (the wheel
+    // screen has no header or bar; until c.8.3 MENU did nothing there and
+    // the only ways out were edge swipes).
+    if (atRoot() || noMusic_) {
+      closeRequested_ = true;
+    } else {
+      back();
+    }
+  } else if (a >= -q && a <= q) {
+    p.skip(1);
+  } else if (a > q && a < 3 * q) {
+    p.togglePause();
+  } else {
+    p.skip(-1);
+  }
+  Player::get().snapshot(np_);
+}
+
+bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
+  logWheelFrame();
+  const int dx = x - wheelCx();
+  const int dy = y - wheelCy();
+  const float dist = sqrtf(static_cast<float>(dx * dx + dy * dy));
+  if (busy_ != Busy::None) {
+    // While the library is read only MENU works: it leaves the app.
+    if (kind == AppTouch::Tap && dist > kWheelInner && dist <= wheelR() && dy < 0 && std::abs(dx) < -dy) {
+      closeRequested_ = true;
+    }
+    return false;
+  }
+  switch (kind) {
+    case AppTouch::Down:
+      dragging_ = dist > kWheelInner && dist <= wheelR() + 30 && y > kWheelTop;
+      dragMoved_ = false;
+      angleAcc_ = 0.0f;
+      turnDir_ = 0;
+      lastAngle_ = atan2f(static_cast<float>(dy), static_cast<float>(dx));
+      return false;
+    case AppTouch::Move: {
+      if (!dragging_) return false;
+      const float a = atan2f(static_cast<float>(dy), static_cast<float>(dx));
+      float delta = a - lastAngle_;
+      if (delta > 3.14159265f) delta -= 6.2831853f;
+      if (delta < -3.14159265f) delta += 6.2831853f;
+      // c.9.9 review: while a frame is drawn (about 0.6 s) the finger is read only once it is done, so a fast turn can
+      // pass half a circle between two reads, which the wrap above counts backwards. A jump of over 120 degrees
+      // against the way the ring was turning is taken as the same way round.
+      if (turnDir_ != 0 && std::fabs(delta) > 2.0943951f && (delta > 0.0f) != (turnDir_ > 0)) {
+        delta += static_cast<float>(turnDir_) * 6.2831853f;
+      }
+      if (std::fabs(delta) > 0.05f) turnDir_ = delta > 0.0f ? 1 : -1;
+      lastAngle_ = a;
+      angleAcc_ += delta;
+      const bool scrub = cur().level == Level::NowPlaying;
+      int steps = 0;
+      while (angleAcc_ >= kStepRadians) {
+        angleAcc_ -= kStepRadians;
+        steps++;
+        if (scrub) scrubSteps_++;
+        moveCursor(1);
+        dragMoved_ = true;
+        dirty_ = true;
+        lastMove_ = millis();
+      }
+      while (angleAcc_ <= -kStepRadians) {
+        angleAcc_ += kStepRadians;
+        steps++;
+        if (scrub) scrubSteps_--;
+        moveCursor(-1);
+        dragMoved_ = true;
+        dirty_ = true;
+        lastMove_ = millis();
+      }
+      if (std::fabs(angleAcc_) > 0.05f) dragMoved_ = true;
+      // c.9.9: a step is drawn at once unless a frame is already asked for and not yet drawn (it shows the latest
+      // cursor). Until c.9.9 the screen waited for the finger to rest 280 ms on a pass with no touch event, so a
+      // turning wheel stood still on screen.
+      if (steps > 0 && wheelFrames_.step(millis())) {
+        topOnlyFrame_ = true;
+        return true;
+      }
+      return false;
+    }
+    case AppTouch::Up:
+      dragging_ = false;
+      if (scrubSteps_ != 0) {
+        applyScrub();
+        Player::get().snapshot(np_);
+        topOnlyFrame_ = true;
+        return true;
+      }
+      if (dirty_) {
+        topOnlyFrame_ = true;
+        return true;
+      }
+      return false;
+    case AppTouch::Tap:
+      if (dragMoved_) return false;
+      if (y >= kWheelTop) {
+        wheelTapAt(x, y);
+        return true;
+      }
+      // A tap on a row selects it, as the centre would.
+      if (cur().level != Level::NowPlaying && !noMusic_ && y >= kListTop && y < kWheelTop) {
+        const int r = (y - kListTop) / kRowWheel;
+        if (cur().top + r < rowCount()) {
+          cur().cursor = cur().top + r;
+          select();
+          return true;
+        }
+      }
+      return false;
+    case AppTouch::LongPress:
+      return false;
+  }
+  return false;
+}
+
+AppTap MusicApp::tapTarget(const int id, int, int, const bool held) {
+  if (held || busy_ != Busy::None) return AppTap::None;
+  Player& p = Player::get();
+  if (id >= kRowTarget && id < kRowTarget + 30) {
+    const int i = cur().top + id - kRowTarget;
+    if (i < rowCount()) {
+      cur().cursor = i;
+      select();
+    }
+    return AppTap::Handled;
+  }
+  switch (id) {
+    case kNpPrev:
+      p.skip(-1);
+      break;
+    case kNpPlay:
+      p.togglePause();
+      break;
+    case kNpNext:
+      p.skip(1);
+      break;
+    case kNpShuffle:
+      p.setShuffle(!np_.shuffle);
+      break;
+    case kNpRepeat:
+      p.setRepeat(static_cast<audio::Repeat>((static_cast<int>(np_.repeat) + 1) % 3));
+      break;
+    default:
+      return AppTap::None;
+  }
+  p.snapshot(np_);
+  return AppTap::Handled;
+}
+
+}  // namespace apps::music
+
+#endif  // CROSSFADE_AUDIO

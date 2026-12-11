@@ -29,6 +29,10 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   // Subclass actions after the base's ACTION_SEARCH/ACTION_CANCEL.
   static constexpr freeink::ui::ActionId ACTION_PAGE = ACTION_USER + 2;
 
+  // A catalog's, book's or cover's address can carry a key (in its path or query): while the browser is open the
+  // downloader's log lines name the host only.
+  HttpDownloader::PrivateAddresses privateAddresses;
+
   std::vector<OpdsEntry> entries;
   // Row buffer, built whenever entries changes (fetchFeed()/releaseEntries())
   // so buildBrowsingScreen() reuses it on every repaint instead of rebuilding
@@ -93,6 +97,7 @@ class OpdsBookBrowserActivity final : public CatalogActivity {
   void buildScreen(UiScreen& screen) override;
   void drawFooter() override;
   void startBrowse() override;
+  void declareWifiPage() override;
   void downloadFinished(bool cancelled) override;
   void performSearch(const std::string& query) override;
   void onBackButton() override;

@@ -16,6 +16,7 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SettingsList.h"
+#include "crossfade/settings/CfSleepChoices.h"
 #include "fontIds.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
@@ -109,6 +110,11 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (dictionaryName[0] != '\0') {
     doc["dictionaryName"] = dictionaryName;
   }
+#if CROSSFADE_AUDIO
+  // CrossFade lists five sleep screens in an order of its own (CfSleepChoices.h): the list row is a view, so the
+  // generic loop skips it and the stored number (CrossPoint's, unchanged in meaning) is saved here.
+  doc["sleepScreen"] = sleepScreen;
+#endif
   // The displayed option list varies by board, so this setting uses a dynamic
   // display-index mapping and is skipped by the generic persistence loop.
   doc["longPressMenuFunction"] = longPressMenuFunction;
@@ -195,6 +201,23 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   };
   forEachBaseSetting(visit);
+
+#if CROSSFADE_AUDIO
+  // The sleep screen, saved by hand (toJson). A number CrossFade no longer offers moves to one it does (Cover +
+  // Custom and Cover + Transparent to Cover, Transparent to Custom, None and Quick Resume to Dark, Wide tiles to
+  // Tiles with the Wide layout), and the file is saved again so that it stays there.
+  if (!doc["sleepScreen"].isNull()) {
+    const uint8_t saved = doc["sleepScreen"] | static_cast<uint8_t>(sleepScreen);
+    const cf::sleep::Loaded kept = cf::sleep::load(saved, sleepScreen);
+    sleepScreen = kept.mode;
+    if (kept.wide) sleepTilesLayout = cf::sleep::kLayoutWide;
+    if (kept.moved) {
+      LOG_INF("CPS", "Sleep screen %u is not offered any more: now %u%s", saved, sleepScreen,
+              kept.wide ? " (Wide layout)" : "");
+      needsResave = true;
+    }
+  }
+#endif
 
   // Keep landscape swapping opt-in when loading older settings.
   if (doc["sideButtonFollowOrientation"].isNull()) {

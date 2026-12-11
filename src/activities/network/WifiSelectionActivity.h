@@ -7,7 +7,9 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "components/CfListPager.h"
 #include "components/UiAppHost.h"
+#include "crossfade/ui/CfGeometry.h"
 #include "util/ButtonNavigator.h"
 
 struct Rect;
@@ -87,6 +89,11 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
 
   // Whether we are attempting to auto-connect or auto-scan saved networks.
   bool autoConnecting = false;
+  // 6m: Wi-Fi's set-up was refused for want of memory (leaudio::wifiRefusedForMemory()); the failure page offers a
+  // restart, which frees it.
+  bool wifiNeedsRestart = false;
+  // Station mode on. False when it was refused for memory: the failure page is up and the caller stops.
+  bool stationModeOn();
 
   // True from the Confirm press that stops auto-connect until that button is released.
   bool manualNetworkListRequested = false;
@@ -109,6 +116,12 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Viewport memory (top/visibleRows) for the network list; `selected` is
   // mirrored from selectedNetworkIndex at build/move time.
   freeink::ui::ListNav listNav;
+  // The CrossFade look: the network list a page at a time.
+  CfListPager cfPager;
+  // The CrossFade look's "could not join" page: its two ways on (render task writes, main task reads under the
+  // render lock).
+  mutable cf::ui::HitTable cfHits;
+  static void onCfPageEvent(const freeink::ui::ActionEvent& event, void* user);
 
   static void listScreen(UiScreen& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);

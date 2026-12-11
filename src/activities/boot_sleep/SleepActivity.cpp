@@ -1,3 +1,5 @@
+#include "audio/AudioConfig.h"
+#include "audio/AudioDevice.h"
 #include "SleepActivity.h"
 
 #include <BitmapHelpers.h>
@@ -29,6 +31,10 @@
 #include "activities/reader/ReaderUtils.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "CfBootArt.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/sleephub/SleepHubMode.h"
+#endif
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
 
@@ -729,7 +735,16 @@ void SleepActivity::onEnter() {
   }
 
   // Show popup with reader orientation only when going to sleep from reader
-  if (APP_STATE.lastSleepFromReader) {
+#if CROSSFADE_AUDIO
+  // CrossFade: no "Entering sleep" box. The sleep picture replaces it within a moment, so it only added a refresh
+  // and a flash of words too short to read (owner, 5e).
+  const bool sleepBox = !audio::deviceSupported();
+#else
+  const bool sleepBox = true;
+#endif
+  if (!sleepBox) {
+    // straight to the sleep picture
+  } else if (APP_STATE.lastSleepFromReader) {
     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
     renderer.setOrientation(GfxRenderer::Orientation::Portrait);
@@ -743,6 +758,16 @@ void SleepActivity::onEnter() {
     renderer.clearScreen();
     renderer.displayBuffer(kSleepClean);
   }
+
+#if CROSSFADE_AUDIO
+  // 6n: the tiles sleep screen. Its clock is drawn only when the sleep that follows redraws it every minute
+  // (main.cpp's holdTilesSleep()); a clock that stood still would be wrong.
+  if (crossfade::sleephub::selected()) {
+    crossfade::sleephub::draw(renderer, crossfade::sleephub::layoutSetting(), false, crossfade::sleephub::ticks());
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
+#endif
 
   switch (SETTINGS.sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
@@ -833,6 +858,13 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
 
+#if CROSSFADE_AUDIO
+  // The CrossFade builds: the logo in its grey steps, as on the boot screen; dark unless light is selected.
+  (void)pageWidth;
+  (void)pageHeight;
+  cf::boot::show(renderer, cf::boot::sleepLook(), SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT,
+                 tr(STR_SLEEPING), /*atFoot=*/false, kSleepClean);
+#else
   renderer.clearScreen();
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
@@ -844,6 +876,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
   }
 
   renderer.displayBuffer(kSleepClean);
+#endif
 }
 
 void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool preserveBackground) const {

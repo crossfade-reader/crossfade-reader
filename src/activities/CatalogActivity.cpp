@@ -7,12 +7,18 @@
 #include <Memory.h>
 #include <WiFi.h>
 
+#include <algorithm>
+
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/CatalogScreens.h"
+#include "audio/AudioConfig.h"
 #include "components/icons/search32.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
 
 void CatalogActivity::onEnter() {
   UiListActivity::onEnter();
@@ -53,7 +59,14 @@ void CatalogActivity::checkAndConnectWifi() {
     launchWifiSelection();
 }
 
+void CatalogActivity::declareWifiPage() {
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::None);
+#endif
+}
+
 void CatalogActivity::launchWifiSelection() {
+  declareWifiPage();
   auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
   if (!wifi) {
     LOG_ERR("CAT", "OOM: Wi-Fi selection");
@@ -215,12 +228,14 @@ void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result,
   }
 }
 
-void CatalogActivity::screenHeader(UiScreen& screen, const char* title) {
+void CatalogActivity::screenHeader(UiScreen& screen, const char* title, const char* note) {
   const bool search = state == State::BROWSING && hasSearch();
-  catalogScreenHeader(screen, renderer, title,
-                      search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
-                      search ? ACTION_SEARCH : freeink::ui::NO_ACTION);
+  cfHeaderBottom_ = catalogScreenHeader(screen, renderer, title,
+                                        search ? freeink::ui::bitmapFromIcon(icon_search_32) : freeink::ui::BitmapRef{},
+                                        search ? ACTION_SEARCH : freeink::ui::NO_ACTION, note);
 }
+
+int CatalogActivity::cfListTop() const { return std::max(UiListActivity::cfListTop(), cfHeaderBottom_ + 9); }
 
 bool CatalogActivity::buildStatusScreen(UiScreen& screen, const bool boldError, const bool showDownloadTotal) {
   switch (state) {

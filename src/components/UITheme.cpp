@@ -15,9 +15,17 @@
 #include "RecentBooksStore.h"
 #include "components/CoverGridHomeUi.h"
 #include "components/themes/BaseTheme.h"
+#if !CROSSFADE_AUDIO
 #include "components/themes/lyra/Lyra3CoversTheme.h"
+#endif
 #include "components/themes/lyra/LyraTheme.h"
+#if !CROSSFADE_AUDIO
 #include "components/themes/roundedraff/RoundedRaffTheme.h"
+#endif
+#if CROSSFADE_AUDIO
+#include "audio/AudioDevice.h"
+#include "crossfade/ui/CfTheme.h"
+#endif
 
 UITheme UITheme::instance;
 
@@ -27,11 +35,21 @@ UITheme::UITheme() {
 }
 
 void UITheme::reload() {
+  // The setting itself follows, so that everything reading it (cf::active(), Home) agrees with the theme drawn.
+  if (crossFadeLookOnly()) SETTINGS.uiTheme = CrossPointSettings::CROSSFADE;
   auto themeType = static_cast<CrossPointSettings::UI_THEME>(SETTINGS.uiTheme);
   setTheme(themeType);
 }
 
 bool UITheme::supportsCoverGrid() { return HalMemory::getPsramHeap().totalBytes > 0; }
+
+bool UITheme::crossFadeLookOnly() {
+#if CROSSFADE_AUDIO
+  return audio::deviceSupported();
+#else
+  return false;
+#endif
+}
 
 bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid(); }
 
@@ -39,6 +57,11 @@ void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
   if (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid()) type = CrossPointSettings::LYRA;
+#if CROSSFADE_AUDIO
+  // CrossFade has one look: whatever theme an earlier build saved, a board that runs the CrossFade screens
+  // (touch and PSRAM) uses the CrossFade theme. The Theme setting is not offered there (crossFadeLookOnly()).
+  if (crossFadeLookOnly()) type = CrossPointSettings::CROSSFADE;
+#endif
 
   switch (type) {
     case CrossPointSettings::UI_THEME::CLASSIC:
@@ -59,6 +82,7 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       LOG_DBG("UI", "Using Lyra theme");
       break;
     }
+#if !CROSSFADE_AUDIO  // CrossFade builds carry its own look only: these two themes are left out of the image
     case CrossPointSettings::UI_THEME::ROUNDEDRAFF:
       LOG_DBG("UI", "Using RoundedRaff theme");
       currentTheme = std::make_unique<RoundedRaffTheme>();
@@ -69,6 +93,14 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentTheme = std::make_unique<Lyra3CoversTheme>();
       currentMetrics = &Lyra3CoversMetrics::values;
       break;
+#endif
+#if CROSSFADE_AUDIO
+    case CrossPointSettings::UI_THEME::CROSSFADE:
+      LOG_DBG("UI", "Using CrossFade theme");
+      currentTheme = std::make_unique<CrossFadeTheme>();
+      currentMetrics = &CrossFadeMetrics::values;
+      break;
+#endif
   }
   metricsValid = false;
 }

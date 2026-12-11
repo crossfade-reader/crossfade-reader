@@ -1,0 +1,6 @@
+# Home -> Settings -> Audio
+wait 2500
+tap 100 682
+settle
+tap 200 640
+shot @OUT@

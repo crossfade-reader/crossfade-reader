@@ -1,0 +1,83 @@
+CFSTN	1	sir	2026-12-03	21
+S	Annadale	S17	40.5405	-74.1782	SI	annadale
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S17N	
+D	S	Tottenville		S17S	
+S	Arthur Kill	S11	40.5166	-74.2421	SI	arthur kill
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S11N	
+D	S	Tottenville		S11S	
+S	Bay Terrace	S20	40.5564	-74.1369	SI	bay terrace
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S20N	
+D	S	Tottenville	Tottenville · Great Kills	S20S	
+S	Clifton	S28	40.6213	-74.0714	SI	clifton
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S28N	
+D	S	Tottenville	Tottenville · Great Kills	S28S	
+S	Dongan Hills	S25	40.5888	-74.0961	SI	dongan hills
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S25N	
+D	S	Tottenville	Tottenville · Great Kills	S25S	
+S	Eltingville	S18	40.5446	-74.1646	SI	eltingville
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S18N	
+D	S	Tottenville		S18S	
+S	Grant City	S23	40.5790	-74.1097	SI	grant city
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S23N	
+D	S	Tottenville	Tottenville · Great Kills	S23S	
+S	Grasmere	S27	40.6031	-74.0841	SI	grasmere
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S27N	
+D	S	Tottenville	Tottenville · Great Kills	S27S	
+S	Great Kills	S19	40.5512	-74.1514	SI	great kills
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S19N	
+D	S	Tottenville		S19S	
+S	Huguenot	S16	40.5337	-74.1918	SI	huguenot
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S16N	
+D	S	Tottenville		S16S	
+S	Jefferson Av	S24	40.5836	-74.1033	SI	jefferson av
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S24N	
+D	S	Tottenville	Tottenville · Great Kills	S24S	
+S	New Dorp	S22	40.5735	-74.1172	SI	new dorp
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S22N	
+D	S	Tottenville	Tottenville · Great Kills	S22S	
+S	Oakwood Heights	S21	40.5651	-74.1263	SI	oakwood heights
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S21N	
+D	S	Tottenville	Tottenville · Great Kills	S21S	
+S	Old Town	S26	40.5966	-74.0874	SI	old town
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S26N	
+D	S	Tottenville	Tottenville · Great Kills	S26S	
+S	Pleasant Plains	S14	40.5224	-74.2178	SI	pleasant plains
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S14N	
+D	S	Tottenville		S14S	
+S	Prince's Bay	S15	40.5255	-74.2001	SI	prince s bay
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S15N	
+D	S	Tottenville		S15S	
+S	Richmond Valley	S13	40.5196	-74.2291	SI	richmond valley
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S13N	
+D	S	Tottenville		S13S	
+S	St George	S31	40.6437	-74.0736	SI	st george
+L	SI	SI	Staten Island Railway	-si
+D	S	Tottenville	Tottenville · Great Kills	S31S	
+S	Stapleton	S29	40.6279	-74.0752	SI	stapleton
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S29N	
+D	S	Tottenville	Tottenville · Great Kills	S29S	
+S	Tompkinsville	S30	40.6369	-74.0748	SI	tompkinsville
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S30N	
+D	S	Tottenville	Tottenville · Great Kills	S30S	
+S	Tottenville	S09	40.5128	-74.2520	SI	tottenville
+L	SI	SI	Staten Island Railway	-si
+D	N	St George		S09N	

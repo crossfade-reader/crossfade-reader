@@ -9,6 +9,7 @@
 #include <IndicScripts.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -19,6 +20,7 @@
 
 #include "BookFontSystem.h"
 #include "CrossPointSettings.h"
+#include "components/UITheme.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
 
@@ -221,8 +223,12 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   }
 
   // The optional UI faces must fit alongside the saved reader font.
-  applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  applyUiFont(renderer, savedUiFamily());
   LOG_DBG("SDFS", "SD font system ready (%d families discovered)", registry_.getFamilyCount());
+}
+
+const char* SdCardFontSystem::savedUiFamily() {
+  return UITheme::crossFadeLookOnly() ? "" : SETTINGS.uiFontFamilyName;
 }
 
 void SdCardFontSystem::refreshIfDirty() {
@@ -243,7 +249,7 @@ void SdCardFontSystem::scanSavedFamilies(const bool automaticRetry) {
   readerFontRetrySpent_ = automaticRetry && (readerFontRetrySpent_ || readerFontUnavailable_);
   uiFontRetrySpent_ = automaticRetry && (uiFontRetrySpent_ || uiFontRecoveryPending_);
 
-  SdCardFontRegistry::SavedFamilies saved{SETTINGS.sdFontFamilyName, SETTINGS.uiFontFamilyName,
+  SdCardFontRegistry::SavedFamilies saved{SETTINGS.sdFontFamilyName, savedUiFamily(),
                                           /*retain=*/automaticRetry};
   registry_.discover(&saved);
 
@@ -280,7 +286,7 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
 
 #if CROSSPOINT_VECTOR_FONTS
   const char* wantedFamily = SETTINGS.sdFontFamilyName;
-  const char* savedUiFamily = SETTINGS.uiFontFamilyName;
+  const char* savedUiFamily = SdCardFontSystem::savedUiFamily();
   if (!*savedUiFamily || (uiFontRecoveryPending_ && strcmp(savedUiFamily, activeUiFontName_) == 0)) {
     uiFontRecoveryPending_ = false;
   }
@@ -644,11 +650,14 @@ bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, con
   // Each size keeps its interval tables resident (small for Latin, tens of KB for broad
   // CJK subsets), so skip it on a tight heap: the text then stays at the reader size.
   static constexpr size_t MIN_VARIANT_FREE_BLOCK = 48 * 1024;
-  if (ESP.getMaxAllocHeap() < MIN_VARIANT_FREE_BLOCK) {
-    LOG_DBG("SDFS", "Skipping %upt variant: largest free block %u", pointSize,
-            static_cast<unsigned>(ESP.getMaxAllocHeap()));
+  // 5i: the tables come from PSRAM first (FontPsram.h), so that is the heap to ask; internal RAM next to the
+  // earbud radio never has a 48 KB block, which skipped every extra size.
+  const size_t largestBlock = psram::bulkHeap().largestBlock;
+  if (largestBlock < MIN_VARIANT_FREE_BLOCK) {
+    LOG_DBG("SDFS", "Skipping %upt variant: largest free block %u", pointSize, static_cast<unsigned>(largestBlock));
     return false;
   }
+  psram::Scope psramFirst;  // the loader's own small allocations too
   if (cpfontVariants_.size() >= MAX_CPFONT_VARIANTS) {
     const auto oldest = std::min_element(cpfontVariants_.begin(), cpfontVariants_.end(),
                                          [](const auto& a, const auto& b) { return a.lastUse < b.lastUse; });

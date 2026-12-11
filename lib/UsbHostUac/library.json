@@ -1,0 +1,12 @@
+{
+  "name": "UsbHostUac",
+  "version": "1.5.0",
+  "description": "Espressif usb_host_uac 1.5.0 (USB Audio Class 1.0 host driver), vendored from the ESP Component Registry for the Picco's Audio Check app. Apache-2.0, see LICENSE. CrossInk adds USB Audio 2.0 playback (uac2_desc.c and changes marked 'CrossInk:').",
+  "build": {
+    "srcFilter": [
+      "+<uac_host.c>",
+      "+<uac_descriptors.c>",
+      "+<uac2_desc.c>"
+    ]
+  }
+}

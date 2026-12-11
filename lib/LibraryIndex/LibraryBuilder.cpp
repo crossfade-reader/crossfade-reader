@@ -215,15 +215,15 @@ bool equalsLowerAscii(const std::string_view name, const std::string_view lower)
   });
 }
 
+// Books live in /books, as music in /music and podcasts in /podcasts: the Library lists that folder and its
+// subfolders and nothing else on the card (CrossFade 6h; it replaces the list of folders to skip). The card root
+// itself is walked only to reach /books.
+constexpr std::string_view LIBRARY_FOLDER = "books";
+
 bool isLibrarySkipped(const std::string_view path, bool isNormalizedPath = false) {
-  // Library-only exclusions: these directories must remain accessible in file managers.
-  constexpr std::string_view ROOTS[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};
   const std::string_view relativePath = isNormalizedPath ? path : normalizeLibraryRootAliases(path);
-  const std::string_view name = relativePath.substr(0, relativePath.find('/'));
-  for (const auto root : ROOTS) {
-    if (equalsLowerAscii(name, root)) return true;
-  }
-  return false;
+  if (relativePath.empty()) return false;
+  return !equalsLowerAscii(relativePath.substr(0, relativePath.find('/')), LIBRARY_FOLDER);
 }
 
 std::string stemOf(const std::string& name) {
@@ -519,9 +519,12 @@ void walk(WalkState& st, const std::string& path, const int depth) {
     const std::string name(st.nameBuf);
 
     if (isDir) {
+      // A folder the walk leaves out is passed over here, without closing and reopening this one around it.
+      const std::string childPath = joinLibraryPath(path, name);
+      if (depth + 1 > LIBRARY_MAX_DEPTH || isLibrarySkipped(childPath)) continue;
       const size_t resumePosition = dir.position();
       dir.close();
-      walk(st, joinLibraryPath(path, name), depth + 1);
+      walk(st, childPath, depth + 1);
       if (st.failed || st.books >= CLIX_MAX_RECORDS) return;
 
       dir = Storage.open(path.c_str());
@@ -533,7 +536,8 @@ void walk(WalkState& st, const std::string& path, const int depth) {
       }
       continue;
     }
-    if (!isLibraryBookFile(name)) continue;
+    const std::string fullPath = joinLibraryPath(path, name);
+    if (!isLibraryBookFile(fullPath)) continue;
 
     // A zero-length book is a dangling directory entry: the name enumerates but
     // the contents do not exist. Counted rather than silently dropped.
@@ -587,7 +591,7 @@ void walk(WalkState& st, const std::string& path, const int depth) {
       st.folderId++;
       folderEmitted = true;
     }
-    if (!stageRecord(st, name, size, myFolderId, joinLibraryPath(path, name), modificationTime)) break;
+    if (!stageRecord(st, name, size, myFolderId, fullPath, modificationTime)) break;
   }
   dir.close();
 }
@@ -614,6 +618,7 @@ bool emitIndex(const char* folderStagePath, WalkState& st, const uint16_t* order
   memcpy(header.magic, CLIX_MAGIC, sizeof(CLIX_MAGIC));
   header.formatVersion = CLIX_FORMAT_VERSION;
   header.foldVersion = CLIX_FOLD_VERSION;
+  header.filterVersion = CLIX_FILTER_VERSION;
   header.bookCount = n;
   header.folderCount = st.folderId;
   header.nextFirstSeen = st.nextFirstSeen;
@@ -1248,8 +1253,10 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
   stats.unchanged = st.reused;
   stats.enriched = st.enriched;
 
-  if (previous.isOpen() && st.books == priorCount && st.reused == priorCount && stats.metadataReused == priorCount &&
-      st.unreadableSkipped == 0) {
+  // An index open() would reject is never kept, or every Library entry would rebuild it again.
+  if (previous.isOpen() && previous.header().foldVersion == CLIX_FOLD_VERSION &&
+      previous.header().filterVersion == CLIX_FILTER_VERSION && st.books == priorCount && st.reused == priorCount &&
+      stats.metadataReused == priorCount && st.unreadableSkipped == 0) {
     previous.close();
     Storage.remove(STAGE_PATH);
     Storage.remove(folderStagePath.c_str());

@@ -10,14 +10,53 @@
 
 #include "HeaderBackTapTarget.h"
 #include "UITheme.h"
+#include "audio/AudioConfig.h"
+#include "crossfade/ui/CfTheme.h"
 #include "icons/headerIcons.h"
+#if CROSSFADE_AUDIO
+#include "activities/ActivityManager.h"
+#include "crossfade/ui/CfList.h"
+#include "crossfade/ui/CfUi.h"
+#endif
 
 namespace fui = freeink::ui;
 
-void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
-                         const fui::BitmapRef& trailingIcon, const fui::ActionId trailingAction) {
+int catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& renderer, const char* title,
+                        const fui::BitmapRef& trailingIcon, const fui::ActionId trailingAction, const char* note) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // The CrossFade page header; the trailing button (search) is a framed 44 px square beside the title.
+    namespace ui = cf::ui;
+    constexpr int kButton = 44;
+    const bool trailing = trailingIcon && trailingAction != fui::NO_ACTION;
+    cf::ui::statusBar(renderer);
+    int bottom = ui::pageHeader(renderer, ui::kBackTop, activityManager.backLabel(), title,
+                                trailing ? ui::contentW() - kButton - 12 : 0);
+    const int titleBottom = bottom;
+    if (note && *note) {
+      // A grey line under the title (the plug-ins' "Made for CrossPoint by its community"; two at the larger text
+      // sizes rather than cut), a rule under it.
+      const cf::Face nf = cf::face::note();
+      const int lines = cf::wrapText(renderer, nf, ui::mx(ui::kSide, ui::contentW()), cf::baseline(nf, bottom),
+                                     ui::contentW(), cf::lineBox(nf), note, 2, cf::kGrey, true);
+      bottom += std::max(1, lines) * cf::lineBox(nf) + 6;
+      cf::hairline(renderer, ui::kSide, bottom, ui::contentW());
+      bottom += 1;
+    }
+    if (trailing) {
+      const int bx = ui::mx(ui::contentRight() - kButton, kButton);
+      const int by = ui::kBackTop + ui::kBackH + (titleBottom - ui::kBackTop - ui::kBackH - kButton) / 2;
+      cf::frame(renderer, bx, by, kButton, kButton, 2);
+      const fui::Rect box{static_cast<int16_t>(bx), static_cast<int16_t>(by), kButton, kButton};
+      screen.target().bitmap(box, trailingIcon, fui::BitmapMode::Center);
+      screen.frame().hit(box, trailingAction, 0, fui::InputTouch);
+    }
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(bottom + 9), 0, 0, 0});
+    return bottom;
+  }
+#endif
   fui::HeaderProps header;
   header.title = title;
   header.borderEdges = fui::EdgeBottom;
@@ -62,11 +101,26 @@ void catalogScreenHeader(UiAppHost::UiScreen& screen, const GfxRenderer& rendere
   screen.setContentMarginFromScreen(
       fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing), 0,
                   static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  return 0;
 }
 
 void catalogCenteredBlock(UiAppHost::UiScreen& screen, const std::initializer_list<CatalogLine> lines) {
   const int count = static_cast<int>(lines.size());
   if (count == 0) return;
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // The CrossFade message under the header: the first line bold, the rest as its grey note.
+    extern GfxRenderer renderer;
+    int y = screen.body().y + 8;
+    bool first = true;
+    for (const CatalogLine& line : lines) {
+      y = first ? cf::ui::messageBlock(renderer, y, cf::ui::MessageIcon::None, line.text, nullptr)
+                : cf::ui::messageBlock(renderer, y, cf::ui::MessageIcon::None, nullptr, line.text);
+      first = false;
+    }
+    return;
+  }
+#endif
   // Long lines (sign-in hints, server errors) wrap instead of clipping.
   fui::TextStyle centered = screen.theme().bodyText;
   centered.align = fui::TextAlign::Center;
@@ -96,6 +150,28 @@ void catalogCenteredBlock(UiAppHost::UiScreen& screen, const std::initializer_li
 
 void catalogDownloadScreen(UiAppHost::UiScreen& screen, const char* status, const size_t progress, const size_t total,
                            const fui::ActionId cancelAction) {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // Downloading: the item, a bar with its percentage (or the size so far), and Cancel.
+    extern GfxRenderer renderer;
+    int y = screen.body().y + 8;
+    char bytes[24] = {};
+    if (total == 0) {
+      snprintf(bytes, sizeof(bytes), "%u KB", static_cast<unsigned>(progress >> 10));
+    }
+    const int pct = total > 0 ? static_cast<int>(static_cast<uint64_t>(progress) * 100 / total) : -1;
+    y = cf::ui::progressBlock(renderer, y, tr(STR_DOWNLOADING), pct, total > 0 ? status : bytes);
+    if (total == 0 && status && *status)
+      y = cf::ui::messageBlock(renderer, y, cf::ui::MessageIcon::None, nullptr, status);
+    if (cancelAction != fui::NO_ACTION) {
+      const cf::ui::Box b = cf::ui::messageButton(renderer, y + 16, tr(STR_CANCEL));
+      screen.frame().hit(fui::Rect{static_cast<int16_t>(b.x), static_cast<int16_t>(b.y), static_cast<int16_t>(b.w),
+                                   static_cast<int16_t>(b.h)},
+                         cancelAction, 0, fui::InputTouch);
+    }
+    return;
+  }
+#endif
   // Centered block: status line, item title, progress, optional cancel.
   const auto& theme = screen.theme();
   fui::TextStyle centered = theme.bodyText;

@@ -3,6 +3,20 @@
 #include <array>
 #include <utility>
 
+#include "crossfade/settings/CfSleepChoices.h"
+
+// CfSleepChoices.h's numbers are CrossPoint's stored ones.
+static_assert(cf::sleep::kDark == CrossPointSettings::DARK && cf::sleep::kLight == CrossPointSettings::LIGHT &&
+              cf::sleep::kCustom == CrossPointSettings::CUSTOM && cf::sleep::kCover == CrossPointSettings::COVER &&
+              cf::sleep::kCoverCustom == CrossPointSettings::COVER_CUSTOM &&
+              cf::sleep::kBlank == CrossPointSettings::BLANK &&
+              cf::sleep::kQuickResume == CrossPointSettings::QUICK_RESUME &&
+              cf::sleep::kTransparent == CrossPointSettings::TRANSPARENT_CUSTOM &&
+              cf::sleep::kCoverTransparent == CrossPointSettings::COVER_TRANSPARENT &&
+              cf::sleep::kTiles == CrossPointSettings::TILES &&
+              cf::sleep::kWideTiles == CrossPointSettings::WIDE_TILES &&
+              cf::sleep::kStoredCount == CrossPointSettings::SLEEP_SCREEN_MODE_COUNT);
+
 void forEachBaseSetting(SettingVisitor visit, void* context) {
   // Load and save walk this list, so every condition here must be fixed before
   // settings load. Runtime probes belong in isHiddenOnDevice().
@@ -20,6 +34,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::QUICK_RESUME] = StrId::STR_QUICK_RESUME;
     values[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     values[CrossPointSettings::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
+    values[CrossPointSettings::TILES] = StrId::STR_CF_SLEEP_TILES;
+    values[CrossPointSettings::WIDE_TILES] = StrId::STR_CF_SLEEP_WIDE_TILES;
     return values;
   }();
   static constexpr auto STATUS_BAR_CLOCK_VALUES = [] {
@@ -32,8 +48,24 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 
   const auto emit = [visit, context](auto&& info) { visit(context, info); };
   // --- Display ---
+#if CROSSFADE_AUDIO
+  // CrossFade's five (CfSleepChoices.h), in its order: a view over CrossPoint's stored numbers, which keep their
+  // meaning. Saved and loaded by hand under the same key (CrossPointSettings::toJson / fromJson), where a number
+  // this list no longer offers is moved to one it does.
+  (void)SLEEP_SCREEN_VALUES;
+  emit(SettingInfo::DynamicEnum(
+      StrId::STR_SLEEP_SCREEN,
+      {StrId::STR_CF_SLEEP_TILES, StrId::STR_COVER, StrId::STR_CUSTOM, StrId::STR_DARK, StrId::STR_LIGHT},
+      [] { return cf::sleep::position(SETTINGS.sleepScreen); },
+      [](const uint8_t v) { SETTINGS.sleepScreen = cf::sleep::storedAt(v); }, "sleepScreen", StrId::STR_CAT_DISPLAY));
+  // The Tiles sleep screen's layout (shown with Tiles only: SettingsActivity's showOnDevice()).
+  emit(SettingInfo::Enum(StrId::STR_LAYOUT, &CrossPointSettings::sleepTilesLayout,
+                         {StrId::STR_CF_SLEEP_TILES, StrId::STR_CF_SLEEP_WIDE_TILES}, "sleepTilesLayout",
+                         StrId::STR_CAT_DISPLAY));
+#else
   emit(SettingInfo::StaticEnum(StrId::STR_SLEEP_SCREEN, &CrossPointSettings::sleepScreen, SLEEP_SCREEN_VALUES,
                                "sleepScreen", StrId::STR_CAT_DISPLAY));
+#endif
   emit(SettingInfo::Enum(StrId::STR_SLEEP_COVER_MODE, &CrossPointSettings::sleepScreenCoverMode,
                          {StrId::STR_FIT, StrId::STR_CROP}, "sleepScreenCoverMode", StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_SLEEP_COVER_FILTER, &CrossPointSettings::sleepScreenCoverFilter,
@@ -61,6 +93,11 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #if FREEINK_CAP_FRONTLIGHT
   emit(SettingInfo::Toggle(StrId::STR_RESTORE_LIGHT_ON_WAKE, &CrossPointSettings::frontlightRestoreOnWake,
                            "frontlightRestoreOnWake", StrId::STR_CAT_DISPLAY));
+#if CROSSFADE_AUDIO
+  // Brightness and warmth by the time of day (src/crossfade/light).
+  emit(SettingInfo::Toggle(StrId::STR_CF_LIGHT_SCHEDULE, &CrossPointSettings::frontlightSchedule, "frontlightSchedule",
+                           StrId::STR_CAT_DISPLAY));
+#endif
 #endif
   // Night mode = inverted output polarity everywhere (ActivityManager
   // applies it to every activity), so it lives in the Display category.
@@ -120,6 +157,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
       StrId::STR_ORIENTATION, &CrossPointSettings::orientation,
       {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW},
       "orientation", StrId::STR_CAT_READER));
+  emit(SettingInfo::Enum(StrId::STR_AUTO_TURN_PAGES_PER_MIN, &CrossPointSettings::autoPageTurn,
+                         {StrId::STR_STATE_OFF, StrId::STR_AUTO_TURN_RATE_1, StrId::STR_AUTO_TURN_RATE_3,
+                          StrId::STR_AUTO_TURN_RATE_6, StrId::STR_AUTO_TURN_RATE_12},
+                         "autoPageTurn", StrId::STR_CAT_READER));
   emit(SettingInfo::Toggle(StrId::STR_EXTRA_SPACING, &CrossPointSettings::extraParagraphSpacing,
                            "extraParagraphSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
@@ -133,9 +174,6 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_IMAGES_DISPLAY, StrId::STR_IMAGES_PLACEHOLDER, StrId::STR_IMAGES_SUPPRESS,
                           StrId::STR_IMAGES_DISPLAY_BW},
                          "imageRendering", StrId::STR_CAT_READER));
-  emit(SettingInfo::Enum(StrId::STR_READER_MENU_STYLE, &CrossPointSettings::readerMenuStyle,
-                         {StrId::STR_MENU_STYLE_LIST, StrId::STR_MENU_STYLE_TOOLBAR}, "readerMenuStyle",
-                         StrId::STR_CAT_READER));
   emit(SettingInfo::Toggle(StrId::STR_SAVE_VOCABULARY_LOOKUPS, &CrossPointSettings::vocabularyHistoryEnabled,
                            "vocabularyHistoryEnabled", StrId::STR_CAT_READER));
   // --- Controls ---
@@ -156,8 +194,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE, StrId::STR_TOUCH_READER_CONTROLS},
                          "slideSwitchAction", StrId::STR_CAT_CONTROLS));
 #endif
-  // The reader menu style stays available on button boards (the toolbar
-  // chrome is button-navigable); only the touch controls are hidden.
+  // Button boards drive the reader menu with the buttons; only the touch
+  // controls are hidden.
   if (BoardConfig::hasTouch()) {
     emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
                              "touchReaderControls", StrId::STR_CAT_CONTROLS));
@@ -224,6 +262,21 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            "removeReadBooksFromRecents", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_MOVE_FINISHED_TO_READ, &CrossPointSettings::moveFinishedToReadFolder,
                            "moveFinishedToReadFolder", StrId::STR_CAT_SYSTEM));
+#if CROSSFADE_AUDIO
+  emit(SettingInfo::Enum(StrId::STR_CF_HOME_CAROUSEL, &CrossPointSettings::homeCarousel,
+                         {StrId::STR_CF_EVERYTHING, StrId::STR_CF_BOOKS_ONLY}, "homeCarousel", StrId::STR_CAT_SYSTEM));
+  emit(SettingInfo::Enum(StrId::STR_CF_HOME_THEME, &CrossPointSettings::cfHomeTheme,
+                         {StrId::STR_CF_HOME_FADE, StrId::STR_CF_HOME_SOLID, StrId::STR_CF_HOME_TILES_THEME,
+                          StrId::STR_CF_HOME_INDEX},
+                         "cfHomeTheme", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_CF_TEXT_SIZE, &CrossPointSettings::cfTextSize,
+                         {StrId::STR_CF_TEXT_SMALL, StrId::STR_CF_TEXT_MEDIUM, StrId::STR_CF_TEXT_LARGE}, "cfTextSize",
+                         StrId::STR_CAT_DISPLAY));
+  // Persisted here; set by the Library's view button.
+  emit(SettingInfo::Enum(StrId::STR_CF_LIBRARY_VIEW, &CrossPointSettings::cfLibraryView,
+                         {StrId::STR_CF_LIBRARY_LIST, StrId::STR_CF_LIBRARY_COVERS}, "cfLibraryView")
+           .withWebHidden());
+#endif
 
   // OPDS download folder: persisted + web-exposed, but category-less so it
   // is hidden from the on-device Settings screen (edited via OPDS UI).

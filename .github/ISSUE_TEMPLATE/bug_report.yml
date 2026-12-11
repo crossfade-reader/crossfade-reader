@@ -12,14 +12,15 @@ body:
     id: device
     attributes:
       label: Device
-      description: Which device does this happen on? Pick "Other" for boards CrossPoint does not release firmware for — those are maintained in their own port repositories.
+      description: Which reader does this happen on?
       options:
-        - Xteink X3
-        - Xteink X4
-        - Xteink X4 Classic
+        - BOOX Picco
         - Xteink X4 Pro
-        - Seeed Sticky
-        - M5Stack Paper Mono
+        - Metalio EINK4
+        - EEGOREAD A4 / A4 LITE
+        - M5Stack PaperMono / PaperMono-Lite
+        - Seeed reTerminal Sticky
+        - LilyGo T5 E-Paper S3 Pro
         - Other / not listed
     validations:
       required: true
@@ -28,10 +29,18 @@ body:
     id: version
     attributes:
       label: Affected Version
-      description: What version of the project/library are you using? (e.g., v1.2.3, master branch commit SHA)
-      placeholder: Ex. v1.2.3
+      description: The CrossFade version shown under Settings > About (for example 1.0.0).
+      placeholder: Ex. 1.0.0
     validations:
       required: true
+
+  - type: input
+    id: audio-device
+    attributes:
+      label: Earbuds or speaker (audio problems only)
+      description: The make and model of the Bluetooth LE Audio earbuds or speaker, or "wired USB-C".
+    validations:
+      required: false
 
   - type: textarea
     id: bug-description
@@ -66,5 +75,5 @@ body:
     id: logs
     attributes:
       label: Relevant Log Output/Screenshots
-      description: If applicable, error messages, or log output to help explain your problem. You can drag and drop images here.
+      description: If you can, attach these files from the reader's card (drag them in below the form after submitting, or paste their text here) - crash_report.txt, audio-log.txt, audio-trace.txt and audio-link.txt. Check them first for anything you would rather not share. Photos of the screen help too.
       render: shell

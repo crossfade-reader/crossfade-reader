@@ -1,0 +1,6 @@
+{
+  "name": "Calendar",
+  "version": "1.0.0",
+  "description": "Read-only calendar logic for CrossFade: a streaming iCalendar (.ics) parser that keeps only the events of a window of days, recurrence rules, time zones (the feed's VTIMEZONE blocks and a small built-in table), the subscriptions file and the agenda queries. Pure C++, no hardware; host-tested by test/calendar/run_host_tests.sh. Used by src/crossfade/calendar.",
+  "license": "MIT"
+}

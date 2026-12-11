@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?> 
+<body copyright="All data copyright Portland Streetcar 2026.">
+<predictions agencyTitle="Portland Streetcar" routeTitle="NS" routeTag="193" stopTitle="SW 10th &amp; Clay" stopTag="10765">
+  <direction title="NS Line to NW 14th Ave">
+  <prediction epochTime="1796364359455" seconds="4950" minutes="82" isDeparture="false" affectedByLayover="true" dirTag="193_0_var4" vehicle="026" block="37" tripTag="1" />
+  </direction>
+  <direction title="NS Line to NW 23rd Ave">
+  <prediction epochTime="1796359890994" seconds="482" minutes="8" isDeparture="false" dirTag="193_0_var5" vehicle="022" block="77" tripTag="71" />
+  <prediction epochTime="1796361171713" seconds="1763" minutes="29" isDeparture="false" affectedByLayover="true" dirTag="193_0_var5" vehicle="023" block="79" tripTag="72" />
+  <prediction epochTime="1796362311713" seconds="2903" minutes="48" isDeparture="false" affectedByLayover="true" dirTag="193_0_var5" vehicle="021" block="74" tripTag="73" />
+  <prediction epochTime="1796363631713" seconds="4223" minutes="70" isDeparture="false" affectedByLayover="true" dirTag="193_0_var5" vehicle="007" block="76" tripTag="74" />
+  <prediction epochTime="1796364831713" seconds="5423" minutes="90" isDeparture="false" affectedByLayover="true" dirTag="193_0_var5" vehicle="022" block="77" tripTag="75" />
+  </direction>
+</predictions>
+</body>

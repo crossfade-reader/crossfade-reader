@@ -84,6 +84,7 @@ bool BmpStreamWriter::begin(Print& output, const int width, const int height, co
   this->width = width;
   this->height = height;
   this->oneBit = oneBit;
+  rowsWritten = 0;
   bytesPerRow = (width * (oneBit ? 1 : 2) + 31) / 32 * 4;
 
   packedRow = makeUniqueNoThrow<uint8_t[]>(bytesPerRow);
@@ -134,6 +135,7 @@ bool BmpStreamWriter::writeRow(const uint8_t* grayRow, const int y) {
     LOG_ERR("BMP", "Failed to write row %d", y);
     return false;
   }
+  rowsWritten++;
   if (++rowsSinceYield >= 8) {
     rowsSinceYield = 0;
     vTaskDelay(1);

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shaped like an ART19 feed (the layout of IMO's, December 2026), trimmed to three items with the text replaced:
+     the itunes namespace declared first, a CDATA channel description, <itunes:image> before <image>, guids that are
+     not addresses, -0000 dates, <podcast:image>, enclosures with url before type, a title with a trailing space,
+     and one item whose enclosure is a video (not played). -->
+<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:art19="https://art19.com/xmlns/rss-extensions/1.0" xmlns:googleplay="http://www.google.com/schemas/play-podcasts/1.0/" xmlns:podcast="https://podcastindex.org/namespace/1.0" version="2.0">
+  <channel>
+    <title>Advice With Two Siblings</title>
+    <description>
+      <![CDATA[<p>Two siblings answer listeners' questions with guests each week. Submit yours at <a href="http://example.com">example.com</a>!</p>]]>
+    </description>
+    <managingEditor>distro@example.com (Example Productions)</managingEditor>
+    <generator>ART19</generator>
+    <atom:link href="https://rss.example.com/advice" rel="self" type="application/rss+xml"/>
+    <link>https://example.com/shows/advice</link>
+    <itunes:owner>
+      <itunes:name>Example Productions</itunes:name>
+      <itunes:email>distro@example.com</itunes:email>
+    </itunes:owner>
+    <itunes:author>Example Productions</itunes:author>
+    <language>en</language>
+    <itunes:explicit>no</itunes:explicit>
+    <itunes:category text="Society &amp; Culture"/>
+    <itunes:type>episodic</itunes:type>
+    <itunes:image href="https://content.production.cdn.example.com/images/ae/b7/ee/00/show-art.jpeg"/>
+    <image>
+      <url>https://content.production.cdn.example.com/images/ae/b7/ee/00/channel-image.jpeg</url>
+      <link>https://example.com/shows/advice</link>
+      <title>Advice With Two Siblings</title>
+    </image>
+    <item>
+      <title>Hoard Memories with Loved Ones with a Guest </title>
+      <description>
+        <![CDATA[<p>This week the siblings are joined by a guest.</p>]]>
+      </description>
+      <itunes:title>Hoard Memories with Loved Ones with a Guest </itunes:title>
+      <itunes:episodeType>full</itunes:episodeType>
+      <guid isPermaLink="false">gid://art19-episode-locator/V0/JvzbJEhuNH6NKQFW4PDrT1sgqPxcAsdniRRDBbIWOK0</guid>
+      <pubDate>Wed, 25 Nov 2026 11:00:00 -0000</pubDate>
+      <itunes:explicit>no</itunes:explicit>
+      <itunes:image href="https://content.production.cdn.example.com/images/ae/b7/ee/00/show-art.jpeg"/>
+      <podcast:image href="https://content.production.cdn.example.com/images/4f/e2/wide.jpeg" aspect-ratio="16/9" width="1920" height="1080"/>
+      <itunes:duration>01:39:39</itunes:duration>
+      <enclosure url="https://mgln.example/e/p371092/pscrb.fm/rss/p/clrtpod.com/m/arttrk.com/p/NTLY3/rss.example.com/episodes/8818f7bb-66ca-4c08-bc33-18eb37d22895.mp3?rss_browser=BAhJIgxNb3ppbGxhBjoGRVQ%3D--4f04cd103bfdd3e94cbbb356ead53321a4d63e94" type="audio/mpeg" length="95674618"/>
+    </item>
+    <item>
+      <title>Is It Ever Too Late to Change Careers?</title>
+      <guid isPermaLink="false">gid://art19-episode-locator/V0/AAAAbbbbCCCCddddEEEEffff0000111122223333444</guid>
+      <pubDate>Wed, 18 Nov 2026 11:00:00 -0000</pubDate>
+      <itunes:duration>4123</itunes:duration>
+      <enclosure url="https://rss.example.com/episodes/2222.m4a" type="audio/x-m4a" length="49000000"/>
+    </item>
+    <item>
+      <title>Video Extra</title>
+      <guid isPermaLink="false">gid://art19-episode-locator/V0/video</guid>
+      <pubDate>Mon, 16 Nov 2026 11:00:00 -0000</pubDate>
+      <enclosure url="https://rss.example.com/episodes/3333.mp4" type="video/mp4" length="99000000"/>
+    </item>
+  </channel>
+</rss>

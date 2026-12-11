@@ -1,3 +1,4 @@
+#include "network/WifiStart.h"
 #include "CrossPointWebServerActivity.h"
 
 #include <DNSServer.h>
@@ -7,6 +8,7 @@
 #include <HalGPIO.h>
 #include <I18n.h>
 #include <WiFi.h>
+#include <esp_random.h>
 
 #include <cstddef>
 
@@ -15,7 +17,16 @@
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
 #include "activities/network/CalibreConnectActivity.h"
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
+#include "network/WebLock.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
 #include "util/QrUtils.h"
@@ -23,9 +34,12 @@
 
 namespace {
 // AP Mode configuration
-constexpr const char* AP_SSID = "CrossPoint-Reader";
-constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
-constexpr const char* AP_HOSTNAME = "crosspoint";
+constexpr const char* AP_SSID = "CrossFade-Reader";
+// The hotspot's WPA2 passphrase is made from the hardware random source for each session and shown on the screen
+// (and in the Wi-Fi QR code); nothing is fixed in the firmware.
+constexpr size_t AP_PASSWORD_LEN = 12;
+// CrossFade's own surface: File Transfer answers on crossfade.local (Calibre's plug-in keeps crosspoint.local).
+constexpr const char* AP_HOSTNAME = "crossfade";
 constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
 constexpr int QR_CODE_WIDTH = 198;
@@ -92,7 +106,7 @@ void CrossPointWebServerActivity::onEnter() {
     // Came back from the heap-defrag reboot on a pristine heap: skip the mode
     // picker and go straight into Join Network (onNetworkModeSelected won't
     // reboot again while this flag is set).
-    onNetworkModeSelected(NetworkMode::JOIN_NETWORK);
+    onNetworkModeSelected(startMode);
     return;
   }
 
@@ -115,6 +129,7 @@ void CrossPointWebServerActivity::onExit() {
 
   state = WebServerActivityState::SHUTTING_DOWN;
   webServer.reset();
+  memset(apPassword, 0, sizeof(apPassword));
   stopDnsServer();
   MDNS.end();
 
@@ -182,6 +197,15 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
   networkMode = mode;
   isApMode = (mode == NetworkMode::CREATE_HOTSPOT);
 
+#if CROSSFADE_AUDIO
+  // CrossFade 6o: these three keep Wi-Fi on while they are open. Should it have too little memory to start (the
+  // earbuds have been in use), the device restarts straight into the mode instead of offering a Restart button
+  // (network/NetSession.h, "Wi-Fi pages").
+  net::wifiPage(mode == NetworkMode::CONNECT_CALIBRE  ? net::WifiPage::Calibre
+                : mode == NetworkMode::CREATE_HOTSPOT ? net::WifiPage::Hotspot
+                                                      : net::WifiPage::FileTransfer);
+#endif
+
   if (mode == NetworkMode::CONNECT_CALIBRE) {
     startActivityForResult(
         std::make_unique<CalibreConnectActivity>(renderer, mappedInput), [this](const ActivityResult& result) {
@@ -202,7 +226,7 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
   if (mode == NetworkMode::JOIN_NETWORK) {
     // STA mode - launch WiFi selection
     LOG_DBG("WEBACT", "Turning on WiFi (STA mode)...");
-    WiFi.mode(WIFI_STA);
+    if (net::wifiMayStart()) WiFi.mode(WIFI_STA);  // refused: the Wi-Fi page below says so
 
     state = WebServerActivityState::WIFI_SELECTION;
     LOG_DBG("WEBACT", "Launching WifiSelectionActivity...");
@@ -255,17 +279,17 @@ void CrossPointWebServerActivity::startAccessPoint() {
   LOG_DBG("WEBACT", "Free heap before AP start: %d bytes", ESP.getFreeHeap());
 
   // Configure and start the AP
+  if (!net::wifiMayStart()) {  // 6n: too little memory even with the earbud link down
+    LOG_ERR("WEBACT", "Hotspot not started: too little internal memory");
+    onGoHome();
+    return;
+  }
   WiFi.mode(WIFI_AP);
   delay(100);
 
-  // Start soft AP
-  bool apStarted;
-  if (AP_PASSWORD && strlen(AP_PASSWORD) >= 8) {
-    apStarted = WiFi.softAP(AP_SSID, AP_PASSWORD, AP_CHANNEL, false, AP_MAX_CONNECTIONS);
-  } else {
-    // Open network (no password)
-    apStarted = WiFi.softAP(AP_SSID, nullptr, AP_CHANNEL, false, AP_MAX_CONNECTIONS);
-  }
+  // Start soft AP, protected by a new random WPA2 passphrase
+  weblock::randomPassphrase([]() -> uint32_t { return esp_random(); }, apPassword, AP_PASSWORD_LEN);
+  const bool apStarted = WiFi.softAP(AP_SSID, apPassword, AP_CHANNEL, false, AP_MAX_CONNECTIONS);
 
   if (!apStarted) {
     LOG_ERR("WEBACT", "ERROR: Failed to start Access Point!");
@@ -320,7 +344,7 @@ void CrossPointWebServerActivity::startWebServer() {
                      mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasHomeGesture();
     return leaveRequested;
   });
-  webServer->begin(renderer);
+  webServer->begin(renderer, /*lockWithCode=*/true);
 
   if (webServer->isRunning()) {
     state = WebServerActivityState::SERVER_RUNNING;
@@ -444,12 +468,92 @@ void CrossPointWebServerActivity::loop() {
       onGoHome();
       return;
     }
+#if CROSSFADE_AUDIO
+    // The CrossFade page's Stop.
+    int tx = 0;
+    int ty = 0;
+    if (cf::active() && mappedInput.wasScreenTapped(tx, ty) && ty >= cfStopTop()) {
+      onGoHome();
+      return;
+    }
+#endif
   }
 }
+
+int CrossPointWebServerActivity::cfStopTop() const { return renderer.getScreenHeight() - 22 - 48; }
+
+#if CROSSFADE_AUDIO
+// E3: the address large with its QR code, crossfade.local under it, the network it is on, the lock code, and a
+// filled Stop. A hotspot shows its network's QR code and password first.
+void CrossPointWebServerActivity::renderCfRunning() const {
+  namespace ui = cf::ui;
+  const GfxRenderer& r = renderer;
+  const cf::Face big = cf::face::cardTitle();
+  const cf::Face note = cf::face::note();
+  int y = ui::kListTop - 6;
+  const std::string ipUrl = "http://" + connectedIP + "/";
+  const std::string hostUrl = std::string("http://") + AP_HOSTNAME + ".local/";
+  if (isApMode) {
+    y = ui::sectionLabel(r, y, 6, 6, tr(STR_CF_RS_NETWORK));
+    const std::string wifiConfig = std::string("WIFI:T:WPA;S:") + connectedSSID + ";P:" + apPassword + ";;";
+    constexpr int kQr = 132;
+    QrUtils::drawQrCode(renderer, Rect(ui::mx(ui::kSide, kQr), y, kQr, kQr), wifiConfig);
+    const int tx = ui::kSide + kQr + 16;
+    const int tw = ui::contentW() - kQr - 16;
+    ui::textFrom(r, cf::face::rowLabel(), tx, cf::baseline(cf::face::rowLabel(), y + 30), connectedSSID.c_str(),
+                 cf::kInk, tw);
+    ui::textFrom(r, note, tx, cf::baseline(note, y + 60), tr(STR_WIFI_PASSWORD), cf::kGrey, tw);
+    ui::textFrom(r, big, tx, cf::baseline(big, y + 80), apPassword, cf::kInk, tw);
+    y += kQr + 10;
+    y = ui::sectionLabel(r, y, 6, 6, tr(STR_CF_RS_ADDRESS));
+    ui::textFrom(r, big, ui::kSide, cf::baseline(big, y), hostUrl.c_str(), cf::kInk, ui::contentW());
+    y += cf::lineBox(big) + 2;
+    ui::textFrom(r, note, ui::kSide, cf::baseline(note, y), ipUrl.c_str(), cf::kGrey, ui::contentW());
+    y += cf::lineBox(note) + 10;
+  } else {
+    y = ui::sectionLabel(r, y, 6, 6, tr(STR_CF_RS_ADDRESS));
+    ui::textFrom(r, big, ui::kSide, cf::baseline(big, y), ipUrl.c_str(), cf::kInk, ui::contentW());
+    y += cf::lineBox(big) + 2;
+    ui::textFrom(r, note, ui::kSide, cf::baseline(note, y), hostUrl.c_str(), cf::kGrey, ui::contentW());
+    y += cf::lineBox(note) + 12;
+    constexpr int kQr = 176;
+    QrUtils::drawQrCode(renderer, Rect(ui::mx(ui::kSide, kQr), y, kQr, kQr), ipUrl);
+    y += kQr + 8;
+    y = ui::sectionLabel(r, y, 8, 0, tr(STR_CF_RS_NETWORK));
+    const int rowH = ui::itemRowHeight(false);
+    const bool wifiUp = (WiFi.status() == WL_CONNECTED) && (consecutiveDisconnects == 0);
+    ui::valueRow(r, y, rowH, connectedSSID.c_str(), wifiUp ? tr(STR_CF_RS_JOINED) : tr(STR_CONNECTION_FAILED), true);
+    y += rowH;
+  }
+  // The lock code a browser must type once.
+  if (webServer && webServer->lockCode()[0]) {
+    y = ui::sectionLabel(r, y, 10, 2, tr(STR_TRANSFER_CODE));
+    ui::textFrom(r, big, ui::kSide, cf::baseline(big, y), webServer->lockCode(), cf::kInk, ui::contentW());
+  }
+  ui::button(r, ui::kSide, cfStopTop(), ui::contentW(), 48, tr(STR_CF_RS_STOP), /*inverted=*/true);
+}
+#endif
 
 void CrossPointWebServerActivity::render(RenderLock&&) {
   // Only render our own UI when server is running
   // Subactivities handle their own rendering
+#if CROSSFADE_AUDIO
+  if (cf::active() &&
+      (state == WebServerActivityState::SERVER_RUNNING || state == WebServerActivityState::AP_STARTING)) {
+    renderer.clearScreen();
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
+                   isApMode ? tr(STR_HOTSPOT_MODE) : tr(STR_FILE_TRANSFER), nullptr);
+    if (state == WebServerActivityState::SERVER_RUNNING) {
+      renderCfRunning();
+    } else {
+      cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Wifi, tr(STR_STARTING_HOTSPOT),
+                           nullptr);
+    }
+    renderer.displayBuffer();
+    return;
+  }
+#endif
   if (state == WebServerActivityState::SERVER_RUNNING || state == WebServerActivityState::AP_STARTING) {
     renderer.clearScreen();
     const auto& metrics = UITheme::getInstance().getMetrics();
@@ -490,13 +594,16 @@ void CrossPointWebServerActivity::renderServerRunning() const {
 
     // Show QR code for Wifi
     // follows spec at https://github.com/zxing/zxing/wiki/Barcode-Contents#wi-fi-network-config-android-ios-11
-    const std::string wifiConfig = std::string("WIFI:T:nopass;S:") + connectedSSID + ";;";
+    const std::string wifiConfig = std::string("WIFI:T:WPA;S:") + connectedSSID + ";P:" + apPassword + ";;";
     const Rect qrBoundsWifi(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
     QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
 
-    // Show network name
-    renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing, startY + 80,
-                      connectedSSID.c_str());
+    // Show network name and its passphrase
+    const int textX = metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing;
+    renderer.drawText(UI_10_FONT_ID, textX, startY + 50, connectedSSID.c_str());
+    renderer.drawText(SMALL_FONT_ID, textX, startY + 50 + height10 + 8, tr(STR_WIFI_PASSWORD));
+    renderer.drawText(UI_10_FONT_ID, textX, startY + 50 + height10 + 8 + renderer.getLineHeight(SMALL_FONT_ID) + 2,
+                      apPassword, true, EpdFontFamily::BOLD);
 
     startY += QR_CODE_HEIGHT + 2 * metrics.verticalSpacing;
 
@@ -540,6 +647,15 @@ void CrossPointWebServerActivity::renderServerRunning() const {
     // Also show hostname URL
     std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local/";
     renderer.drawCenteredText(SMALL_FONT_ID, startY, hostnameUrl.c_str(), true);
+  }
+
+  // The lock code a browser must type once.
+  if (webServer && webServer->lockCode()[0]) {
+    const int codeH = renderer.getLineHeight(UI_12_FONT_ID);
+    const int labelH = renderer.getLineHeight(SMALL_FONT_ID);
+    const int y = renderer.getScreenHeight() - metrics.buttonHintsHeight - codeH - labelH - metrics.verticalSpacing * 2;
+    renderer.drawCenteredText(SMALL_FONT_ID, y, tr(STR_TRANSFER_CODE));
+    renderer.drawCenteredText(UI_12_FONT_ID, y + labelH, webServer->lockCode(), true, EpdFontFamily::BOLD);
   }
 
   const auto labels = mappedInput.mapLabels(tr(STR_EXIT), "", "", "");

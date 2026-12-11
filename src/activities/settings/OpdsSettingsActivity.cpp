@@ -193,10 +193,12 @@ void OpdsSettingsActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.buttonHintsHeight),
                   static_cast<int16_t>(safe.x)});
 
-  // URL hint where the old sub-header band sat.
-  const fui::Rect band = screen.takeTop(static_cast<int16_t>(metrics.tabBarHeight));
-  const int16_t pad = screen.theme().headerSidePadding;
-  screen.target().text(band.inset(fui::Insets{0, pad, 0, pad}), tr(STR_CALIBRE_URL_HINT), screen.theme().smallText);
+  // URL hint where the old sub-header band sat (the CrossFade look shows no instructions).
+  if (!cfLook()) {
+    const fui::Rect band = screen.takeTop(static_cast<int16_t>(metrics.tabBarHeight));
+    const int16_t pad = screen.theme().headerSidePadding;
+    screen.target().text(band.inset(fui::Insets{0, pad, 0, pad}), tr(STR_CALIBRE_URL_HINT), screen.theme().smallText);
+  }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // fieldRowItems' labels/actionValue were set once in the constructor; only
@@ -223,7 +225,7 @@ void OpdsSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 const char* OpdsSettingsActivity::headerTitle() const {

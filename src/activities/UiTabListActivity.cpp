@@ -6,7 +6,11 @@
 #include <cassert>
 
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -95,7 +99,39 @@ void UiTabListActivity::syncTabListViewport(UiScreen& screen, fui::ListProps& pr
   syncListViewport(screen, props, 1);
 }
 
+bool UiTabListActivity::cfTabBar(UiScreen& screen) {
+#if CROSSFADE_AUDIO
+  if (!cfLook()) return false;
+  namespace ui = cf::ui;
+  constexpr int kMaxTabs = 8;
+  const int kTabH = std::max(44, cf::lineBox(cf::face::bodyStrong()) + 14);
+  const int count = std::min(tabCount(), kMaxTabs);
+  const char* labels[kMaxTabs];
+  for (int i = 0; i < count; i++) labels[i] = tabLabel(i);
+  const int y = screen.body().y;
+  int segX[kMaxTabs + 1];
+  ui::segmented(renderer, ui::kSide, y, ui::contentW(), kTabH, labels, count, activeTab(), cf::face::bodyStrong(), segX,
+                /*dividers=*/true);
+  for (int i = 0; i < count; i++) {
+    int x = 0;
+    int w = 0;
+    ui::segmentSpan(segX, count, i, x, w);
+    screen.frame().hit(fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w),
+                                 static_cast<int16_t>(kTabH)},
+                       ACTION_TAB, static_cast<int16_t>(i), fui::InputTouch);
+  }
+  cfTabBottom_ = y + kTabH;
+  return true;
+#else
+  (void)screen;
+  return false;
+#endif
+}
+
+int UiTabListActivity::cfListTop() const { return cfTabBottom_ > 0 ? cfTabBottom_ + 6 : UiListActivity::cfListTop(); }
+
 void UiTabListActivity::buildTabBar(UiScreen& screen) {
+  if (cfTabBar(screen)) return;
   const auto& metrics = UITheme::getInstance().getMetrics();
 
   // Tabs. The selected pill dims to a dither when the selection is down in

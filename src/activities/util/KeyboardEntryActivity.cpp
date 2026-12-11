@@ -10,8 +10,14 @@
 #include "HapticFeedback.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
+#if CROSSFADE_AUDIO
+#include "components/CfKeyboard.h"
+#include "crossfade/ui/CfList.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -433,6 +439,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
   // Key taps are the overwhelmingly common case; they land on the keyboard,
   // never the text field, so skip the wrap/measure work entirely.
   if (y >= keyboardRect().y) return false;
+  if (cf::active()) return cfCursorFromPoint(x, y, position);
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Text and cursor hit-testing live in the same bezel-safe content box the
@@ -515,6 +522,13 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
 }
 
 fui::Rect KeyboardEntryActivity::keyboardRect() const {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    const int top = renderer.getScreenHeight() - cfkeyboard::height(currentLayout().rowCount);
+    return fui::Rect{0, static_cast<int16_t>(top), static_cast<int16_t>(renderer.getScreenWidth()),
+                     static_cast<int16_t>(renderer.getScreenHeight() - top)};
+  }
+#endif
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect content = UITheme::getContentArea(renderer);  // clear the bezel on rounded panels
   const int pageHeight = renderer.getScreenHeight();
@@ -532,6 +546,14 @@ void KeyboardEntryActivity::loop() {
   int ty = 0;
 
   size_t touchedCursorPos = 0;
+  if (mappedInput.wasScreenTapped(tx, ty) && cfEyeTapped(tx, ty)) {
+    // The CrossFade field's eye: show or hide the password.
+    haptic_feedback::touchAction();
+    passwordVisible = !passwordVisible;
+    touchRouter.reset();
+    requestUpdate();
+    return;
+  }
   if (mappedInput.wasScreenTapped(tx, ty) && cursorPositionFromPoint(tx, ty, touchedCursorPos)) {
     haptic_feedback::touchAction();
     cursorPos = std::min(touchedCursorPos, text.length());
@@ -726,6 +748,12 @@ void KeyboardEntryActivity::loop() {
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    renderCf();
+    return;
+  }
+#endif
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -1008,6 +1036,157 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   renderer.displayBuffer();
 }
+
+// --- The CrossFade look ----------------------------------------------------------------------------------------
+
+#if CROSSFADE_AUDIO
+namespace {
+constexpr int kCfFieldH = 52;
+constexpr int kCfFieldPad = 14;
+constexpr int kCfEyeW = 44;
+}  // namespace
+
+// text[0, upTo) as the field shows it: a password masked one bullet a character, the one before the cursor shown
+// while typing (as the stock field does).
+std::string KeyboardEntryActivity::cfDisplay(const size_t upTo) const {
+  const size_t end = std::min(upTo, text.length());
+  if (inputType != InputType::Password || passwordVisible) return text.substr(0, end);
+  const size_t revealEnd = cursorMode ? 0 : std::min(cursorPos, text.length());
+  const size_t revealStart = utf8Prev(text, revealEnd);
+  std::string out;
+  out.reserve(end * 2);
+  for (size_t i = 0; i < end;) {
+    const size_t next = std::min(utf8Next(text, i), end);
+    if (i >= revealStart && i < revealEnd) {
+      out.append(text, i, next - i);
+    } else {
+      out += "\xE2\x80\xA2";
+    }
+    i = next;
+  }
+  return out;
+}
+
+KeyboardEntryActivity::CfField KeyboardEntryActivity::cfField() const {
+  using namespace cf;
+  CfField f{};
+  int y = ui::kListTop - 4;
+  if (!fieldLabel.empty()) y += 6 + lineBox(face::label()) + 6;
+  f.x = ui::kSide;
+  f.y = y;
+  f.w = ui::contentW();
+  f.h = std::max(kCfFieldH, lineBox(face::rowTitle()) + 18);
+  f.eyeX = inputType == InputType::Password ? ui::mx(f.x + f.w - kCfEyeW, kCfEyeW) : 0;
+  f.textW = f.w - 2 * kCfFieldPad - (f.eyeX ? kCfEyeW - kCfFieldPad / 2 : 0);
+  f.textX = ui::mx(f.x + kCfFieldPad, f.textW);
+  const std::string all = cfDisplay(text.length());
+  f.rtl = rtlText(all.c_str());
+  f.offset = 0;
+  if (!f.rtl) {
+    const Face tf = face::rowTitle();
+    const int total = textWidth(renderer, tf, all.c_str());
+    if (total > f.textW) {
+      const int caret = textWidth(renderer, tf, cfDisplay(cursorPos).c_str());
+      f.offset = std::max(0, std::min(total - f.textW, caret - f.textW + 4));
+    }
+  }
+  return f;
+}
+
+bool KeyboardEntryActivity::cfEyeTapped(const int x, const int y) const {
+  if (!cf::active() || inputType != InputType::Password) return false;
+  const CfField f = cfField();
+  return f.eyeX && x >= f.eyeX && x < f.eyeX + kCfEyeW && y >= f.y && y < f.y + f.h;
+}
+
+bool KeyboardEntryActivity::cfCursorFromPoint(const int x, const int y, size_t& position) const {
+  using namespace cf;
+  const CfField f = cfField();
+  if (y < f.y - 8 || y >= f.y + f.h + 8 || x < f.x || x >= f.x + f.w) return false;
+  const Face tf = face::rowTitle();
+  const std::string all = cfDisplay(text.length());
+  const int total = std::min(textWidth(renderer, tf, all.c_str()), f.textW);
+  // Distance from where the text starts, in reading order.
+  const int rel = f.rtl ? f.textX + f.textW - x : x - f.textX + f.offset;
+  (void)total;
+  int previous = 0;
+  for (size_t i = 0; i < text.length();) {
+    const size_t next = utf8Next(text, i);
+    const int width = textWidth(renderer, tf, cfDisplay(next).c_str());
+    if (rel < previous + (width - previous) / 2) {
+      position = i;
+      return true;
+    }
+    previous = width;
+    i = next;
+  }
+  position = text.length();
+  return true;
+}
+
+void KeyboardEntryActivity::renderCf() {
+  using namespace cf;
+  const GfxRenderer& r = renderer;
+  renderer.clearScreen();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, title.c_str());
+
+  const CfField f = cfField();
+  if (!fieldLabel.empty()) ui::sectionLabel(r, ui::kListTop - 4, 6, 6, fieldLabel.c_str());
+  frame(r, f.x, f.y, f.w, f.h, 2);
+  const Face tf = face::rowTitle();
+  const int base = baseline(tf, f.y + (f.h - lineBox(tf)) / 2);
+  const std::string all = cfDisplay(text.length());
+  const int caretW = textWidth(r, tf, cfDisplay(cursorPos).c_str());
+  int caretX = 0;
+  if (f.rtl) {
+    textRight(r, tf, f.textX + f.textW, base, all.c_str(), kInk, f.textW);
+    caretX = f.textX + f.textW - std::min(caretW, f.textW) - 3;
+  } else {
+    const auto [savedX, savedY, savedW, savedH] = renderer.getClipRect();
+    renderer.setClipRect(f.textX, f.y + 2, f.textW + 2, f.h - 4);
+    cf::text(r, tf, f.textX - f.offset, base, all.c_str());
+    renderer.setClipRect(savedX, savedY, savedW, savedH);
+    caretX = f.textX - f.offset + caretW + 1;
+  }
+  r.fillRect(caretX, f.y + 13, 2, f.h - 26, true);
+  if (f.eyeX) {
+    // The eye: its outline as two arcs of a disc, the pupil; struck through while the password shows.
+    const int cx = f.eyeX + kCfEyeW / 2;
+    const int cy = f.y + f.h / 2;
+    stroke(r, cx - 11, cy, cx - 5, cy - 6, 2);
+    stroke(r, cx - 5, cy - 6, cx + 5, cy - 6, 2);
+    stroke(r, cx + 5, cy - 6, cx + 11, cy, 2);
+    stroke(r, cx - 11, cy, cx - 5, cy + 6, 2);
+    stroke(r, cx - 5, cy + 6, cx + 5, cy + 6, 2);
+    stroke(r, cx + 5, cy + 6, cx + 11, cy, 2);
+    disc(r, cx, cy, 3, true);
+    if (passwordVisible) stroke(r, cx - 10, cy + 9, cx + 10, cy - 9, 2);
+  }
+
+  interactions.beginPublishCycle();
+  fui::GfxRendererTarget target(renderer);
+  const fui::DeviceContext device = target.deviceContext();
+  const fui::InputSnapshot noInput{};
+  fui::Frame<56> frame(target, device, noInput, interactions);
+  cfkeyboard::State st;
+  st.shifted = shifted;
+  st.uniformKeyWidth = !urlPanel;
+  st.smallLetters = layoutId == fui::KeyboardLayoutId::ArabicAr && !symbols;
+  st.okLabel = tr(STR_DONE);
+  // The mode key: "123" to the symbols, the layer's own word back (the symbols page and the URL panel).
+  st.modeLabel = (symbols || (inputType == InputType::Url && urlPanel)) ? tr(STR_KEY_MODE_ABC) : "123";
+  cfkeyboard::draw(frame, r, currentLayout(), keyboardRect().y, st, ACTION_KEY,
+                   static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress));
+  interactions.publish();
+  interactionsReady = true;
+  renderer.displayBuffer();
+}
+#else
+void KeyboardEntryActivity::renderCf() {}
+bool KeyboardEntryActivity::cfCursorFromPoint(int, int, size_t&) const { return false; }
+bool KeyboardEntryActivity::cfEyeTapped(int, int) const { return false; }
+#endif
 
 void KeyboardEntryActivity::onComplete(std::string text) {
   setResult(KeyboardResult{std::move(text)});

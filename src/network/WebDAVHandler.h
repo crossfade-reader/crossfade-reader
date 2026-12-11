@@ -3,8 +3,14 @@
 #include <HalStorage.h>
 #include <WebServer.h>
 
+#include <functional>
+
 class WebDAVHandler : public RequestHandler {
  public:
+  // `allowed` says whether the current request may send a body: a PUT is written to the card while it is parsed,
+  // before the server's middleware can refuse it, so the transfer lock is asked here as well. Null: always.
+  explicit WebDAVHandler(std::function<bool(WebServer&)> allowed = nullptr) : allowed_(std::move(allowed)) {}
+
   // RequestHandler interface
   bool canHandle(WebServer& server, HTTPMethod method, const String& uri) override;
   bool canRaw(WebServer& server, const String& uri) override;
@@ -12,6 +18,8 @@ class WebDAVHandler : public RequestHandler {
   bool handle(WebServer& server, HTTPMethod method, const String& uri) override;
 
  private:
+  std::function<bool(WebServer&)> allowed_;
+
   // PUT streaming state (raw() is called in chunks)
   HalFile _putFile;
   String _putPath;

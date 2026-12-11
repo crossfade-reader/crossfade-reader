@@ -36,3 +36,18 @@ lib/EpdFont/scripts/output/
 sdkconfig.sticky
 sdkconfig.x4pro
 flake.*
+
+# picco-sim: the generated sample SD card and screenshots (docs/simulator.md)
+/sim/sd/
+/sim/shots/
+
+# Never commit: local secrets, firmware build outputs, and logs pulled from a device (they hold network names,
+# earbud addresses and what was played).
+.env*
+*.elf
+*.map
+*.log
+audio-log*.txt
+audio-trace*.txt
+audio-check*.txt
+crash_report*.txt

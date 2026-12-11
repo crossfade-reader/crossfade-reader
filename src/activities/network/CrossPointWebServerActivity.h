@@ -37,6 +37,8 @@ class CrossPointWebServerActivity final : public Activity {
   // Set when re-entered after the heap-defrag reboot: skip mode selection, go
   // straight to Join Network, and don't reboot again.
   bool startInJoinNetwork = false;
+  // CrossFade 6o: the mode that start goes into (Calibre and the hotspot after the restart a Wi-Fi page asked for).
+  NetworkMode startMode = NetworkMode::JOIN_NETWORK;
 
   // Web server - owned by this activity
   std::unique_ptr<CrossPointWebServer> webServer;
@@ -44,6 +46,7 @@ class CrossPointWebServerActivity final : public Activity {
   // Server status
   std::string connectedIP;
   std::string connectedSSID;  // For STA mode: network name, For AP mode: AP name
+  char apPassword[13] = {};   // The hotspot's passphrase for this session (AP mode)
 
   // Performance monitoring
   unsigned long lastHandleClientTime = 0;
@@ -60,6 +63,9 @@ class CrossPointWebServerActivity final : public Activity {
   int lastWifiBars = 0;
 
   void renderServerRunning() const;
+  // The CrossFade look of the running page (E3) and where its Stop button starts.
+  void renderCfRunning() const;
+  int cfStopTop() const;
   void renderWifiIndicator(int subHeaderTop) const;
 
   void onNetworkModeSelected(NetworkMode mode);
@@ -69,8 +75,11 @@ class CrossPointWebServerActivity final : public Activity {
 
  public:
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                       bool startInJoinNetwork = false)
-      : Activity("CrossPointWebServer", renderer, mappedInput), startInJoinNetwork(startInJoinNetwork) {}
+                                       bool startInJoinNetwork = false,
+                                       NetworkMode startMode = NetworkMode::JOIN_NETWORK)
+      : Activity("CrossPointWebServer", renderer, mappedInput),
+        startInJoinNetwork(startInJoinNetwork),
+        startMode(startMode) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

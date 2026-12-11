@@ -128,6 +128,7 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         *PROJECT_DIR.glob("lib/expat/*.[ch]"),
         *PROJECT_DIR.glob("lib/miniz/third_party/*.[ch]"),
         *PROJECT_DIR.glob("lib/uzlib/src/*.[ch]"),
+        *PROJECT_DIR.glob("lib/Cosmos/third_party/astronomy/*.[ch]"),
         sdk / "libs/font/FreeInkFont/third_party/stb/stb_truetype.h",
         sdk / "libs/font/FreeInkFont/third_party/freetype/src/base/fthash.c",
         sdk / "libs/font/FreeInkFont/third_party/freetype/include/freetype/internal/fthash.h",

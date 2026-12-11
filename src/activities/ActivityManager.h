@@ -18,6 +18,8 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
+enum class NetworkMode;  // activities/network/NetworkModeSelectionActivity.h
+
 enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
 
 /**
@@ -73,6 +75,11 @@ class ActivityManager {
   // The screen visit whose frame the render task painted last.
   std::atomic<uint32_t> paintedVisit{0};
 
+  // holdPaintsUntil(): read by the main loop and the render task.
+  std::atomic<bool> paintHold{false};
+  std::atomic<uint32_t> paintHoldUntil{0};
+  bool paintHeld();
+
  public:
   explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput);
   ~ActivityManager();
@@ -86,13 +93,19 @@ class ActivityManager {
   // goTo... functions are convenient wrapper for replaceActivity()
   void goToFileTransfer();
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
-  void goToUsbDrive();
+  // File Transfer straight into one of its modes, after the restart a Wi-Fi page asked for (CrossFade 6o).
+  void goToFileTransferAt(NetworkMode mode);
+  // afterRestart false: restarts into USB Drive (see SILENT_REBOOT_TARGET_USB_DRIVE in main.cpp); true: starts it.
+  void goToUsbDrive(bool afterRestart = false);
   // openSection jumps straight into one group (End = the section list).
   void goToSettings(SettingsSection openSection = SettingsSection::End);
   void goToFileBrowser(std::string path = {});
-  void goToLibrary();
+  // returnToPlace: the CrossFade Library opens on the tab and page it was last left on (the in-book sheet's
+  // "‹ Library"); otherwise as it always opens.
+  void goToLibrary(bool returnToPlace = false);
   void goToBrowser();
-  void goToPlugins();
+  // openPlugin: that plug-in's catalogue is opened at once (its folder name; CrossFade 6o, as above).
+  void goToPlugins(const char* openPlugin = nullptr);
   void goToReader(std::string path, bool allowFastInitialRefresh = false);
   void goToSleep(bool fromTimeout = false);
   void goToBoot();
@@ -108,6 +121,8 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+  // The screen in front keeps the device up for its own work (not counting background services).
+  bool activityPreventsAutoSleep() const;
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   // Bluetooth page turner (lib/BlePageTurner): the book in front, whether it has painted a page, and
@@ -117,6 +132,18 @@ class ActivityManager {
   bool remoteClick(RemoteButton button);
   // Home is in front and has painted a frame of its own (not one left from the screen before).
   bool isForegroundHomeShown() const;
+  // The back link's word for the current screen: the backTitle() of the screen under it (or further down), or
+  // "Home" when Back leaves to Home. Render task, under the render lock (the stack changes under it).
+  const char* backLabel() const;
+  // 6m: a screen was pushed or popped since the last frame that asked: the next frame of a screen that draws with
+  // the fast refresh should clean the panel instead (the screen before leaves a ghost: "Community Plugins" behind
+  // "Plugins" on hardware). True once per change.
+  bool takeCleanFrame() { return cleanFrame_.exchange(false); }
+
+ private:
+  std::atomic<bool> cleanFrame_{false};
+
+ public:
   uint32_t visit() const { return screenVisit; }
   bool remoteTurn(bool forward, bool chapter);
   // A remote button mapped to the reader menu (true) or to a new clipping (false).
@@ -133,6 +160,10 @@ class ActivityManager {
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
+
+  // Keeps what is on the panel (the boot screen) until `untilMs` (millis): screens are entered and loaded as
+  // usual, but none is painted and none is handed input before then.
+  void holdPaintsUntil(uint32_t untilMs);
 };
 
 extern ActivityManager activityManager;  // singleton, to be defined in main.cpp

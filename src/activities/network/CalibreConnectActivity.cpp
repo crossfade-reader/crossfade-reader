@@ -8,7 +8,12 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "WifiSelectionActivity.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
 
@@ -176,6 +181,36 @@ void CalibreConnectActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CALIBRE_WIRELESS));
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    // One short line for what Calibre needs, the network it is on, then what is arriving.
+    namespace ui = cf::ui;
+    int y = ui::kListTop + 8;
+    if (state == CalibreConnectState::SERVER_STARTING) {
+      ui::messageBlock(renderer, y, ui::MessageIcon::Wifi, tr(STR_CALIBRE_STARTING), nullptr);
+    } else if (state == CalibreConnectState::ERROR) {
+      ui::messageBlock(renderer, y, ui::MessageIcon::WifiOff, tr(STR_CONNECTION_FAILED), nullptr);
+    } else if (state == CalibreConnectState::SERVER_RUNNING) {
+      y = ui::messageBlock(renderer, y, ui::MessageIcon::Book, tr(STR_CF_RS_CALIBRE_NEEDS), nullptr);
+      y = ui::sectionLabel(renderer, y + 4, 12, 0, tr(STR_CF_RS_NETWORK));
+      const int rowH = ui::itemRowHeight(false);
+      ui::valueRow(renderer, y, rowH, connectedSSID.c_str(), connectedIP.c_str(), true);
+      y += rowH + 18;
+      if (lastProgressTotal > 0 && lastProgressReceived <= lastProgressTotal) {
+        std::string label = tr(STR_CALIBRE_RECEIVING);
+        if (!currentUploadName.empty()) label += currentUploadName;
+        const int pct = static_cast<int>(static_cast<uint64_t>(lastProgressReceived) * 100 / lastProgressTotal);
+        y = ui::progressBlock(renderer, y, label.c_str(), pct, nullptr);
+      }
+      if (lastCompleteAt > 0 && (millis() - lastCompleteAt) < 6000) {
+        const std::string msg = std::string(tr(STR_CALIBRE_RECEIVED)) + lastCompleteName;
+        ui::messageBlock(renderer, y, ui::MessageIcon::Check, msg.c_str(), nullptr);
+      }
+    }
+    renderer.displayBuffer();
+    return;
+  }
+#endif
   const auto height = renderer.getLineHeight(UI_10_FONT_ID);
   const auto top = (pageHeight - height) / 2;
 

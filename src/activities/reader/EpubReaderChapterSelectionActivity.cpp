@@ -150,7 +150,7 @@ void EpubReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
   refreshTocWindow(nav.top);
   props.items = windowItems;
   props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void EpubReaderChapterSelectionActivity::drawChrome() {

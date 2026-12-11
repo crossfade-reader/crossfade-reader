@@ -80,7 +80,7 @@ void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
   props.subtitleText = screen.theme().smallText;
   props.subtitleText.maxLines = 2;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void NetworkModeSelectionActivity::onModeSelected(NetworkMode mode) {

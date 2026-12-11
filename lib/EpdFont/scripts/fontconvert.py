@@ -21,6 +21,8 @@ parser.add_argument("size", type=int, help="font size to use.")
 parser.add_argument("fontstack", action="store", nargs='+', help="list of font files, ordered by descending priority.")
 parser.add_argument("--2bit", dest="is2Bit", action="store_true", help="generate 2-bit greyscale bitmap instead of 1-bit black and white.")
 parser.add_argument("--additional-intervals", dest="additional_intervals", action="append", help="Additional code point intervals to export as min,max. This argument can be repeated.")
+parser.add_argument("--only-intervals", dest="only_intervals", action="append", help="Export only these code point intervals (min,max; repeatable) instead of the default set. --additional-intervals still adds to them.")
+parser.add_argument("--no-kerning", dest="no_kerning", action="store_true", help="Leave the kerning tables out (small 1-bit UI sizes, where a fraction of a pixel between pairs does not show).")
 parser.add_argument("--compress", dest="compress", action="store_true", help="Compress glyph bitmaps using DEFLATE with group-based compression.")
 parser.add_argument("--zopfli", dest="zopfli", action="store_true", help="Use Zopfli for the DEFLATE backend instead of zlib. Produces standard raw-DEFLATE streams (decoded unchanged by the on-device uzlib inflater), typically a few percent smaller than zlib -9, at the cost of much slower compression. Requires --compress and the 'zopfli' package.")
 parser.add_argument("--glyph-x-nudge", dest="glyph_x_nudges", action="append", default=[], metavar="CODEPOINT,DX", help="Shift one glyph's outline DX/64 px sideways before rasterising (repeatable). For a stem that straddles a pixel boundary: in 1-bit mode both of its faint edge pixels turn black and the stem comes out a pixel too wide.")
@@ -144,6 +146,8 @@ intervals = [
 ]
 
 add_ints = []
+if args.only_intervals:
+    intervals = [tuple([int(n, base=0) for n in i.split(",")]) for i in args.only_intervals]
 if args.additional_intervals:
     add_ints = [tuple([int(n, base=0) for n in i.split(",")]) for i in args.additional_intervals]
 
@@ -550,7 +554,7 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
 ppem = size * 150.0 / 72.0
 
 kern_map = {}  # (leftCp, rightCp) -> adjust
-for face_idx, cps in face_idx_cps.items():
+for face_idx, cps in ({} if args.no_kerning else face_idx_cps).items():
     font_path = args.fontstack[face_idx]
     subs = pnum_kern_subs.get(face_idx) if args.pnum else None
     kern_map.update(extract_kerning_fonttools(font_path, cps, ppem, pnum_subs=subs))

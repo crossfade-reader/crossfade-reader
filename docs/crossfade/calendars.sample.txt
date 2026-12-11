@@ -1,0 +1,17 @@
+# CrossFade Calendar: subscriptions.
+# Copy this file to the SD card as /data/calendars.txt. One calendar per line, up to six: its .ics address, or
+# "Name = address" to choose the name shown beside its events. Addresses start with https:// or webcal://.
+# Lines starting with # are notes. The calendars are read-only on the device; Update fetches them over Wi-Fi.
+#
+# Where to find the address:
+#   Google Calendar   Settings > (the calendar) > Integrate calendar > "Secret address in iCal format"
+#   iCloud            Calendar > share the calendar as a Public Calendar > copy the link (webcal://...)
+#   Outlook           Settings > Calendar > Shared calendars > Publish a calendar > the ICS link
+# A secret address lets anyone who has it read the calendar: keep this file to yourself. Wi-Fi file transfer
+# can upload it while the card has none, and never shows, sends back or replaces it; change it over USB.
+
+# Public holidays in the United States (Apple). With no name given, the feed's own name is shown.
+https://calendars.icloud.com/holidays/us_en.ics/
+
+# Home = webcal://p00-caldav.icloud.com/published/2/your-own-address
+# Work = https://calendar.google.com/calendar/ical/your-own-address/basic.ics

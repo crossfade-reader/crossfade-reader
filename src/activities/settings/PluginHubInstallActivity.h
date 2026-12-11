@@ -20,6 +20,7 @@ class PluginHubInstallActivity final : public CatalogActivity {
   bool handleCustomInput() override;
   void onBackButton() override;
   void startBrowse() override;
+  void declareWifiPage() override;
   void retryBrowse() override { startBrowse(); }
   void performSearch(const std::string&) override {}
   void downloadFinished(bool cancelled) override;

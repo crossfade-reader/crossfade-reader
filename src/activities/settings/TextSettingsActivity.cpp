@@ -16,8 +16,12 @@
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
 #include "TextSettingsPreview.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfUi.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -109,6 +113,40 @@ void TextSettingsActivity::onEnter() {
   tabNavs[static_cast<int>(tab_)].selected = 0;  // screen opens with the tab bar focused, not a list row
 
   rebuildRowItems();
+  cfGeometry();
+}
+
+void TextSettingsActivity::cfGeometry() {
+#if CROSSFADE_AUDIO
+  if (!cfLook()) return;
+  // Under the page header, the sample in a 2 px frame: two lines of the reader's face at its size, as on the
+  // Reader page; the tabs 14 px under it.
+  const int fontId = SETTINGS.getReaderFontId();
+  const int lines = fontId != 0 ? 2 * std::max(1, renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression()))
+                                : 2 * renderer.getLineHeight(UI_12_FONT_ID);
+  afterHeader = cf::ui::kListTop + 4;
+  previewHeight = 2 + 14 + lines + 14 + 2 + 14;
+#endif
+}
+
+bool TextSettingsActivity::cfChrome() {
+#if CROSSFADE_AUDIO
+  if (!cfLook()) return false;
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_TEXT_SETTINGS));
+  const int boxH = previewHeight - 14;
+  cf::frame(renderer, cf::ui::kSide, afterHeader, cf::ui::contentW(), boxH, 2);
+  // The engine's sample inside the frame, clipped to it; its caption line falls below the clip (no caption).
+  const Rect inner{cf::ui::kSide + 2, afterHeader + 2, cf::ui::contentW() - 4, boxH - 4};
+  const int captionReserved = renderer.getTextHeight(UI_10_FONT_ID) + 14;
+  const auto [savedX, savedY, savedWidth, savedHeight] = renderer.getClipRect();
+  renderer.setClipRect(inner.x, inner.y, inner.width, inner.height);
+  textsettings::renderPreview(renderer, previewLayout_, 14, 0,
+                              Rect{inner.x, inner.y, inner.width, inner.height + captionReserved}, "");
+  renderer.setClipRect(savedX, savedY, savedWidth, savedHeight);
+  return true;
+#else
+  return false;
+#endif
 }
 
 // Rebuilds rowItems_ (label + actionValue) for the active tab. Structural —
@@ -269,7 +307,7 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncTabListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 const char* TextSettingsActivity::confirmLabelText() const {
@@ -291,6 +329,7 @@ const char* TextSettingsActivity::confirmLabelText() const {
 }
 
 void TextSettingsActivity::drawChrome() {
+  if (cfChrome()) return;
   GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false), tr(STR_TEXT_SETTINGS));
 
   const char* familyName = (currentFamilyIndex_ >= 0 && currentFamilyIndex_ < static_cast<int>(fonts_.size()))

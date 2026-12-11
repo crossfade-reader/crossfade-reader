@@ -1,0 +1,11 @@
+{
+  "name": "AudioCore",
+  "version": "0.1.0",
+  "description": "Host-testable audio library: MP3/AAC(M4A,M4B)/FLAC decoders, tag + chapter parsers, DSP and music index. No Arduino/IDF dependencies, except the Espressif AAC codec (device builds only).",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "extraScript": "aac_switch.py",
+    "flags": ["-DMINIMP3_ONLY_MP3", "-DMINIMP3_NO_SIMD"]
+  }
+}

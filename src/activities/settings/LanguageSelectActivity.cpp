@@ -83,5 +83,5 @@ void LanguageSelectActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

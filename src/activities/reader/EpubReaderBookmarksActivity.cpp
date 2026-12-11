@@ -186,6 +186,7 @@ void EpubReaderBookmarksActivity::showBookmarkActions() {
     return;
   }
   const StrId options[] = {StrId::STR_OPEN, StrId::STR_RENAME, StrId::STR_DELETE};
+  confirmPopup.asActions();
   confirmPopup.show(StrId::STR_BOOKMARKS, options, 3, 0, [this](const int idx) {
     if (idx == 0) {
       openSelectedBookmark();
@@ -204,6 +205,7 @@ void EpubReaderBookmarksActivity::showDeleteConfirmation() {
   }
   confirmingDelete = true;
   const char* options[] = {tr(STR_CANCEL), tr(STR_DELETE)};
+  confirmPopup.asDialog();
   confirmPopup.show(tr(STR_CONFIRM_DELETE_BOOKMARK), options, 2, 0, [this](int idx) {
     confirmingDelete = false;
     if (idx == 1) {
@@ -283,7 +285,7 @@ void EpubReaderBookmarksActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   configureSwipeDelete(screen, props);
 #endif
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void EpubReaderBookmarksActivity::render(RenderLock&&) {
@@ -302,10 +304,16 @@ void EpubReaderBookmarksActivity::render(RenderLock&&) {
   const int contentWidth = pageWidth - hintGutterWidth;
   const int contentY = isPortraitInverted ? 50 : 0;
 
-  // Manual centering to honor content gutters.
-  const int titleX =
-      contentX + (contentWidth - renderer.getTextWidth(UI_12_FONT_ID, tr(STR_BOOKMARKS), EpdFontFamily::BOLD)) / 2;
-  renderer.drawText(UI_12_FONT_ID, titleX, 15 + contentY, tr(STR_BOOKMARKS), true, EpdFontFamily::BOLD);
+  if (cfLook()) {
+    // The CrossFade page header ("‹ Book", the title).
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_BOOKMARKS));
+  } else {
+    // Manual centering to honor content gutters.
+    const int titleX =
+        contentX + (contentWidth - renderer.getTextWidth(UI_12_FONT_ID, tr(STR_BOOKMARKS), EpdFontFamily::BOLD)) / 2;
+    renderer.drawText(UI_12_FONT_ID, titleX, 15 + contentY, tr(STR_BOOKMARKS), true, EpdFontFamily::BOLD);
+  }
 
   renderUi();
 

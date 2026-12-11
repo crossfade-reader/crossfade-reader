@@ -35,6 +35,10 @@
 #include "network/HttpDownloader.h"
 #include "network/ProtectedPaths.h"
 #include "util/BookCacheUtils.h"
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
 #include "util/FirmwareIdentity.h"
 #include "util/PluginEvents.h"
 #include "util/PluginHttp.h"
@@ -570,8 +574,23 @@ std::string PluginCatalogActivity::downloadDir() const {
 }
 
 PluginCatalogActivity::PluginCatalogActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                             const bool rootMode)
-    : CatalogActivity("PluginCatalog", renderer, mappedInput, /*wantsTouchLongPress=*/true), rootMode(rootMode) {}
+                                             const bool rootMode, std::string openPlugin)
+    : CatalogActivity("PluginCatalog", renderer, mappedInput, /*wantsTouchLongPress=*/true),
+      rootMode(rootMode),
+      openPlugin(std::move(openPlugin)) {}
+
+// CrossFade 6o: this catalogue can be reopened after a restart, by its plug-in's folder name (network/NetSession.h,
+// "Wi-Fi pages"). A name too long for the record: no restart of its own.
+void PluginCatalogActivity::declareWifiPage() {
+#if CROSSFADE_AUDIO
+  const std::string name = pluginNameFromManifestPath(manifestPath);
+  if (name.empty() || name.size() >= sizeof(net::Intent::show)) {
+    net::wifiPage(net::WifiPage::None);
+  } else {
+    net::wifiPage(net::WifiPage::PluginHub, name.c_str());
+  }
+#endif
+}
 
 PluginCatalogActivity::~PluginCatalogActivity() = default;
 
@@ -582,6 +601,19 @@ int PluginCatalogActivity::apiRequest(const pluginhttp::RequestSpec& req, String
 void PluginCatalogActivity::onEnter() {
   CatalogActivity::onEnter();
   enterPluginPicker();
+  // CrossFade 6o: back from the restart this plug-in's catalogue asked for: straight into it, as its row opens it.
+  if (!openPlugin.empty()) {
+    const std::string name = std::move(openPlugin);
+    openPlugin.clear();
+    for (const auto& plugin : installedPlugins) {
+      if (plugin.name != name || plugin.manifestPath.empty()) continue;
+      pickerReturnName = plugin.name;
+      manifestPath = plugin.manifestPath;
+      catalogTitle = plugin.title;
+      enterCatalog();
+      break;
+    }
+  }
 }
 
 void PluginCatalogActivity::enterPluginPicker() {
@@ -1632,6 +1664,7 @@ void PluginCatalogActivity::activateIndex(const int index) {
     if (index < 0 || index >= rowCount()) return;
     if (showPluginHubInstallRow && index == 0) {
       static constexpr StrId OPTIONS[] = {StrId::STR_INSTALL, StrId::STR_HIDE, StrId::STR_CANCEL};
+      pluginHubPopup.asActions();
       pluginHubPopup.show(StrId::STR_PLUGIN_HUB, OPTIONS, 3, 0, [this](const int selected) {
         if (selected == 0) {
           auto installer = makeUniqueNoThrow<PluginHubInstallActivity>(renderer, mappedInput, false);
@@ -1877,10 +1910,23 @@ void PluginCatalogActivity::render(RenderLock&& lock) {
   CatalogActivity::render(std::move(lock));
 }
 
+const char* PluginCatalogActivity::backLabelOverride() const {
+  // In a plug-in's catalog Back leads to the plug-in picker ("Plugins"), or from a picked list to the catalog's
+  // list of lists; on the picker itself the screen under it names Back.
+  if (state == State::PLUGIN_PICKER) return nullptr;
+  if (state == State::BROWSING && currentList >= 0 && manifest.browseLists.size() > 1 && !searchActive) {
+    return catalogTitle.c_str();
+  }
+  return tr(STR_PLUGINS);
+}
+
 void PluginCatalogActivity::buildScreen(UiScreen& screen) {
   const bool listState = state == State::BROWSING || state == State::LIST_PICKER;
   const std::string title = listState ? browsingHeaderLabel() : catalogTitle;
-  screenHeader(screen, title.c_str());
+  // The plug-in picker and a catalog of plug-ins (version-tracked, as the Plugin Hub's) say where plug-ins come
+  // from; third-party plug-ins keep the CrossPoint name.
+  const bool pluginsNote = state == State::PLUGIN_PICKER || (listState && manifest.tracksInstalls());
+  screenHeader(screen, title.c_str(), pluginsNote ? tr(STR_CF_PLUGINS_COMMUNITY_NOTE) : nullptr);
   if (buildStatusScreen(screen)) return;
 
   switch (state) {
@@ -1974,7 +2020,7 @@ void PluginCatalogActivity::buildBrowsingScreen(UiScreen& screen) {
   if (state == State::PLUGIN_PICKER) {
     fitPluginSubtitleToViewport(screen.target(), screen.body().height, props);
   }
-  screen.list(props);
+  drawList(screen, props);
 }
 
 // Derives rowItems from the current state's row source: the browse lists

@@ -9,6 +9,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 
 #include <cstring>
 
@@ -260,7 +261,8 @@ bool GifToFramebufferConverter::decodeToFramebuffer(const std::string& imagePath
   ImageDimensions sourceDimensions;
   if (!validateAndStoreDimensions(info.canvasWidth, info.canvasHeight, sourceDimensions, "GIF")) return false;
 
-  const size_t freeHeap = HalMemory::getInternalHeap().freeBytes;
+  // 5i: the heap a decoder of this size comes from (PSRAM where it is routed), not internal RAM
+  const size_t freeHeap = psram::bulkHeap().freeBytes;
   if (freeHeap < MIN_FREE_HEAP_FOR_GIF) {
     LOG_ERR("GIF", "Not enough heap for GIF decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_GIF);
     return false;

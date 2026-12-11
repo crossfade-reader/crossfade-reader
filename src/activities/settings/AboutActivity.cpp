@@ -15,6 +15,9 @@
 #include "MappedInputManager.h"
 #include "activities/RenderLock.h"
 #include "components/UITheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/about/CfVersion.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -69,7 +72,9 @@ const char* const menuNames[AboutActivity::ITEM_COUNT] = {
     "UID",
 #endif
 };
+}  // namespace
 
+namespace about_info {
 // "14.5 GB" / "35 MB": GiB with one decimal, MiB below 1 GiB.
 std::string formatBytes(const uint64_t bytes) {
   char buf[24];
@@ -128,7 +133,9 @@ const char* touchControllerName(const BoardConfig::TouchController c) {
   }
   return "?";
 }
-}  // namespace
+}  // namespace about_info
+
+using namespace about_info;
 
 AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("About", renderer, mappedInput) {}
@@ -157,7 +164,12 @@ void AboutActivity::onEnter() {
     rowValues_[ITEM_UID] = "Error.";
   }
 #endif
+#if CROSSFADE_AUDIO
+  // A CrossFade build without the CrossFade screens (cf::active() false): still CrossFade's number.
+  rowValues_[ITEM_FIRMWARE] = cf::about::crossfadeVersion();
+#else
   rowValues_[ITEM_FIRMWARE] = CROSSPOINT_VERSION;
+#endif
   snprintf(buf, sizeof(buf), "%s rev %u", ESP.getChipModel(), static_cast<unsigned>(ESP.getChipRevision()));
   rowValues_[ITEM_CHIP] = buf;
   snprintf(buf, sizeof(buf), "%u MB", static_cast<unsigned>(ESP.getFlashChipSize() / (1024u * 1024u)));

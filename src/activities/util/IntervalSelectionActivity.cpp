@@ -197,6 +197,7 @@ void IntervalSelectionActivity::buildIntervalScreen(UiScreen& screen) {
   spec.chromeAction = ACTION_CHROME;
   spec.hintLine1 = hints[0];
   spec.hintLine2 = hints[1];
+  spec.okLabel = tr(STR_DONE);
   buildSliderDialogScreen(screen, uiTarget, mappedInput, spec);
 }
 

@@ -1,5 +1,6 @@
 #include "RecentBooksStore.h"
 
+#include <CrossFadeFiles.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -29,6 +30,8 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
     book.title = obj["title"] | "";
     book.author = obj["author"] | "";
     book.coverBmpPath = obj["coverBmpPath"] | "";
+    // One of CrossFade's own files, opened as a book before the Library left them out.
+    if (crossfadefiles::isOwn(book.path, crossfadefiles::Use::Library)) continue;
     recentBooks.push_back(book);
   }
 
@@ -38,8 +41,10 @@ bool RecentBooksStore::fromJson(JsonVariantConst doc) {
 
 void RecentBooksStore::addBook(const std::string& path, const std::string& title, const std::string& author,
                                const std::string& coverBmpPath) {
+  // CrossFade's own files (a log opened from the file browser) are not books to come back to.
+  if (crossfadefiles::isOwn(path, crossfadefiles::Use::Library)) return;
   // Drop stale entries first so a new add can't evict a valid book in their stead.
-  pruneMissing();
+  bool changed = pruneMissing();
 
   auto it =
       std::find_if(recentBooks.begin(), recentBooks.end(), [&](const RecentBook& book) { return book.path == path; });
@@ -47,19 +52,33 @@ void RecentBooksStore::addBook(const std::string& path, const std::string& title
     // Move the existing entry to the front instead of copying it. The reader calls this after its first
     // render, so fresh string buffers would land among reader allocations and outlive them, splitting the
     // largest free block once the reader exits.
-    std::rotate(recentBooks.begin(), it, it + 1);
+    if (it != recentBooks.begin()) {
+      std::rotate(recentBooks.begin(), it, it + 1);
+      changed = true;
+    }
     RecentBook& book = recentBooks.front();
-    if (book.title != title) book.title = title;
-    if (book.author != author) book.author = author;
-    if (book.coverBmpPath != coverBmpPath) book.coverBmpPath = coverBmpPath;
+    if (book.title != title) {
+      book.title = title;
+      changed = true;
+    }
+    if (book.author != author) {
+      book.author = author;
+      changed = true;
+    }
+    if (book.coverBmpPath != coverBmpPath) {
+      book.coverBmpPath = coverBmpPath;
+      changed = true;
+    }
   } else {
     recentBooks.insert(recentBooks.begin(), {path, title, author, coverBmpPath});
     if (recentBooks.size() > MAX_RECENT_BOOKS) {
       recentBooks.resize(MAX_RECENT_BOOKS);
     }
+    changed = true;
   }
 
-  saveToFile();
+  // 5j: the book already first with the same data: nothing to write (a save that failed is tried again).
+  if (changed || unsaved) unsaved = !saveToFile();
 }
 
 void RecentBooksStore::updateBook(const std::string& path, const std::string& title, const std::string& author,

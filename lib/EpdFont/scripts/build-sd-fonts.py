@@ -178,6 +178,17 @@ def resolve_font_path(style_spec: dict, family_name: str, style_name: str) -> Pa
     return resolved
 
 
+def resolve_fallback_path(style_spec: dict, family_name: str, style_name: str) -> Path:
+    """The font that fills the codepoints a style lacks: its 'fallback' path (relative to
+    lib/EpdFont, e.g. a bold Latin font for a bold script font), else DEFAULT_FALLBACK_FONT."""
+    if "fallback" not in style_spec:
+        return DEFAULT_FALLBACK_FONT
+    resolved = EPDFONTS_DIR / style_spec["fallback"]
+    if not resolved.is_file():
+        raise FileNotFoundError(f"{family_name}/{style_name}: fallback {resolved} not found")
+    return resolved
+
+
 def _stream_pipe(pipe, prefix: str, dest: list[str]):
     """Read lines from a pipe, print with prefix, and accumulate into dest."""
     for line in pipe:
@@ -200,8 +211,10 @@ def build_family(
     # Resolve all font file paths (downloads as needed)
     try:
         resolved_styles = {}
+        fallbacks = {}
         for style_name, style_spec in styles.items():
             resolved_styles[style_name] = resolve_font_path(style_spec, name, style_name)
+            fallbacks[style_name] = resolve_fallback_path(style_spec, name, style_name)
     except (FileNotFoundError, RuntimeError) as e:
         return name, False, str(e)
 
@@ -215,14 +228,14 @@ def build_family(
         # Multi-style mode
         for style_name, font_path in resolved_styles.items():
             cmd.extend([f"--{style_name}", str(font_path)])
-            cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+            cmd.extend([f"--fallback-{style_name}", str(fallbacks[style_name])])
     else:
         # Single-style mode
         style_name = next(iter(resolved_styles))
         font_path = resolved_styles[style_name]
         cmd.append(str(font_path))
         cmd.extend(["--style", style_name])
-        cmd.extend([f"--fallback-{style_name}", str(DEFAULT_FALLBACK_FONT)])
+        cmd.extend([f"--fallback-{style_name}", str(fallbacks[style_name])])
 
     cmd.extend(["--intervals", intervals])
     cmd.extend(["--sizes", sizes])

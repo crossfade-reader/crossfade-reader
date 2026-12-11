@@ -10,6 +10,11 @@
 void silentRestart();            // home screen
 void silentRestartToReader();    // currently-open EPUB (APP_STATE.openEpubPath)
 void silentRestartToSettings();  // settings screen
+void silentRestartToUsbDrive();  // USB Drive, started with nothing else running
+// To Home, without the "Loading" popup: the panel keeps its picture until Home's first paint. For Wi-Fi used
+// behind a screen that stays up and already says it is busy: the restart that ends a Wi-Fi session
+// (network/NetSession.h), whose own record says which screen to come back to.
+void silentRestartQuiet();
 // Reboot into the File Transfer > Join Network flow on a pristine heap, so the
 // WiFi + TLS working set has the contiguous RAM it needs on tight boards. A
 // no-op on touch boards (a soft reset would cycle their externally-powered

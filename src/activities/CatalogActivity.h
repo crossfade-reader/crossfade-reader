@@ -46,6 +46,9 @@ class CatalogActivity : public UiListActivity {
   virtual void performSearch(const std::string& query) = 0;
   virtual void downloadFinished(bool cancelled) = 0;
   virtual void wifiSelectionCancelled();
+  // CrossFade 6o: called before Wi-Fi is started. A catalogue that can be reopened after a restart says which
+  // Wi-Fi page it is (net::wifiPage()); the others say none, and show the Restart button when memory is short.
+  virtual void declareWifiPage();
   // Initial keyboard text when search opens (refining the active query).
   virtual std::string searchPrefill() const { return {}; }
 
@@ -76,7 +79,9 @@ class CatalogActivity : public UiListActivity {
                                              const std::vector<HttpDownloader::Header>& headers = {},
                                              const std::string* postBody = nullptr,
                                              const char* postContentType = nullptr);
-  void screenHeader(UiScreen& screen, const char* title);
+  // note: one grey line under the title in the CrossFade look (the rows start under it).
+  void screenHeader(UiScreen& screen, const char* title, const char* note = nullptr);
+  int cfListTop() const override;
   bool buildStatusScreen(UiScreen& screen, bool boldError = true, bool showDownloadTotal = false);
 
  private:
@@ -85,6 +90,7 @@ class CatalogActivity : public UiListActivity {
   void onDownloadProgress(size_t downloaded, size_t total);
   // Download input consumes home gestures before ActivityManager sees them.
   bool goHomeAfterCancel = false;
+  int cfHeaderBottom_ = 0;  // the CrossFade header's bottom as last drawn (render task)
   bool searchPending = false;  // NavPrevious pressed on a searchable top row
   int lastRenderedPercent = -1;
   unsigned long lastProgressUpdateMs = 0;

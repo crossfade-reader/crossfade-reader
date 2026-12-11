@@ -16,6 +16,7 @@
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
 #include "SdCardFontSystem.h"
+#include "SilentRestart.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
@@ -32,6 +33,15 @@
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
+#if CROSSFADE_AUDIO
+#include "apps/AudioApps.h"
+#include "crossfade/home/CfHomeActivity.h"
+#include "crossfade/home/CfQuickPanelActivity.h"
+#include "crossfade/library/CfLibraryActivity.h"
+#include "crossfade/light/CfLightAuto.h"
+#include "crossfade/ui/CfTheme.h"
+#include "util/BackgroundService.h"
+#endif
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
@@ -80,6 +90,8 @@ void ActivityManager::renderTaskTrampoline(void* param) {
 void ActivityManager::renderTaskLoop() {
   while (true) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    // The boot screen's minimum time: the first screen waits here, already entered and loaded.
+    while (paintHeld()) delay(20);
     // Acquire the lock before reading currentActivity to avoid a TOCTOU race
     // where the main task deletes the activity between the null-check and render().
     RenderLock lock;
@@ -105,6 +117,10 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+#if CROSSFADE_AUDIO
+  // The front light schedule: the level for the time of day, from the first pass after a start.
+  cf::light::tick();
+#endif
 #if CROSSPOINT_VECTOR_FONTS
   if (sdFontSystem.uiTtfFailed()) {
     RenderLock lock(RenderLock::Mode::Try);
@@ -129,7 +145,8 @@ void ActivityManager::loop() {
   }
 
   // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
-  if (currentActivity && pendingAction == PendingAction::None) {
+  // Under the held boot screen the new screen gets no input: its own picture is not up yet.
+  if (currentActivity && pendingAction == PendingAction::None && !paintHeld()) {
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -154,6 +171,28 @@ void ActivityManager::loop() {
     if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
+#if CROSSFADE_AUDIO
+      if (cf::active()) {
+        // The CrossFade panel; in an EPUB its book buttons come back to the reader as a MenuResult. The book's
+        // line is read under the render lock (the render task replaces the section); while a chapter builds the
+        // panel opens without the book buttons rather than wait.
+        const bool inBook = currentActivity->isReaderActivity();
+        ScreenshotInfo book{};
+        if (inBook) {
+          RenderLock lock(RenderLock::Mode::Try);
+          if (lock.ownsLock()) book = currentActivity->getScreenshotInfo();
+        }
+        const bool epub = inBook && book.readerType == ScreenshotInfo::ReaderType::Epub;
+        if (epub) {
+          auto* reader = static_cast<ReaderActivity*>(currentActivity.get());
+          currentActivity->resultHandler = [reader](const ActivityResult& r) {
+            if (const auto* menu = std::get_if<MenuResult>(&r.data)) reader->quickPanelAction(menu->action);
+          };
+        }
+        pushActivity(std::make_unique<cf::home::CfQuickPanelActivity>(renderer, mappedInput, inBook, epub, book));
+        return;
+      }
+#endif
       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       return;
     }
@@ -196,6 +235,7 @@ void ActivityManager::loop() {
         currentActivity = std::move(stackActivities.back());
         stackActivities.pop_back();
         LOG_DBG("ACT", "Popped from activity stack, new size = %zu", stackActivities.size());
+        cleanFrame_ = true;
         // Handle result if necessary
         if (currentActivity->resultHandler) {
           LOG_DBG("ACT", "Handling result for popped activity");
@@ -235,6 +275,7 @@ void ActivityManager::loop() {
         // screen (which may draw no header of its own).
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
+        cleanFrame_ = true;
       }
       ++screenVisit;
       pendingAction = PendingAction::None;
@@ -255,6 +296,23 @@ void ActivityManager::loop() {
       xTaskNotify(renderTaskHandle, 1, eIncrement);
     }
   }
+}
+
+const char* ActivityManager::backLabel() const {
+  // A screen with no title of its own (a host such as File Transfer's) passes on the one under it; with nothing
+  // under it, Back goes Home.
+  if (currentActivity) {
+    const char* own = currentActivity->backLabelOverride();
+    if (own && *own) return own;
+  }
+  for (auto it = stackActivities.rbegin(); it != stackActivities.rend(); ++it) {
+    if (!*it) continue;
+    const char* label = (*it)->backTitle();
+    // The CrossFade Library names no backTitle of its own yet (its files belong to another change).
+    if (!label && (*it)->name == "Library") label = tr(STR_LIBRARY);
+    if (label && *label) return label;
+  }
+  return tr(STR_CF_HOME);
 }
 
 void ActivityManager::exitActivity(const RenderLock& lock) {
@@ -293,7 +351,23 @@ void ActivityManager::goToJoinNetwork() {
   replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/true));
 }
 
-void ActivityManager::goToUsbDrive() {
+void ActivityManager::goToFileTransferAt(const NetworkMode mode) {
+  replaceActivity(
+      std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput, /*startInJoinNetwork=*/true, mode));
+}
+
+void ActivityManager::goToUsbDrive(const bool afterRestart) {
+#if FREEINK_CAP_USB_MSC
+  if (!afterRestart) {
+#if CROSSFADE_AUDIO
+    // The place of what is playing is saved, and the reason goes to the card's log while the card is still ours.
+    apps::audio_apps::releaseForUsbDrive();
+#endif
+    LOG_INF("ACT", "USB Drive: restarting into it");
+    silentRestartToUsbDrive();
+    return;  // only when sleep came first
+  }
+#endif
 #if FREEINK_CAP_USB_MSC
   auto activity = makeUniqueNoThrow<UsbDriveActivity>(renderer, mappedInput);
   if (!activity) {
@@ -314,7 +388,21 @@ void ActivityManager::goToFileBrowser(std::string path) {
   replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
 }
 
-void ActivityManager::goToLibrary() {
+void ActivityManager::goToLibrary(const bool returnToPlace) {
+#if CROSSFADE_AUDIO
+  // The CrossFade Library is used by touch; a board without touch keeps the stock one.
+  if (cf::active() && mappedInput.hasTouch()) {
+    auto library = makeUniqueNoThrow<cf::library::CfLibraryActivity>(renderer, mappedInput, returnToPlace);
+    if (!library) {
+      LOG_ERR("ACT", "OOM: library activity");
+      return;
+    }
+    replaceActivity(std::move(library));
+    return;
+  }
+#else
+  (void)returnToPlace;
+#endif
   auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
   if (!activity) {
     LOG_ERR("ACT", "OOM: library activity");
@@ -333,8 +421,9 @@ void ActivityManager::goToBrowser() {
   }
 }
 
-void ActivityManager::goToPlugins() {
-  replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
+void ActivityManager::goToPlugins(const char* openPlugin) {
+  replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true,
+                                                          openPlugin ? openPlugin : ""));
 }
 
 void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
@@ -391,6 +480,12 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    replaceActivity(std::make_unique<cf::home::CfHomeActivity>(renderer, mappedInput, cleanInitialRefresh));
+    return;
+  }
+#endif
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
@@ -416,7 +511,17 @@ void ActivityManager::popActivity() {
   pendingAction = PendingAction::Pop;
 }
 
+#if CROSSFADE_AUDIO
+bool ActivityManager::activityPreventsAutoSleep() const {
+  return currentActivity && currentActivity->preventAutoSleep();
+}
+
+bool ActivityManager::preventAutoSleep() const {
+  return background::keepsAwake() || (currentActivity && currentActivity->preventAutoSleep());
+}
+#else
 bool ActivityManager::preventAutoSleep() const { return currentActivity && currentActivity->preventAutoSleep(); }
+#endif
 
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();
@@ -499,6 +604,18 @@ void ActivityManager::requestUpdate(bool immediate) {
     requestedUpdate = true;
   }
 }
+void ActivityManager::holdPaintsUntil(const uint32_t untilMs) {
+  paintHoldUntil = untilMs;
+  paintHold = true;
+}
+
+bool ActivityManager::paintHeld() {
+  if (!paintHold.load()) return false;
+  if (static_cast<int32_t>(millis() - paintHoldUntil.load()) < 0) return true;
+  paintHold = false;
+  return false;
+}
+
 void ActivityManager::requestUpdateAndWait() {
   if (!renderTaskHandle) {
     return;

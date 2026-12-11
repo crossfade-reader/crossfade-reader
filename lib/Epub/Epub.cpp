@@ -9,6 +9,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PngToBmpConverter.h>
+#include <PsramAlloc.h>
 #include <Txt.h>
 #include <Utf8.h>
 #include <ZipFile.h>
@@ -349,10 +350,11 @@ CssParser::ParseResult Epub::parseCssFiles(const CssParser::CacheStatus existing
     LOG_DBG("EBP", "Parsing CSS file: %s", cssPath.c_str());
 
     // Check heap before parsing - CSS parsing allocates heavily
-    const uint32_t freeHeap = ESP.getFreeHeap();
+    // 5i: load() runs inside a psram::Scope, so this is the heap the rules come from
+    const size_t freeHeap = psram::bulkHeap().freeBytes;
     if (freeHeap < MIN_HEAP_FOR_CSS_PARSING) {
-      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s", freeHeap,
-              MIN_HEAP_FOR_CSS_PARSING, cssPath.c_str());
+      LOG_ERR("EBP", "Insufficient heap for CSS parsing (%u bytes free, need %zu), skipping: %s",
+              static_cast<unsigned>(freeHeap), MIN_HEAP_FOR_CSS_PARSING, cssPath.c_str());
       if (parseResult == CssParser::ParseResult::Complete) {
         parseResult = CssParser::ParseResult::Partial;
       }
@@ -468,6 +470,8 @@ bool Epub::openProtection() {
 
 bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   LOG_DBG("EBP", "Loading ePub: %s", filepath.c_str());
+  // 5i: the package, TOC and CSS parsers and what they keep (metadata cache, CSS rules) come from PSRAM first.
+  psram::Scope psramFirst;
 
   if (!openProtection()) return false;
 

@@ -1,0 +1,488 @@
+{
+ "sample": {
+  "date": "2026-11-07",
+  "sign": "taurus",
+  "theme": "Stability",
+  "keywords": [
+   "Stability",
+   "Sensuality",
+   "Practicality",
+   "Balance"
+  ],
+  "scores": {
+   "overall": 48,
+   "love": 85,
+   "career": 35,
+   "money": 36,
+   "health": 34
+  },
+  "main_topic": "words",
+  "tone": "tension",
+  "topics": [
+   "words",
+   "growth",
+   "feelings",
+   "change",
+   "limits",
+   "love",
+   "self",
+   "travel",
+   "mind"
+  ],
+  "blurb": "Words may clash today — ask before you answer. Luck leans your way.",
+  "blurbs": [
+   "Words may clash today — ask before you answer. Luck leans your way.",
+   "Words may clash today — ask before you answer.",
+   "Words may clash today."
+  ],
+  "home_line": "Words may clash today",
+  "paragraph": "Conversations may pull two ways today, and quick replies are easy to misread. Alongside that, something deep is moving; one deliberate change beats a dramatic one. On a brighter note, opportunities open, especially through learning and good people. Love is the bright spot, while energy and work may feel slower; keep those to small steps.",
+  "tip": "Ask for definitions and examples.",
+  "transits": [
+   {
+    "planet": "mercury",
+    "natal": "mercury",
+    "aspect": "opposition",
+    "label": "Mercury Opposition Natal Mercury",
+    "score": 94.9,
+    "exact_at": "2026-11-08T01:06:05Z",
+    "main": "When this influence is active, thinking can split into two convincing narratives. Conversations may feel like debates, and simple decisions can stall under competing facts, tones, or interpretations. Misunderstandings are more likely through texts, emails, and quick replies. What helps is slowing down, reflecting back what you heard, and choosing one clear question to answer at a time.",
+    "supporting": [
+     "Ask for definitions and examples; vague words become the main source of conflict.",
+     "Draft messages, then reread for tone and assumptions before sending."
+    ],
+    "tags": [
+     "communication",
+     "misunderstandings",
+     "decision-making",
+     "mental-clarity",
+     "dialogue"
+    ],
+    "condensed": "Thinking can split into two convincing narratives."
+   },
+   {
+    "planet": "sun",
+    "natal": "pluto",
+    "aspect": "conjunction",
+    "label": "Sun Conjunction Natal Pluto",
+    "score": 82.2,
+    "exact_at": "2026-11-08T13:51:05Z",
+    "main": "When this influence is active, intensity rises and superficial fixes stop working. Encounters with authority, control, or secrecy can spotlight where you’ve been giving away power—or gripping too tightly. Strong emotions, compulsive focus, or a desire to purge can show up in work dynamics, intimacy, or finances. What helps: honest self-inquiry, clean boundaries, and choosing one deliberate change over dramatic reactions.",
+    "supporting": [
+     "Notice power struggles; ask what fear is driving them before responding.",
+     "Channel urgency into a focused reset: one habit, one conversation, one decision."
+    ],
+    "tags": [
+     "intensity",
+     "power-dynamics",
+     "shadow-work",
+     "boundaries",
+     "deep-change"
+    ],
+    "condensed": "Intensity rises and superficial fixes stop working."
+   },
+   {
+    "planet": "sun",
+    "natal": "mercury",
+    "aspect": "opposition",
+    "label": "Sun Opposition Natal Mercury",
+    "score": 100.0,
+    "exact_at": null,
+    "main": "When this period is active, conversations can feel like a spotlight is turning toward your words. Others may challenge your logic, interrupt, or ask for quick answers, making it easy to speak defensively or over-explain. Misunderstandings often come from tone and timing rather than facts. Slow the pace, clarify your point in one sentence, and confirm what you heard before responding.",
+    "supporting": [
+     "Choose fewer words; let structure carry your message.",
+     "Ask one clarifying question before offering your opinion."
+    ],
+    "tags": [
+     "communication",
+     "misunderstandings",
+     "debate",
+     "listening",
+     "clarity"
+    ],
+    "condensed": "Conversations can feel like a spotlight is turning toward your words."
+   },
+   {
+    "planet": "sun",
+    "natal": "jupiter",
+    "aspect": "trine",
+    "label": "Sun Trine Natal Jupiter",
+    "score": 100.0,
+    "exact_at": null,
+    "main": "During this period, confidence and goodwill rise in a natural, steady way. Opportunities tend to appear through learning, travel, publishing, teaching, legal or ethical matters, and supportive mentors. It feels easier to take a bigger view and to be generous without overextending. Choose one meaningful growth goal, and back it with consistent actions rather than promises.",
+    "supporting": [
+     "Say yes to invitations that expand your world, but confirm time, costs, and commitments in writing.",
+     "Share what you know—pitch, apply, teach, or publish—and let optimism be practical and measurable."
+    ],
+    "tags": [
+     "growth",
+     "opportunity",
+     "learning",
+     "confidence",
+     "mentors"
+    ],
+    "condensed": "Confidence and goodwill rise in a natural, steady way."
+   },
+   {
+    "planet": "venus",
+    "natal": "moon",
+    "aspect": "square",
+    "label": "Venus Square Natal Moon",
+    "score": 100.0,
+    "exact_at": null,
+    "main": "When this period is active, comfort needs and relationship desires can clash. Affection may feel inconsistent: you want closeness, yet small gestures land wrong or feel insufficient. Food, spending, or social plans can become emotional substitutes, then leave a hollow aftertaste. Notice mood-led choices, name what you actually need, and choose simple, steady care over quick reassurance.",
+    "supporting": [
+     "Watch for people-pleasing followed by resentment; it signals a boundary or rest need.",
+     "Choose one soothing ritual and one honest conversation rather than shopping, snacking, or scrolling for relief."
+    ],
+    "tags": [
+     "emotional-needs",
+     "relationship-tension",
+     "comfort-seeking",
+     "boundaries",
+     "self-soothing"
+    ],
+    "condensed": "Comfort needs and relationship desires can clash."
+   }
+  ]
+ },
+ "love-ease": {
+  "date": "2026-11-12",
+  "sign": "taurus",
+  "theme": "Tenderness",
+  "keywords": [
+   "Tenderness"
+  ],
+  "scores": {
+   "overall": 74,
+   "love": 88,
+   "career": 52,
+   "money": 71,
+   "health": 60
+  },
+  "main_topic": "feelings",
+  "tone": "ease",
+  "topics": [
+   "feelings",
+   "love",
+   "create"
+  ],
+  "blurb": "A soft, settled mood — let yourself rest. Making things is easy.",
+  "blurbs": [
+   "A soft, settled mood — let yourself rest. Making things is easy.",
+   "A soft, settled mood — let yourself rest.",
+   "A soft, settled mood."
+  ],
+  "home_line": "A soft, settled mood",
+  "paragraph": "Your mood is settled today, and simple comforts feel like enough. At the same time, play is productive; follow what feels fun. Love and money are running strong; enjoy it.",
+  "tip": "Invite someone for an unhurried meal.",
+  "transits": [
+   {
+    "planet": "venus",
+    "natal": "moon",
+    "aspect": "trine",
+    "label": "Venus Trine Natal Moon",
+    "score": 96.0,
+    "exact_at": "2026-11-12T16:20:00Z",
+    "main": "During this period, affection flows easily and small kindnesses feel nourishing. Shared meals, gentle touch and simple plans bring people closer.",
+    "supporting": [
+     "Invite someone for an unhurried meal.",
+     "Say thank you out loud; it lands well today."
+    ],
+    "tags": [
+     "affection",
+     "emotional-needs",
+     "romance"
+    ],
+    "condensed": "Affection flows easily and small kindnesses feel nourishing."
+   },
+   {
+    "planet": "moon",
+    "natal": "venus",
+    "aspect": "sextile",
+    "label": "Moon Sextile Natal Venus",
+    "score": 81.0,
+    "exact_at": "2026-11-12T21:05:00Z",
+    "main": "When this influence is active, your mood softens and you notice beauty in small things.",
+    "supporting": [
+     "Wear or make something you find beautiful."
+    ],
+    "tags": [
+     "mood",
+     "creativity",
+     "joy"
+    ],
+    "condensed": "Your mood softens and you notice beauty in small things."
+   }
+  ]
+ },
+ "work-friction": {
+  "date": "2026-11-15",
+  "sign": "taurus",
+  "theme": "Patience",
+  "keywords": [
+   "Patience"
+  ],
+  "scores": {
+   "overall": 41,
+   "love": 62,
+   "career": 28,
+   "money": 44,
+   "health": 33
+  },
+  "main_topic": "energy",
+  "tone": "tension",
+  "topics": [
+   "energy",
+   "limits",
+   "work",
+   "self"
+  ],
+  "blurb": "Energy runs uneven — breathe before reacting, and it’s fine to say no. Go easy on work.",
+  "blurbs": [
+   "Energy runs uneven — breathe before reacting, and it’s fine to say no. Go easy on work.",
+   "Energy runs uneven — breathe before reacting, and it’s fine to say no.",
+   "Energy runs uneven — breathe before reacting.",
+   "Energy runs uneven."
+  ],
+  "home_line": "Energy runs uneven",
+  "paragraph": "Energy may come and go today, and tempers run a little short. At the same time, people may ask more than you can give. Work and energy may run low today; go gently.",
+  "tip": "Break the task into the smallest next step.",
+  "transits": [
+   {
+    "planet": "mars",
+    "natal": "saturn",
+    "aspect": "square",
+    "label": "Mars Square Natal Saturn",
+    "score": 97.0,
+    "exact_at": "2026-11-15T14:40:00Z",
+    "main": "When this influence is active, effort meets resistance. Delays, rules or other people’s caution can feel like walls, and frustration builds when you push harder.",
+    "supporting": [
+     "Break the task into the smallest next step; finish that one.",
+     "Move your body before a hard conversation."
+    ],
+    "tags": [
+     "frustration",
+     "work",
+     "patience",
+     "discipline"
+    ],
+    "condensed": "Effort meets resistance."
+   },
+   {
+    "planet": "sun",
+    "natal": "mars",
+    "aspect": "square",
+    "label": "Sun Square Natal Mars",
+    "score": 85.0,
+    "exact_at": null,
+    "main": "During this period, energy runs hot and tempers are quick. Competition can bring out your best or your worst.",
+    "supporting": [
+     "Count to five before replying to anything that stings."
+    ],
+    "tags": [
+     "energy",
+     "conflict",
+     "drive"
+    ],
+    "condensed": "Energy runs hot and tempers are quick."
+   }
+  ]
+ },
+ "growth-travel": {
+  "date": "2026-11-19",
+  "sign": "taurus",
+  "theme": "Expansion",
+  "keywords": [
+   "Expansion"
+  ],
+  "scores": {
+   "overall": 82,
+   "love": 64,
+   "career": 79,
+   "money": 66,
+   "health": 72
+  },
+  "main_topic": "growth",
+  "tone": "ease",
+  "topics": [
+   "growth",
+   "travel",
+   "words",
+   "self"
+  ],
+  "blurb": "Doors open today — aim a little higher. Your words land well.",
+  "blurbs": [
+   "Doors open today — aim a little higher. Your words land well.",
+   "Doors open today — aim a little higher.",
+   "Doors open today."
+  ],
+  "home_line": "Doors open today",
+  "paragraph": "Opportunities open today, especially through learning and good people. It lasts for weeks, so no need to rush. At the same time, talking things through comes easily, so it is a good day to clear the air. Work and energy are running strong; enjoy it.",
+  "tip": "Apply, pitch or ask.",
+  "transits": [
+   {
+    "planet": "jupiter",
+    "natal": "sun",
+    "aspect": "trine",
+    "label": "Jupiter Trine Natal Sun",
+    "score": 99.0,
+    "exact_at": null,
+    "main": "During this period, confidence grows and doors open through learning, travel and generous people.",
+    "supporting": [
+     "Apply, pitch or ask; the answer is likelier to be yes.",
+     "Plan one trip or course you have been putting off."
+    ],
+    "tags": [
+     "growth",
+     "opportunity",
+     "travel-plans",
+     "confidence"
+    ],
+    "condensed": "Confidence grows and doors open through learning, travel and generous people."
+   },
+   {
+    "planet": "mercury",
+    "natal": "jupiter",
+    "aspect": "sextile",
+    "label": "Mercury Sextile Natal Jupiter",
+    "score": 78.0,
+    "exact_at": "2026-11-19T18:30:00Z",
+    "main": "When this influence is active, ideas connect quickly and conversations open new doors.",
+    "supporting": [
+     "Read something outside your usual field."
+    ],
+    "tags": [
+     "learning",
+     "communication",
+     "teaching"
+    ],
+    "condensed": "Ideas connect quickly and conversations open new doors."
+   }
+  ]
+ },
+ "real-nov-7": {
+  "date": "2026-11-07",
+  "sign": "cancer",
+  "theme": "Nurturing",
+  "keywords": [
+   "Nurturing",
+   "emotion",
+   "intuition"
+  ],
+  "scores": {
+   "overall": 68,
+   "love": 92,
+   "career": 55,
+   "money": 54,
+   "health": 73
+  },
+  "main_topic": "path",
+  "tone": "tension",
+  "topics": [
+   "path",
+   "growth",
+   "work",
+   "self",
+   "energy",
+   "love"
+  ],
+  "blurb": "Others may test your direction today — make one clear commitment, and don’t overreach. Work goes smoothly.",
+  "blurbs": [
+   "Others may test your direction today — make one clear commitment, and don’t overreach. Work goes smoothly.",
+   "Others may test your direction today — make one clear commitment, and don’t overreach.",
+   "Others may test your direction today — make one clear commitment.",
+   "Others may test your direction today."
+  ],
+  "home_line": "Others may test your direction today",
+  "paragraph": "Other people may test your sense of direction today, asking you to choose between the familiar and a harder, truer path. Alongside that, it is easy to overpromise; check the costs first. On a brighter note, work moves steadily, and effort shows. Love and energy are running strong, but pace yourself.",
+  "tip": "",
+  "transits": [
+   {
+    "planet": "sun",
+    "natal": "true_node",
+    "aspect": "opposition",
+    "label": "Sun Opposition Natal True Node",
+    "score": 90.0,
+    "exact_at": "2026-11-08T11:49:00Z",
+    "main": "During this period, a spotlight from other people can challenge your sense of direction. Encounters may feel fated, pressuring you to choose between familiar comfort and a more demanding path forward. Feedback, invitations, or conflicts can reveal where you’ve been coasting. Let relationships mirror your priorities, then make one clear commitment aligned with long-term growth.",
+    "supporting": [],
+    "tags": [],
+    "condensed": "A spotlight from other people can challenge your sense of direction."
+   },
+   {
+    "planet": "mars",
+    "natal": "jupiter",
+    "aspect": "opposition",
+    "label": "Mars Opposition Natal Jupiter",
+    "score": 85.0,
+    "exact_at": null,
+    "main": "When this influence is active, drive and confidence can surge, making it tempting to overextend—spending too much, promising too much, or pushing a plan faster than it can hold. Others may mirror your intensity through competition, critique, or inflated expectations. Aim for bold but bounded action: choose one priority, set limits, and verify assumptions before escalating.",
+    "supporting": [],
+    "tags": [],
+    "condensed": "Drive and confidence can surge, making it tempting to overextend—spending too much, promising too much, or pushing a plan faster than it can hold."
+   },
+   {
+    "planet": "venus",
+    "natal": "midheaven",
+    "aspect": "trine",
+    "label": "Venus Trine Natal Midheaven",
+    "score": 80.0,
+    "exact_at": null,
+    "main": "Across this window, transiting Venus flows through your natal Midheaven, bringing connection, attraction, pleasure, values, and mutual consideration into career direction, reputation, visibility, authority, and public contribution. The flow is supportive, but it still needs intention if you want the ease to become something concrete. Treat it as a weekly timing signal: lead with tact, name what you value.",
+    "supporting": [],
+    "tags": [],
+    "condensed": "Across this window, transiting Venus flows through your natal Midheaven, bringing connection, attraction, pleasure, values, and mutual consideration into career direction, reputation, visibility, authority, and public contribution."
+   }
+  ]
+ },
+ "unknown-tags": {
+  "date": "2026-11-22",
+  "sign": "taurus",
+  "theme": "Renewal",
+  "keywords": [
+   "Renewal"
+  ],
+  "scores": {
+   "overall": 60,
+   "love": 58,
+   "career": 55,
+   "money": 76,
+   "health": 50
+  },
+  "main_topic": "love",
+  "tone": "tension",
+  "topics": [
+   "love",
+   "change"
+  ],
+  "blurb": "Mixed signals in love — say what you need. Money shines.",
+  "blurbs": [
+   "Mixed signals in love — say what you need. Money shines.",
+   "Mixed signals in love — say what you need.",
+   "Mixed signals in love."
+  ],
+  "home_line": "Mixed signals in love",
+  "paragraph": "You may want different things from the people you love today, and that is all right. Money is on your side; just don’t overdo it.",
+  "tip": "Change one small thing in your routine.",
+  "transits": [
+   {
+    "planet": "uranus",
+    "natal": "venus",
+    "aspect": "quincunx",
+    "label": "Uranus Quincunx Natal Venus",
+    "score": 70.0,
+    "exact_at": null,
+    "main": "During this period, small adjustments feel strangely necessary.",
+    "supporting": [
+     "Change one small thing in your routine."
+    ],
+    "tags": [
+     "recalibration",
+     "odd-timing"
+    ],
+    "condensed": "Small adjustments feel strangely necessary."
+   }
+  ]
+ }
+}

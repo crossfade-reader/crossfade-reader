@@ -23,6 +23,8 @@ class BmpStreamWriter {
 
   int getWidth() const { return width; }
   int getHeight() const { return height; }
+  // Rows written since begin(): a picture is whole when this reaches getHeight().
+  int getRowsWritten() const { return rowsWritten; }
   uint8_t* getScratchRow();
 
  private:
@@ -30,6 +32,7 @@ class BmpStreamWriter {
   int width{0};
   int height{0};
   int bytesPerRow{0};
+  int rowsWritten{0};
   bool oneBit{false};
   uint8_t rowsSinceYield{0};
   std::unique_ptr<uint8_t[]> packedRow;

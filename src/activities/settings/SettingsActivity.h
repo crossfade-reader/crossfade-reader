@@ -11,6 +11,9 @@
 #include "SettingsSection.h"
 #include "activities/UiListActivity.h"
 #include "components/OptionPopup.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/settings/CfSettingsView.h"
+#endif
 
 enum class SettingType { TOGGLE, ENUM, ACTION, VALUE, STRING };
 
@@ -39,6 +42,10 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+  HomeTiles,  // CrossFade: the Tiles Home theme's layout
+  AppSetup,  // CrossFade: Settings > Display > App set-up, on every Home theme (CfAppSetupActivity): the city, the
+             // calendars, the star sign and the transit stops
+  HomeIndex,   // CrossFade: Settings > Display > Home index (the Index Home theme's city, shortcuts and Calendars)
 };
 
 struct SettingInfo {
@@ -214,6 +221,8 @@ class SettingsActivity final : public UiListActivity {
   void toggleSelectedSetting();
   void openSleepTimeoutPicker();
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
+  // CrossFade: loads the reader's font for the Reader page's sample (main task, render lock).
+  void loadReaderFontForSample();
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   static std::string settingValueText(const SettingInfo& setting);
 
@@ -223,8 +232,16 @@ class SettingsActivity final : public UiListActivity {
   bool handleCustomInput() override;
   const char* headerTitle() const override;
   void drawFooter() override;
+#if CROSSFADE_AUDIO
+  // CrossFade theme: the page draws its own header (cf::settings::SectionView).
+  void drawChrome() override;
+  cf::settings::SectionView cfView_;
+#endif
 
  public:
+  // CrossFade 6o: the next section screen that has a row for this action opens it as it is entered (once). For
+  // the restart a Wi-Fi screen under Settings asked for.
+  static void openOnEnter(SettingAction action);
   SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, SettingsSection section,
                    ControlsGroup controlsGroup = ControlsGroup::Root);
   void onEnter() override;

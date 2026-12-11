@@ -9,7 +9,11 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfUi.h"
+#endif
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
@@ -214,7 +218,11 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;  // also the explicitly-set marker, see SettingsActivity
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
+}
+
+int StatusBarSettingsActivity::cfListBottom() const {
+  return renderer.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() - verticalPreviewTextPadding - 8;
 }
 
 void StatusBarSettingsActivity::render(RenderLock&&) {
@@ -244,10 +252,18 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
   // Anchor the preview as a footer directly above the button hints.
   GUI.drawStatusBar(renderer, 75, 8, 32, title, metrics.buttonHintsHeight, 0, false);
 
-  renderer.drawCenteredText(UI_10_FONT_ID,
-                            renderer.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() -
-                                metrics.buttonHintsHeight - verticalPreviewTextPadding,
-                            tr(STR_PREVIEW));
+  const int previewTop = renderer.getScreenHeight() - UITheme::getInstance().getStatusBarHeight() -
+                         metrics.buttonHintsHeight - verticalPreviewTextPadding;
+#if CROSSFADE_AUDIO
+  if (cfLook()) {
+    // The CrossFade look: a rule over the preview band and its label as a section label.
+    renderer.fillRect(0, previewTop - 6, renderer.getScreenWidth(), 2, true);
+    cf::ui::sectionLabel(renderer, previewTop - 6, 10, 0, tr(STR_PREVIEW));
+  } else
+#endif
+  {
+    renderer.drawCenteredText(UI_10_FONT_ID, previewTop, tr(STR_PREVIEW));
+  }
 
   renderer.displayBuffer();
 }

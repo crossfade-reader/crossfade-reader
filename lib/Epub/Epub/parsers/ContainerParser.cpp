@@ -1,10 +1,11 @@
 #include "ContainerParser.h"
 
 #include <Logging.h>
+#include <XmlParserCreate.h>
 #include <XmlParserUtils.h>
 
 bool ContainerParser::setup() {
-  parser = XML_ParserCreate(nullptr);
+  parser = createXmlParser();
   if (!parser) {
     LOG_ERR("CTR", "Couldn't allocate memory for parser");
     return false;

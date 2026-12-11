@@ -33,8 +33,10 @@
 #include <utility>
 #include <vector>
 
+#include "network/WifiStart.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "audio/AudioConfig.h"
 #include "KOReaderCredentialStore.h"
 #include "LcpPassphraseStore.h"
 #include "MappedInputManager.h"
@@ -43,18 +45,42 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "WifiCredentialStore.h"
+#include "activities/reader/ReaderOpenGuard.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
+#include "activities/boot_sleep/CfBootArt.h"
+#include "activities/network/UsbDriveActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
+#if CROSSFADE_AUDIO
+#include "apps/AudioApps.h"
+#include "activities/network/NetworkModeSelectionActivity.h"
+#include "activities/settings/SettingsActivity.h"
+#include "network/NetSession.h"
+#include "apps/AudioSleep.h"
+#include "audio/AudioLog.h"
+#include "util/BackgroundService.h"
+#endif
+#if CROSSFADE_AUDIO_LE
+#include "leaudio/LeAudioRadio.h"
+#endif
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/about/CfVersion.h"
+#include "network/WifiHostname.h"
+#include "crossfade/cosmos/CosmosData.h"
+#include "crossfade/sleephub/SleepHubMode.h"
+#include "crossfade/ui/CfFonts.h"
+#include "crossfade/home/CfHomeActivity.h"
+#include "crossfade/ui/CfGfx.h"
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
 // Rendering (incl. FreeType TTF rasterization) runs on the Arduino loop task.
@@ -123,7 +149,11 @@ constexpr uint32_t SILENT_REBOOT_TARGET_HOME = 0;
 constexpr uint32_t SILENT_REBOOT_TARGET_READER = 1;
 constexpr uint32_t SILENT_REBOOT_TARGET_SETTINGS = 2;
 constexpr uint32_t SILENT_REBOOT_TARGET_JOIN_NETWORK = 3;
-constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_JOIN_NETWORK;
+// USB Drive starts from a restart of its own: nothing else has run (no Wi-Fi, no earbud radio, no USB host), so the
+// USB port and the memory are as at power-on (5i; before, Wi-Fi left on sent it back to Home, and a started USB host
+// refused it).
+constexpr uint32_t SILENT_REBOOT_TARGET_USB_DRIVE = 4;
+constexpr uint32_t SILENT_REBOOT_TARGET_MAX = SILENT_REBOOT_TARGET_USB_DRIVE;
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
 constexpr uint32_t SILENT_REBOOT_SUPPRESS_POWER = 1U << 1;
 
@@ -171,8 +201,11 @@ static void armSilentReboot(const uint32_t target) {
 
 // Returns instead of rebooting when sleep supersedes the reboot; callers keep
 // running in that case.
-static void silentRestartTo(const uint32_t target, const char* targetName) {
+static void silentRestartTo(const uint32_t target, const char* targetName, const bool popup = true) {
   if (deepSleepInProgress) return;  // sleeping supersedes the heap-defrag reboot
+#if CROSSFADE_AUDIO
+  background::shutdown();
+#endif
   armSilentReboot(target);
   LOG_DBG("MAIN", "Silent restart (target=%s)", targetName);
   // E-ink retains the previous frame until the target's first paint lands
@@ -180,16 +213,39 @@ static void silentRestartTo(const uint32_t target, const char* targetName) {
   // through to the new activity. On Home, Select on the default
   // selectorIndex=0 opens the most-recent book, looking like a trampoline back
   // to the reader they just exited.
-  GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  // popup false: the screen already says it is busy (Home's tiles read "Updating"), and stays as it is.
+  if (popup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   delay(50);
   ESP.restart();
 }
 
-void silentRestart() { silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home"); }
+void silentRestart() {
+#if CROSSFADE_AUDIO
+  // 6o: a Wi-Fi screen is being left. Its record brings the device back to where it was opened from, and plays on
+  // what it paused (network/NetSession.h, "Wi-Fi pages").
+  if (!deepSleepInProgress) net::holdBeforeRestart();
+#endif
+  silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home");
+}
 
-void silentRestartToReader() { silentRestartTo(SILENT_REBOOT_TARGET_READER, "reader"); }
+void silentRestartQuiet() { silentRestartTo(SILENT_REBOOT_TARGET_HOME, "home, no popup", false); }
 
-void silentRestartToSettings() { silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings"); }
+// 6o: these two go to a place of their own; what a Wi-Fi screen paused is carried along and played on.
+void silentRestartToReader() {
+#if CROSSFADE_AUDIO
+  if (!deepSleepInProgress) net::holdBeforeTargetRestart();
+#endif
+  silentRestartTo(SILENT_REBOOT_TARGET_READER, "reader");
+}
+
+void silentRestartToSettings() {
+#if CROSSFADE_AUDIO
+  if (!deepSleepInProgress) net::holdBeforeTargetRestart();
+#endif
+  silentRestartTo(SILENT_REBOOT_TARGET_SETTINGS, "settings");
+}
+
+void silentRestartToUsbDrive() { silentRestartTo(SILENT_REBOOT_TARGET_USB_DRIVE, "usb-drive"); }
 
 void silentRestartToJoinNetwork() {
   if (deepSleepInProgress) return;
@@ -228,10 +284,18 @@ void toggleFrontlight() {
 // Applies the slide switch's position to the bound function at boot, on each
 // change, and when its binding changes; the physical position stays the source
 // of truth, as on stock.
-void handleSlideSwitch() {
+// adoptOnly: take the position as already applied, and change nothing. For the start after a quiet restart, which
+// brings the light back as it was: with the light switched on from the screen and the slide switch in its off
+// position, applying the position here turned the light off again (5h: a dark screen after a Wi-Fi restart).
+void handleSlideSwitch(const bool adoptOnly = false) {
   static int appliedAction = -1;
   static int appliedOn = -1;
   if (!gpio.hasToggleSwitch()) return;
+  if (adoptOnly) {
+    appliedAction = SETTINGS.slideSwitchAction;
+    appliedOn = static_cast<int>(gpio.isToggleSwitchOn());
+    return;
+  }
   // Compare the position, not the change edge: transfer loops poll input and
   // clear the edge before this runs.
   const bool on = gpio.isToggleSwitchOn();
@@ -412,6 +476,10 @@ static bool joinWifiForSleep(const bool showPopup) {
   // Sleep can be the first WiFi use since boot or deep-sleep wake.
   WIFI_STORE.loadFromFile();
   if (showPopup) GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  if (!net::wifiMayStart()) {  // 6n
+    LOG_INF("SLP", "Sleep WiFi join skipped: too little internal memory");
+    return false;
+  }
   WiFi.mode(WIFI_STA);
   const std::vector<WifiCredential> networks = pickSleepNetworks();
   if (networks.empty()) {
@@ -430,6 +498,9 @@ static bool joinWifiForSleep(const bool showPopup) {
     LOG_INF("SLP", "Joining %s", network.ssid.c_str());
     WiFi.disconnect(true, true);
     delay(100);
+#if CROSSFADE_AUDIO
+    net::applyWifiHostname();  // as the Wi-Fi screen's join: the router lists CrossFade-Reader-<MAC>
+#endif
     WiFi.begin(network.ssid.c_str(), network.password.c_str());
     const unsigned long joinDeadline = millis() + 10000;
     while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
@@ -565,10 +636,109 @@ static bool holdSleepWhileUsbPowered() {
 }
 #endif
 
+#if CROSSFADE_AUDIO
+// 6n: the tiles sleep screen with a clock. The full sleep cannot redraw (waking from it is a restart), so the reader
+// light-sleeps instead, a minute at a time, as it already does on USB power; each minute the screen is drawn again.
+namespace crossfade::sleephub {
+bool ticks() {
+  if (!selected() || !HalPowerManager::hasTimedSleep()) return false;
+  return gpio.isUsbConnected() || powerManager.getBatteryPercentage() >= kTickMinBattery;
+}
+}  // namespace crossfade::sleephub
+
+// The tiles' data while the reader sleeps: the arrivals every quarter of an hour, everything else of Weather, the
+// calendars and the reading with them on the hour. Its own short Wi-Fi join (as the work on the way into sleep
+// does it: nothing plays here, the earbud link is down, and the wake that ends this sleep is a restart anyway).
+// Skipped when nothing set up would be fetched, and under 20% on battery (joinWifiForSleep()). Podcasts are not
+// fetched here.
+static void refreshTilesData(const bool all) {
+  const uint8_t what = all ? cf::cosmos::kFetchAll : cf::cosmos::kFetchArrivals;
+  cf::cosmos::load();
+  if (!cf::cosmos::wantsNetwork(what)) return;
+  const uint32_t t0 = millis();
+  sleepJoinFailed = false;
+  const bool joined = joinWifiForSleep(false);
+  int result = -1;
+  if (joined) result = static_cast<int>(cf::cosmos::fetchConnected(what));
+  if (WiFi.getMode() != WIFI_MODE_NULL) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  audio::log::line("tiles sleep: %s refresh, %s, result %d, %lu ms", all ? "hourly" : "arrivals",
+                   joined ? "joined" : "no Wi-Fi", result, static_cast<unsigned long>(millis() - t0));
+}
+
+// Holds the sleep while the tiles screen ticks. True: the power button ended it (still down; the caller's full
+// sleep wakes straight back up through the usual power-button path). False: the battery ran low; the screen was
+// drawn once more without its clock and the full sleep follows.
+static bool holdTilesSleep() {
+  namespace hub = crossfade::sleephub;
+  const uint32_t startedMs = millis();
+  const unsigned startedPct = powerManager.getBatteryPercentage();
+  uint32_t minutes = 0;
+  bool first = true;
+  for (;;) {
+    // To just past the next minute; a clock that is not set still ticks once a minute.
+    const time_t now = time(nullptr);
+    const uint64_t us = (60 - static_cast<uint64_t>(now % 60)) * 1000000ULL + 300000ULL;
+    if (powerManager.lightSleepFor(us, first)) {
+      audio::log::line("tiles sleep: power button after %lu min; battery %u%% -> %u%%%s", static_cast<unsigned long>(minutes),
+                       startedPct, static_cast<unsigned>(powerManager.getBatteryPercentage()),
+                       gpio.isUsbConnected() ? " (USB power)" : "");
+      audio::log::flush();
+      return true;
+    }
+    first = false;
+    minutes++;
+    const bool go = hub::ticks();
+    {
+      RenderLock lock;
+      display.setInverted(false);
+      // A clean refresh every half hour against ghosting, and for the last frame. Not when a tile changed: a
+      // transit tile's next departures change every minute or two at a busy stop, and each one flashed the screen.
+      const bool clean = !go || minutes % 30 == 0;
+      hub::draw(renderer, hub::layoutSetting(), false, go);
+      renderer.displayBuffer(clean ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+      display.controllerIdle();  // the panel powered down until the next minute
+    }
+    if (go && minutes % 15 == 0) refreshTilesData(minutes % 60 == 0);  // the next minute's draw shows it
+    // The cost of the minute redraw, for the record: a line every quarter of an hour.
+    if (minutes % 15 == 0 || !go) {
+      audio::log::line("tiles sleep: %lu min, awake %lu ms in all; battery %u%% -> %u%%%s%s", static_cast<unsigned long>(minutes),
+                       static_cast<unsigned long>(millis() - startedMs), startedPct,
+                       static_cast<unsigned>(powerManager.getBatteryPercentage()), gpio.isUsbConnected() ? " (USB power)" : "",
+                       go ? "" : "; low battery, full sleep");
+      audio::log::flush();  // nothing else writes the log out while the reader sleeps
+    }
+    if (!go) return false;
+  }
+}
+
+// Set while the screen sleep hands over to the full sleep (it ended): no second screen sleep.
+static bool audioFullSleepForced = false;
+// The screen sleep just woke: the auto-sleep counts start again from now (no input reached them meanwhile).
+static bool audioJustWoke = false;
+#endif
+
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
+#if CROSSFADE_AUDIO
+  // Sound playing: the screen sleeps and the sound goes on (apps/AudioSleep.h). It hands over to this full sleep
+  // once the sound has stopped or the sleep timer has run out.
+  if (!audioFullSleepForced && apps::audio_sleep::wanted()) {
+    apps::audio_sleep::enter(fromTimeout);
+    return;
+  }
+#endif
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
-  APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+#if CROSSFADE_AUDIO
+  background::shutdown();
+#endif
+#if CROSSFADE_AUDIO
+  // After a screen sleep the screen in front is its blank one: keep what it saved about the reader.
+  if (!audioFullSleepForced)
+#endif
+    APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
@@ -613,13 +783,27 @@ void enterDeepSleep(bool fromTimeout = false) {
     WiFi.mode(WIFI_OFF);
   }
 
-#if FREEINK_DEVICE_PICCO
-  const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+  bool wakeOnHeldButton = false;
+  bool tiltAsleep = false;
+#if CROSSFADE_AUDIO
+  const bool tilesTick = crossfade::sleephub::ticks();
 #else
-  const bool wakeOnHeldButton = false;
+  const bool tilesTick = false;
 #endif
+  if (tilesTick) {
+#if CROSSFADE_AUDIO
+    // The tilt sensor is not needed while the tiles screen ticks, and that can last for hours.
+    halTiltSensor.deepSleep();
+    tiltAsleep = true;
+    wakeOnHeldButton = holdTilesSleep();
+#endif
+  } else {
+#if FREEINK_DEVICE_PICCO
+    wakeOnHeldButton = holdSleepWhileUsbPowered();
+#endif
+  }
 
-  halTiltSensor.deepSleep();
+  if (!tiltAsleep) halTiltSensor.deepSleep();
   display.deepSleep();
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
@@ -661,6 +845,10 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+#if CROSSFADE_AUDIO
+  cf::registerFonts(renderer, &smallFontFamily, &ui10FontFamily, &ui12FontFamily);
+  cf::installGreys(renderer);
+#endif
 
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 
@@ -680,6 +868,11 @@ void setup() {
 #if LOG_SERIAL_HAS_TX_TIMEOUT
   logSerial.setTxTimeoutMs(1);  // This is a load-bearing 1. Do not modify.
 #endif
+#endif
+#if CROSSFADE_AUDIO
+  // The boot log opens with the firmware's own name and version; CrossPoint's is its base.
+  LOG_INF("MAIN", "Starting CrossFade version %s", cf::about::crossfadeVersion());
+  LOG_INF("MAIN", "CrossPoint base version %s", cf::about::crosspointVersion());
 #endif
 
   HalSystem::begin();
@@ -759,6 +952,13 @@ void setup() {
   HalSystem::checkPanic();
 
   APP_STATE.loadFromFile();
+  // 5j: the last run was reset while a book was loading: that book is not "open" (ReaderOpenGuard.h).
+  if (readerOpenGuard::takeInterrupted() && !APP_STATE.openEpubPath.empty()) {
+    LOG_INF("MAIN", "A reset cut a book's loading short: not reopened");
+    APP_STATE.openEpubPath.clear();
+    APP_STATE.saveToFile();
+  }
+  LOG_INF("STORE", "SD card: %lu MB", static_cast<unsigned long>(Storage.sdTotalBytes() / (1024ull * 1024ull)));
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
 
@@ -767,13 +967,6 @@ void setup() {
             (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
   }
 
-  // Touch boards default the reader menu to the toolbar overlay instead of the
-  // full-screen list. Seeded before the load: fromJson() falls back to the
-  // in-memory value only when the file carries no readerMenuStyle key, so a
-  // user's saved choice (either style) still wins.
-  if (gpio.hasTouch()) {
-    SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
-  }
   SETTINGS.loadFromFile();
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
@@ -862,11 +1055,13 @@ void setup() {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
   }
 
+#if !CROSSFADE_AUDIO
   LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+#endif
 
   // Apply a switch moved during sleep before the first paint, so the wake
   // screen does not draw in the old night mode and then repaint.
-  handleSlideSwitch();
+  handleSlideSwitch(/*adoptOnly=*/isSilentReboot);
 
   // Resolve the single boot-presentation decision. Skipping the splash also
   // skips the panel-clearing pass and the X3 initial-full-sync arming (see
@@ -908,11 +1103,27 @@ void setup() {
       break;
     case BootResume::Splash:
       activityManager.goToBoot();
+#if CROSSFADE_AUDIO
+      // A cold start: the boot screen (painted by now) stays up for its minimum time. The start-up goes on under
+      // it; only the first screen's paint waits. A quiet restart and a wake from sleep show no boot screen.
+      activityManager.holdPaintsUntil(millis() + cf::boot::kBootSplashMinMs);
+      LOG_INF("MAIN", "Boot screen up: held for %lu ms", static_cast<unsigned long>(cf::boot::kBootSplashMinMs));
+#endif
       break;
   }
 
   // Output polarity is resolved per render by ActivityManager (night mode
   // inverts only the reading surfaces), so nothing to restore here.
+
+#if CROSSFADE_AUDIO
+  // CrossFade 5i: the record a Wi-Fi session left before its quiet restart (network/NetSession.h) is taken and
+  // cleared here, before anything acts on it. Any other kind of start-up discards it.
+  net::boot(resume == BootResume::Silent && !rebootedFromPanic && !recoveryFirmwareMode);
+#endif
+
+#if FREEINK_CAP_USB_MSC
+  UsbDriveActivity::reportLastExit();
+#endif
 
   if (recoveryFirmwareMode) {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
@@ -921,6 +1132,58 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+#if CROSSFADE_AUDIO
+  } else if (const net::WifiPage wifiPage = net::takeBootWifiPage(); wifiPage != net::WifiPage::None) {
+    // 6o: a Wi-Fi page asked for this restart (too little memory for Wi-Fi after the earbuds): straight into it.
+    switch (wifiPage) {
+      case net::WifiPage::Calibre:
+        activityManager.goToFileTransferAt(NetworkMode::CONNECT_CALIBRE);
+        break;
+      case net::WifiPage::Hotspot:
+        activityManager.goToFileTransferAt(NetworkMode::CREATE_HOTSPOT);
+        break;
+      case net::WifiPage::PluginHub:
+        activityManager.goToPlugins(net::bootShow());
+        break;
+      case net::WifiPage::Plugins:
+        activityManager.goToPlugins();
+        break;
+      case net::WifiPage::Catalogs:
+        activityManager.goToBrowser();
+        break;
+      // Settings pages: the section, which opens the row by itself (SettingsActivity::openOnEnter()).
+      case net::WifiPage::FontDownload:
+        SettingsActivity::openOnEnter(SettingAction::DownloadFonts);
+        activityManager.goToSettings(SettingsSection::Reader);
+        break;
+      case net::WifiPage::FirmwareUpdate:
+        SettingsActivity::openOnEnter(SettingAction::CheckForUpdates);
+        activityManager.goToSettings(SettingsSection::General);
+        break;
+      case net::WifiPage::WifiSettings:
+        SettingsActivity::openOnEnter(SettingAction::Network);
+        activityManager.goToSettings(SettingsSection::Network);
+        break;
+      case net::WifiPage::ClockSettings:
+        SettingsActivity::openOnEnter(SettingAction::ClockSettings);
+        activityManager.goToSettings(SettingsSection::General);
+        break;
+      case net::WifiPage::KOReaderSettings:
+        SettingsActivity::openOnEnter(SettingAction::KOReaderSync);
+        activityManager.goToSettings(SettingsSection::Network);
+        break;
+      case net::WifiPage::Reader:
+        if (APP_STATE.openEpubPath.empty()) {
+          activityManager.goHome();
+        } else {
+          activityManager.goToReader(APP_STATE.openEpubPath);
+        }
+        break;
+      default:
+        activityManager.goToFileTransferAt(NetworkMode::JOIN_NETWORK);
+        break;
+    }
+#endif
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath);
@@ -931,6 +1194,23 @@ void setup() {
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_SETTINGS) {
     // Back out of the WiFi rows and the user is where they left off, not on Home.
     activityManager.goToSettings(SettingsSection::Network);
+  } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_USB_DRIVE) {
+    activityManager.goToUsbDrive(/*afterRestart=*/true);
+#if CROSSFADE_AUDIO
+  } else if (net::bootHas() && net::bootScreen() == net::Screen::Settings) {
+    // 6o: a Wi-Fi screen opened from Settings was left: back on that section.
+    const uint8_t section = net::bootArg();
+    activityManager.goToSettings(section < static_cast<uint8_t>(SettingsSection::End)
+                                     ? static_cast<SettingsSection>(section)
+                                     : SettingsSection::Network);
+  } else if (net::bootHas() && net::bootScreen() == net::Screen::Library) {
+    // ... or from the Library: back on it, at the place it was left.
+    activityManager.goToLibrary(/*returnToPlace=*/true);
+  } else if (net::bootHas() && net::bootScreen() == net::Screen::Podcasts) {
+    // A Wi-Fi session started in Podcasts: back into it, as Home's own row opens it (the app replaces the screen;
+    // its Back goes Home). The other screens are reached through Home (it opens the Weather or Calendar page).
+    if (!apps::audio_apps::open("podcasts")) activityManager.goHome();
+#endif
   } else if (resume == BootResume::Silent) {
     // target == home (or reader with no open book): land on home — don't fall
     // through to the sleep-wake "resume reader" logic, which fires on stale
@@ -963,6 +1243,12 @@ void setup() {
     delay(10);
     gpio.update();
   }
+#if CROSSFADE_AUDIO
+  // After a Wi-Fi session's restart: what was playing goes on (the play brings the earbuds back from their bonds).
+  net::bootResume();
+  // Or, after a restart for the earbuds with nothing to play: they are connected.
+  net::bootConnectEarbuds();
+#endif
 
   mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
@@ -989,7 +1275,19 @@ void loop() {
   scene.pageShown = homeShown || remoteContext;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+#if CROSSFADE_AUDIO_LE
+  // One Bluetooth stack, two users: while the earbud link holds or wants the radio, the page turner is off (told
+  // the card is busy, which stops its radio and keeps it from starting), and the link hears when it is down.
+  const bool earbudsHoldRadio = leaudio::radioClaimed();
+  if (earbudsHoldRadio) scene.storageBusy = true;
+#endif
   const bool remoteActed = bleturner::tick(scene);
+#if CROSSFADE_AUDIO_LE
+  if (earbudsHoldRadio) {
+    const auto turner = bleturner::status();
+    leaudio::pageTurnerDown(!turner.running && !turner.starting && !turner.stopping);
+  }
+#endif
 
   if (activityManager.requiresExclusiveStorageLoop()) {
     // USB Drive handed the raw SD card to the host. Do not run screenshots,
@@ -1010,6 +1308,27 @@ void loop() {
     }
     return;
   }
+
+#if CROSSFADE_AUDIO
+  // After the exclusive-storage return: services may use the SD card.
+  background::tick();
+  // While the screen sleeps with sound on, its own loop runs instead of the rest (input, sleep, navigation).
+  switch (apps::audio_sleep::loop()) {
+    case apps::audio_sleep::Pass::Asleep:
+      return;
+    case apps::audio_sleep::Pass::Woke:
+      lastInputTime = millis();
+      audioJustWoke = true;
+      return;
+    case apps::audio_sleep::Pass::FullSleep:
+      audioFullSleepForced = true;
+      enterDeepSleep(apps::audio_sleep::fromTimeout());
+      audioFullSleepForced = false;
+      return;
+    case apps::audio_sleep::Pass::Off:
+      break;
+  }
+#endif
 
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
@@ -1051,11 +1370,55 @@ void loop() {
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
       }
+#if CROSSFADE_AUDIO && CF_DEV_TOOLS  // test commands: development builds only (audio/AudioConfig.h)
+      // CMD:GREY ONE|TWO|DITHER: how the CrossFade screens' greys are drawn, until the next restart (CfGfx.h).
+      if (cmd.startsWith("FADE")) {
+        cf::home::setMenuSixSteps(cmd.endsWith("SIX"));
+        logSerial.printf("[CF] Home words: %s (takes effect on the next Home drawn)\n",
+                         cmd.endsWith("SIX") ? "six steps" : "pairs");
+      }
+      if (cmd.startsWith("WIPE")) {
+        cf::home::setCarouselWipe(cmd.endsWith("ON"));
+        logSerial.printf("[CF] carousel wipe: %s\n", cmd.endsWith("ON") ? "on" : "off");
+      }
+      if (cmd.startsWith("GREY")) {
+        const cf::GreyMode mode = cmd.endsWith("TWO")      ? cf::GreyMode::TwoPass
+                                  : cmd.endsWith("DITHER") ? cf::GreyMode::Dither
+                                                           : cf::GreyMode::OnePass;
+        cf::setGreyMode(mode);
+        logSerial.printf("[CF] greys: %s (takes effect on the next screen drawn)\n",
+                         mode == cf::GreyMode::TwoPass ? "two passes" : mode == cf::GreyMode::Dither ? "dither" : "one pass");
+      }
+#endif
     }
+#if CROSSFADE_AUDIO_LE && CF_DEV_TOOLS
+    // CMD:TXPWR <dBm>: the earbud links' transmit power (9, 12, 15, 18 or 20; 0, 3, 6 too), until the next restart.
+    if (line.startsWith("CMD:TXPWR")) {
+      String v = line.substring(9);
+      v.trim();
+      const int dbm = v.toInt();
+      if (!leaudio::setTxPower(dbm)) logSerial.printf("[LEA] CMD:TXPWR %s: not a level (0 3 6 9 12 15 18 20)\n", v.c_str());
+    }
+#endif
+#if CROSSFADE_AUDIO_LE && CF_DEV_TOOLS  // test sessions only: development builds (audio/AudioConfig.h)
+    // "LEA <command>": the earbud link's console for test sessions (LEA ? lists the commands).
+    if (line.length() >= 3 && line.substring(0, 3).equalsIgnoreCase("LEA") &&
+        (line.length() == 3 || line[3] == ' ' || line[3] == '\r')) {
+      String args = line.substring(3);
+      args.trim();
+      leaudio::consoleLine(args.c_str());
+    }
+#endif
   }
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
+#if CROSSFADE_AUDIO
+  if (audioJustWoke) {
+    audioJustWoke = false;
+    lastActivityTime = millis();
+  }
+#endif
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
@@ -1108,6 +1471,17 @@ void loop() {
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
+#if CROSSFADE_AUDIO
+  // Sound playing keeps the device up (the player's background service), so auto-sleep never fired while it played.
+  // No input for the auto-sleep time now starts the screen sleep: the sound goes on, the screen and light go off.
+  // Not over a screen that keeps the device up for its own work (a transfer, the keyboard).
+  if (sleepTimeoutMs > 0 && millis() - lastInputTime >= sleepTimeoutMs && apps::audio_sleep::wanted() &&
+      !activityManager.activityPreventsAutoSleep()) {
+    LOG_DBG("SLP", "Auto-sleep with sound on after %lu ms without input: screen sleep", sleepTimeoutMs);
+    enterDeepSleep(true);
+    return;
+  }
+#endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);
@@ -1178,6 +1552,9 @@ void loop() {
   // Time blocked in the activity (e.g. a synchronous download) is not idle
   // time, so it is not counted toward auto-sleep.
   lastActivityTime += activityDuration;
+#if CROSSFADE_AUDIO
+  lastInputTime += activityDuration;  // the screen sleep with sound on counts from input the same way
+#endif
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {

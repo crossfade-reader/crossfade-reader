@@ -11,10 +11,11 @@
 #include <optional>
 #include <vector>
 
+#include "BackgroundIndexPolicy.h"
 #include "BookmarkEntry.h"
 #include "ChapterPosition.h"
 #include "ClipSelectionActivity.h"
-#include "EpubReaderMenuActivity.h"
+#include "ReaderMenuItems.h"
 #include "LinkNoteTitle.h"
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
@@ -69,9 +70,8 @@ class EpubReaderActivity final : public ReaderActivity {
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
 
-  // Toolbar reader menu (SETTINGS.readerMenuStyle == READER_MENU_TOOLBAR): drawn
-  // over the page instead of pushing the full-screen list menu. Select opens the
-  // Toolbar; its tools open the Contents/Text/More bottom-sheet panels.
+  // The reader menu, drawn over the page: Select opens the Toolbar; its tools
+  // open the Contents/Text/More bottom-sheet panels.
   enum class Overlay { None, Toolbar, Contents, Text, More };
   Overlay overlay = Overlay::None;
   int focusedTool = 0;  // toolbar tool focus: 0=Contents, 1=Text, 2=More
@@ -107,9 +107,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool overlayRefreshPending = false;
   void pushOverlayRefresh();
   void settleOverlayRefresh();
-  int autoTurnOption = 0;  // current auto page-turn rate index (More panel)
-  std::vector<EpubReaderMenuActivity::MenuItem> moreItems;
-  EpubReaderMenuActivity::MenuAction selectedMenuAction = EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER;
+  std::vector<ReaderMenuItems::Item> moreItems;
 
   // Footnote support
   std::vector<FootnoteEntry> currentPageFootnotes;
@@ -147,6 +145,11 @@ class EpubReaderActivity final : public ReaderActivity {
   bool backgroundBuildWanted() const;
   bool buildTickHeapGate();
   bool buildHeapPaused = false;
+  // 5i: the background build next to audio (BackgroundIndexPolicy.h): what this tick may do. While the last answer
+  // was a paced one the main loop sleeps between ticks (skipLoopDelay).
+  bgindex::Step backgroundIndexStep();
+  uint32_t lastIndexStepMs = 0;
+  bgindex::Step indexStepLogged = bgindex::Step::Full;
   // One bounded build step on the loop task, in a frame whose input did nothing. Lays out about
   // BACKGROUND_BUILD_PAGES_PER_TICK pages (one 1 KB parse step may add more) and hands the loop
   // back as soon as a button is down, so a short press is seen before more pages are built.
@@ -178,15 +181,16 @@ class EpubReaderActivity final : public ReaderActivity {
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
   void jumpToPercent(int percent);
-  void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
+  void onReaderMenuConfirm(ReaderMenuItems::Action action);
+  // Delete Book Cache, once confirmed: clears the cache, keeps the reading position, goes Home.
+  void deleteBookCache();
   int currentTocIndex() const;
   // Live section position, or the values cached before a child screen
   // released the section.
   ChapterPosition chapterPosition() const;
   int bookPercentFor(const ChapterPosition& position) const;
   void openReaderMenu();
-  // Toolbar reader menu (see Overlay above).
-  bool usesToolbarMenu() const;
+  // Reader menu (see Overlay above).
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();
@@ -273,6 +277,9 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;
   bool remoteShortcut(bool readerMenu) override;
+#if CROSSFADE_AUDIO
+  void quickPanelAction(int action) override;
+#endif
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
 

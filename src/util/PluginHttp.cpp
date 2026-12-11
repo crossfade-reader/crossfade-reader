@@ -1,5 +1,6 @@
 #include "PluginHttp.h"
 
+#include <FetchOrigin.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
@@ -151,7 +152,7 @@ std::string inPluginDir(const std::string& pluginDir, const char* path) {
   return pluginDir + "/" + path;
 }
 
-// A manifest may not point the firmware at a credential store.
+// A manifest may not point the firmware at a protected file (ProtectedPaths.h).
 static bool allowedFile(const std::string& file) {
   if (protectedpaths::isPluginPath(file)) return true;
   LOG_ERR("PHTP", "Manifest file not allowed: %s", file.c_str());
@@ -254,7 +255,7 @@ int request(freeink::SecureHttpClient* session, const std::string& url, const st
   // its state ("authorization_pending") in 4xx response bodies.
   if (overflow || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request failed: status=%d overflow=%d complete=%d %s", status, overflow,
-            http.responseComplete(), url.c_str());
+            http.responseComplete(), freeink::fetchOrigin(url).c_str());
     return -1;
   }
   return status;
@@ -293,7 +294,7 @@ int requestStream(freeink::SecureHttpClient* session, const std::string& url, co
   if (complete && !started && !start()) complete = false;
   if (!complete) {
     LOG_ERR("PHTP", "Streamed request failed: status=%d started=%d stopped=%d %s", status, started, stopped,
-            url.c_str());
+            freeink::fetchOrigin(url).c_str());
   }
   return started ? status : -1;
 }
@@ -330,7 +331,7 @@ int requestToFile(freeink::SecureHttpClient* session, const std::string& url, co
   }
   if (!writeOk || status < 0 || !http.responseComplete()) {
     LOG_ERR("PHTP", "API request (to file) failed: status=%d writeOk=%d complete=%d %s", status, writeOk,
-            http.responseComplete(), url.c_str());
+            http.responseComplete(), freeink::fetchOrigin(url).c_str());
     Storage.remove(destPath);
     return -1;
   }

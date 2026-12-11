@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cstdio>
 
+#include "ReaderOpenGuard.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "EpubReaderActivity.h"
@@ -20,6 +21,8 @@
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
 #include "activities/RenderLock.h"
+#include "audio/AudioConfig.h"
+#include "crossfade/recent/RecentLedger.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
@@ -70,11 +73,10 @@ void ReaderActivity::onEnter() {
     return;
   }
 
-  // Clear remembered book after opening it
-  if (!APP_STATE.openEpubPath.empty()) {
-    APP_STATE.openEpubPath.clear();
-    APP_STATE.saveToFile();
-  }
+  // No book counts as open until this one has drawn a page. 5j: in memory only; the mark in RTC memory stands in
+  // for the save (ReaderOpenGuard.h), so entering the reader writes nothing to the card.
+  readerOpenGuard::begin();
+  APP_STATE.openEpubPath.clear();
 
   {
     RenderLock lock;
@@ -94,8 +96,14 @@ void ReaderActivity::rememberBookOnceRendered() {
   if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
   bookRemembered = true;
   APP_STATE.openEpubPath = bookPath;
+  // 5j: the same book as last time leaves state.json as it is on the card (nothing is written).
   APP_STATE.saveToFile();
+  readerOpenGuard::end();
   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
+#if CROSSFADE_AUDIO
+  // CrossFade Home orders books and audio by use: a book opened again goes ahead of what was played since.
+  cf::recent::noteBookOpened(bookPath.c_str());
+#endif
   const pluginevents::Var openVars[] = {{"book", bookPath.c_str()}};
   pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
 }
@@ -129,7 +137,9 @@ void ReaderActivity::onExit() {
 
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   APP_STATE.readerActivityLoadCount = 0;
+  // 5j: written only when something changed (a book left before its first page: the cleared path goes to the card).
   APP_STATE.saveToFile();
+  readerOpenGuard::end();
 
   endOfBookOptions.reset();
   endOfBookOptionsReady.store(false, std::memory_order_release);

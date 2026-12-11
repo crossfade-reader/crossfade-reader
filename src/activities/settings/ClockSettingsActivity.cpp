@@ -83,6 +83,9 @@ void ClockSettingsActivity::activateIndex(const int index) {
   requestUpdate();
 }
 
+// The time zone picker and the sync screen.
+bool ClockSettingsActivity::cfRowOpens(const int index) const { return index == ITEM_TIMEZONE || index == ITEM_SYNC; }
+
 void ClockSettingsActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
@@ -112,5 +115,5 @@ void ClockSettingsActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

@@ -1,0 +1,4 @@
+# The tiles sleep screen while sound plays (made-up content): the lead tile shows what plays.
+wait 1000
+sleephub tiles playing
+shot @OUT@

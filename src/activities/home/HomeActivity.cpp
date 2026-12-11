@@ -26,6 +26,9 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#if CROSSFADE_AUDIO
+#include "HomeExtraEntries.h"
+#endif
 
 int HomeActivity::getMenuItemCount() const {
   int count = 4;  // File Browser, Library, File transfer, Settings
@@ -35,6 +38,9 @@ int HomeActivity::getMenuItemCount() const {
   if (slotItem() != HomeMenuItem::NONE) {
     count++;
   }
+#if CROSSFADE_AUDIO
+  if (!coverGridUi) count += home_extras::count();  // the cover grid's tab bar is fixed
+#endif
   return count;
 }
 
@@ -344,6 +350,10 @@ void HomeActivity::loop() {
         onSettingsOpen();
         break;
       default:
+#if CROSSFADE_AUDIO
+        // Rows after the built-in ones (see render()).
+        if (const auto* extra = home_extras::at(menuIndex - (slotItem() != HomeMenuItem::NONE ? 5 : 4))) extra->open();
+#endif
         break;
     }
   };
@@ -561,6 +571,13 @@ void HomeActivity::render(RenderLock&&) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
   }
+
+#if CROSSFADE_AUDIO
+  for (int i = 0; const auto* extra = home_extras::at(i); ++i) {
+    menuItems.push_back(I18N.get(extra->label));
+    menuIcons.push_back(extra->icon);
+  }
+#endif
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
     // Insert Continue Reading at the top if enabled in theme

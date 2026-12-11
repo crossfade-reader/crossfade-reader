@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shaped like a Simplecast feed (the layout of The Daily's, December 2026), trimmed to three items with the text
+     replaced: atom links, a channel <image>, an <itunes:image> with a 3000x3000 picture, CDATA descriptions,
+     media:thumbnail, tracking-redirect enclosures with &amp; in them, HH:MM:SS durations, +0000 dates. -->
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:googleplay="http://www.google.com/schemas/play-podcasts/1.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:media="http://search.yahoo.com/mrss/" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+  <channel>
+    <atom:link href="https://feeds.example.com/abcDEF12" rel="self" title="MP3 Audio" type="application/atom+xml"/>
+    <generator>https://simplecast.com</generator>
+    <title>The Morning Report</title>
+    <description>A daily news show. Twenty minutes a day.
+
+Subscribe in your podcast app.</description>
+    <language>en</language>
+    <pubDate>Tue, 1 Dec 2026 10:45:00 +0000</pubDate>
+    <image>
+      <link>https://www.example.com/show</link>
+      <title>The Morning Report</title>
+      <url>https://image.example-cdn.com/images/aaaa/bbbb/3000x3000/channel-image.jpg?aid=rss_feed</url>
+    </image>
+    <link>https://www.example.com/show</link>
+    <itunes:type>episodic</itunes:type>
+    <itunes:author>Example News Company</itunes:author>
+    <itunes:explicit>false</itunes:explicit>
+    <itunes:image href="https://image.example-cdn.com/images/aaaa/bbbb/3000x3000/show-art-original.jpg?aid=rss_feed"/>
+    <itunes:owner>
+      <itunes:name>Example News Company</itunes:name>
+      <itunes:email>show@example.com</itunes:email>
+    </itunes:owner>
+    <itunes:category text="News">
+      <itunes:category text="Daily News"/>
+    </itunes:category>
+    <item>
+      <guid isPermaLink="false">856d9784-4956-43a6-82d3-5e8327316f38</guid>
+      <title>A Senator on Shaking Up Washington, and His Own Party</title>
+      <description><![CDATA[<p>A long description with <a href="https://example.com">links</a> &amp; entities that must be skipped
+      without being kept, and that goes on for a while to cross the parser's chunks.</p>]]></description>
+      <pubDate>Tue, 1 Dec 2026 10:45:00 +0000</pubDate>
+      <author>show@example.com (Example News Company)</author>
+      <link>https://www.example.com/show</link>
+      <media:thumbnail height="720" url="https://image.example-cdn.com/images/x/y/thumb.jpg" width="1280"/>
+      <content:encoded><![CDATA[<p>More text.</p>]]></content:encoded>
+      <enclosure length="34450868" type="audio/mpeg" url="https://dts.podtrac.com/redirect.mp3/pdst.fm/e/pfx.vpixl.com/6qj4J/pscrb.fm/rss/p/tracking.swap.fm/track/4jdbJYYRKqK96EGqOzQb/audio.example-cdn.com/03d8b493/episodes/932bd2ae/audio/128/default.mp3?aid=rss_feed&amp;awCollectionId=03d8b493&amp;awEpisodeId=932bd2ae&amp;feed=abcDEF12"/>
+      <itunes:title>A Senator on Shaking Up Washington, and His Own Party</itunes:title>
+      <itunes:author>Example News Company</itunes:author>
+      <itunes:image href="https://image.example-cdn.com/images/x/y/3000x3000/episode.jpg?aid=rss_feed"/>
+      <itunes:duration>00:35:53</itunes:duration>
+      <itunes:summary>Short summary.</itunes:summary>
+      <itunes:explicit>false</itunes:explicit>
+      <itunes:episodeType>full</itunes:episodeType>
+    </item>
+    <item>
+      <guid isPermaLink="false">0b6f9f0e-1111-4c2d-9a51-77aa00bb11cc</guid>
+      <title>The Sunday Read: ‘A Story in Two Parts’</title>
+      <description><![CDATA[<p>Text.</p>]]></description>
+      <pubDate>Sun, 29 Nov 2026 10:45:00 +0000</pubDate>
+      <enclosure length="61234567" type="audio/mpeg" url="https://dts.podtrac.com/redirect.mp3/audio.example-cdn.com/03d8b493/episodes/0b6f9f0e/audio/128/default.mp3?aid=rss_feed&amp;feed=abcDEF12"/>
+      <itunes:title>The Sunday Read: ‘A Story in Two Parts’</itunes:title>
+      <itunes:duration>01:03:41</itunes:duration>
+    </item>
+    <item>
+      <guid isPermaLink="false">ffee0000-2222-4c2d-9a51-77aa00bb11cc</guid>
+      <title>A Trailer Without Audio</title>
+      <pubDate>Fri, 27 Nov 2026 10:45:00 +0000</pubDate>
+      <itunes:duration>00:02:10</itunes:duration>
+    </item>
+  </channel>
+</rss>

@@ -45,8 +45,9 @@ class LibraryIndexFile {
 
   // Open and validate. Log the reason if validation fails.
   bool open(const char* path);
-  // Accept an otherwise valid stale fold so a rebuild can preserve arrival
-  // history without exposing stale sort/search keys to the browser.
+  // Accept an otherwise valid stale fold or filter so a rebuild can preserve
+  // arrival history without exposing stale sort/search keys or excluded files to
+  // the browser.
   bool openForReconciliation(const char* path);
   void close();
   bool isOpen() const { return opened; }

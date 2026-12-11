@@ -1,0 +1,9 @@
+# Home -> Music -> Songs -> first song: the Now Playing screen with cover art
+wait 2500
+tap 115 634
+wait 2500
+tap 60 203
+wait 3000
+tap 60 77
+wait 4000
+shot @OUT@

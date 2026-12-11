@@ -35,6 +35,11 @@ inline constexpr uint8_t CLIX_FORMAT_VERSION = 2;
 // arrival history survives.
 inline constexpr uint8_t CLIX_FOLD_VERSION = 5;
 
+// Bump when the walk's exclusions change. An index built with other exclusions is
+// rebuilt once, keeping arrival order and the metadata it read. Indexes from before
+// this field carry 0; 1 left out CrossFade's own files; 2 lists /books alone.
+inline constexpr uint8_t CLIX_FILTER_VERSION = 2;
+
 inline constexpr uint32_t CLIX_ALIGN = 512;
 inline constexpr size_t CLIX_FOLD_BYTES = 96;
 inline constexpr size_t CLIX_AUTHOR_KEY_BYTES = 12;
@@ -87,7 +92,8 @@ struct ClixHeader {
   // Expected total file size. Comparing it with the real size is a free
   // truncation guard: a build interrupted by a power cut cannot pass.
   uint32_t selfSize;
-  uint8_t reserved[20];
+  uint8_t filterVersion;
+  uint8_t reserved[19];
 };
 static_assert(sizeof(ClixHeader) == 64, "ClixHeader must be exactly 64 bytes");
 
@@ -149,6 +155,7 @@ enum class ClixValidity : uint8_t {
   SizeMismatch,  // truncated, or a build interrupted before the final rename
   CountOutOfRange,
   SectionsInconsistent,
+  StaleFilterVersion,
 };
 
 // Validate a header against the real file size. Cheap enough to run on the one
@@ -180,7 +187,8 @@ inline ClixValidity validateHeaderStructure(const ClixHeader& h, const uint64_t 
 inline ClixValidity validateHeader(const ClixHeader& h, const uint64_t actualFileSize) {
   const ClixValidity structure = validateHeaderStructure(h, actualFileSize);
   if (structure != ClixValidity::Ok) return structure;
-  return h.foldVersion == CLIX_FOLD_VERSION ? ClixValidity::Ok : ClixValidity::StaleFoldVersion;
+  if (h.foldVersion != CLIX_FOLD_VERSION) return ClixValidity::StaleFoldVersion;
+  return h.filterVersion == CLIX_FILTER_VERSION ? ClixValidity::Ok : ClixValidity::StaleFilterVersion;
 }
 
 const char* clixValidityName(ClixValidity v);

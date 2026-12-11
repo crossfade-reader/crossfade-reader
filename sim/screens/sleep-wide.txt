@@ -1,0 +1,4 @@
+# The tiles sleep screen's Wide layout (made-up content): three tiles across the width.
+wait 1000
+sleephub wide have=WCT
+shot @OUT@

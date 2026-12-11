@@ -6,7 +6,12 @@
 #include <Logging.h>
 
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 
@@ -15,7 +20,9 @@ void ClearCacheActivity::onEnter() {
 
   state = WARNING;
   const char* options[] = {tr(STR_CANCEL), tr(STR_CLEAR_BUTTON)};
-  confirmPopup.showMessage(tr(STR_CLEAR_READING_CACHE), tr(STR_CLEAR_CACHE_WARNING_2), options, 2, 0, [this](int idx) {
+  // The CrossFade card says what clearing means for the reader.
+  const char* note = cf::active() ? tr(STR_CF_RS_CLEAR_CACHE_NOTE) : tr(STR_CLEAR_CACHE_WARNING_2);
+  confirmPopup.showMessage(tr(STR_CLEAR_READING_CACHE), note, options, 2, 0, [this](int idx) {
     if (idx == 1) {
       beginClear();
     }
@@ -32,12 +39,36 @@ void ClearCacheActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
 
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CLEAR_READING_CACHE));
+#if CROSSFADE_AUDIO
+  // The CrossFade look asks on a white page (the card), then works under the page header.
+  if (cf::active() && state == WARNING) {
+    cf::ui::statusBar(renderer);
+  } else
+#endif
+  {
+    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CLEAR_READING_CACHE));
+  }
 
   if (state == WARNING) {
     confirmPopup.processRender(renderer, mappedInput);
     return;
   }
+
+#if CROSSFADE_AUDIO
+  if (cf::active() && (state == CLEARING || state == SUCCESS)) {
+    // Working, then done, under the page header.
+    if (state == CLEARING) {
+      cf::ui::progressBlock(renderer, cf::ui::kListTop + 8, tr(STR_CF_RS_CLEARING), -1, nullptr);
+    } else {
+      std::string resultText = std::to_string(clearedCount) + " " + std::string(tr(STR_ITEMS_REMOVED));
+      if (failedCount > 0) resultText += ", " + std::to_string(failedCount) + " " + std::string(tr(STR_FAILED_LOWER));
+      cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Check, tr(STR_CACHE_CLEARED),
+                           resultText.c_str());
+    }
+    renderer.displayBuffer();
+    return;
+  }
+#endif
 
   if (state == CLEARING) {
     renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_CLEARING_CACHE));

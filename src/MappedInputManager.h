@@ -122,6 +122,9 @@ class MappedInputManager {
   SwipeDir wasSwipe(int* startX = nullptr, int* startY = nullptr) const;
   // Back = left-to-right swipe anchored at the left edge. Public so swipe-mode
   // page turns (reader) can exclude it from a plain SwipeDir::Right.
+  // A screen that takes strokes near the left edge itself (the Music wheel's ring) narrows the Back strip to the
+  // outer 6 % of the width while it is open, as WriteInk does. The owner resets it on exit.
+  void setNarrowBackEdge(bool narrow) { narrowBackEdge = narrow; }
   bool wasBackGesture() const;
   // Home-key boards use a short Home-key tap to exit; their bottom-edge swipe
   // is intentionally unused. Other boards retain the bottom-edge Home gesture.
@@ -172,7 +175,8 @@ class MappedInputManager {
   bool mapButton(Button button, bool (HalGPIO::*fn)(uint8_t) const) const;
   // SDK edge classification (fui::edgeSwipe) + the shared decode/held-time
   // bookkeeping; the wrappers below give each edge its board meaning.
-  bool wasEdgeSwipe(freeink::ui::ScreenEdge edge) const;
+  bool wasEdgeSwipe(freeink::ui::ScreenEdge edge, float edgeFrac = -1.0f) const;
+  bool narrowBackEdge = false;
   bool wasTopEdgeDownSwipe() const;
   bool wasBottomEdgeUpSwipe() const;
   // Fetch the pending swipe (if any) and map both endpoints to logical screen coords

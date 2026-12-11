@@ -95,6 +95,23 @@ int detectParagraphLevel(const char* utf8, const int fallbackLevel, const int ma
   return fallbackLevel & 1;
 }
 
+bool containsRtl(const char* utf8) {
+  if (!utf8) return false;
+  auto* p = reinterpret_cast<const unsigned char*>(utf8);
+  while (*p) {
+    // ASCII is never right to left: skip it without decoding.
+    if (*p < 0x80) {
+      ++p;
+      continue;
+    }
+    const uint32_t cp = utf8NextCodepoint(&p);
+    if (!cp || cp == REPLACEMENT_GLYPH) break;
+    const uchar cls = bidi_class(cp);
+    if (cls == R || cls == AL) return true;
+  }
+  return false;
+}
+
 bool isTransparentMark(const uint32_t cp) {
   // RTL-script combining marks: Hebrew niqqud/cantillation and Arabic
   // harakat/Quranic annotation.  Transparent for Arabic joining (do_shape

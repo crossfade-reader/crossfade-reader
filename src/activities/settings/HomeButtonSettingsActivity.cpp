@@ -53,5 +53,5 @@ void HomeButtonSettingsActivity::buildScreen(UiScreen& screen) {
   // A default smallText style is treated as inherited by screen.list().
   props.labelText.maxLines = 2;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

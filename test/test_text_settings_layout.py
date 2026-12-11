@@ -120,6 +120,7 @@ struct UiTabListActivity {
   fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
   int ringPos() const { return selected; }
   void buildTabBar(UiScreen&);
+  bool cfTabBar(UiScreen&) { return false; }  // the stock look
 };
 struct TextSettingsActivity : UiTabListActivity {
   enum class Tab { Family, Size, Layout, Style };
@@ -137,6 +138,9 @@ struct TextSettingsActivity : UiTabListActivity {
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return rowItems_.size(); }
   void syncListViewport(UiScreen&, fui::ListProps&, int);
+  bool cfSyncList(fui::ListProps&, int) { return false; }  // the stock look
+  bool cfChrome() { return false; }                        // the stock look
+  void drawList(UiScreen& screen, fui::ListProps& props) { screen.list(props); }
   void syncTabListViewport(UiScreen& screen, fui::ListProps& props) {
     syncListViewport(screen, props, 1);
   }

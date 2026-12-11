@@ -55,6 +55,12 @@ class Activity {
   virtual bool isHomeActivity() const { return false; }
   virtual bool handleHomeGesture() { return false; }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
+  // The word a screen opened from this one shows in its back link ("‹ System"), normally this screen's title;
+  // nullptr when it has none (the link then names the screen under this one).
+  virtual const char* backTitle() const { return nullptr; }
+  // This screen's own back link word when its Back does not leave it (a folder's parent folder); nullptr: the
+  // screen under it names it.
+  virtual const char* backLabelOverride() const { return nullptr; }
 
   // Start a new activity without destroying the current one
   // Note: requestUpdate() will be invoked automatically once resultHandler finishes

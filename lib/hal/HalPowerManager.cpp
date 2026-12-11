@@ -200,6 +200,36 @@ bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(bool c
 }
 #endif
 
+bool HalPowerManager::hasTimedSleep() {
+#if FREEINK_DEVICE_PICCO
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool HalPowerManager::lightSleepFor(const uint64_t us, const bool waitRelease) const {
+#if FREEINK_DEVICE_PICCO
+  // As holdWhileUsbPowered() does it: the timer or the power button (active-low) ends the light sleep.
+  const auto powerPin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.power);
+  if (waitRelease) {
+    while (digitalRead(powerPin) == LOW) delay(10);
+  }
+  esp_sleep_enable_timer_wakeup(us);
+  gpio_wakeup_enable(powerPin, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_light_sleep_start();
+  gpio_wakeup_disable(powerPin);
+  gpio_set_intr_type(powerPin, GPIO_INTR_DISABLE);  // see holdWhileUsbPowered()
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  return digitalRead(powerPin) == LOW;
+#else
+  (void)us;
+  (void)waitRelease;
+  return false;
+#endif
+}
+
 bool HalPowerManager::readBatteryPercentage(uint16_t& percent) const {
   static const BatteryMonitor battery;
   return battery.readPercentageChecked(percent);

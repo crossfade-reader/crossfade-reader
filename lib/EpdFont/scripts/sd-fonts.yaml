@@ -16,6 +16,8 @@
 #   styles:      Map of style name -> font source
 #                  path: relative to lib/EpdFont (for committed fonts)
 #                  url:  download URL (for fonts not in the repo)
+#                  fallback: (optional) font for the codepoints the style lacks, relative
+#                        to lib/EpdFont (default builtinFonts/source/NotoSans/NotoSans-Regular.ttf)
 #
 # Variable fonts:
 #   Some fonts (Bitter, Inter, Alegreya) are distributed as variable fonts.
@@ -349,6 +351,16 @@ families:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/alef/Alef-Regular.ttf"}
       bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/alef/Alef-Bold.ttf"}
 
+  # The built-in reading font's design for Hebrew books; Noto Sans fills the Latin.
+  - name: NotoSansHebrew
+    description: "Noto Sans for Hebrew books (Hebrew, Latin)"
+    scripts: [hebrew, latin]
+    intervals: hebrew,latin-ext
+    sizes: [12, 14, 16, 18]
+    styles:
+      regular: {path: "builtinFonts/source/NotoSansHebrew/NotoSansHebrew-Regular.ttf", fallback: "builtinFonts/source/NotoSans/NotoSans-Regular.ttf"}
+      bold:    {path: "builtinFonts/source/NotoSansHebrew/NotoSansHebrew-Bold.ttf", fallback: "builtinFonts/source/NotoSans/NotoSans-Bold.ttf"}
+
   # ── Arabic ─────────────────────────────────────────────────────────────
 
   - name: Amiri
@@ -388,6 +400,19 @@ families:
     styles:
       regular: {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf", variable: {wght: 400}}
       bold:    {url: "https://raw.githubusercontent.com/google/fonts/main/ofl/notokufiarabic/NotoKufiArabic%5Bwght%5D.ttf", variable: {wght: 700}}
+
+  # The built-in reading font's design for Arabic books; Noto Sans fills the Latin. The arabic preset holds the
+  # presentation forms the reader's shaping draws (U+FB50-FDF9, U+FE70-FEFF); the extra ranges add the word
+  # ligatures books carry as characters (such as U+FDFA), all but U+FDFD, whose bismillah is wider than a
+  # .cpfont glyph can be (255 px).
+  - name: NotoSansArabic
+    description: "Noto Sans for Arabic books (Arabic, Latin)"
+    scripts: [arabic, latin]
+    intervals: arabic,(0xFDFA-0xFDFC),(0xFDFE-0xFDFF),latin-ext
+    sizes: [12, 14, 16, 18]
+    styles:
+      regular: {path: "builtinFonts/source/NotoSansArabic/NotoSansArabic-Regular.ttf", fallback: "builtinFonts/source/NotoSans/NotoSans-Regular.ttf"}
+      bold:    {path: "builtinFonts/source/NotoSansArabic/NotoSansArabic-Bold.ttf", fallback: "builtinFonts/source/NotoSans/NotoSans-Bold.ttf"}
 
   # ── Indic ──────────────────────────────────────────────────────────────
   # Each Indic preset (devanagari, bengali, ..., sinhala) also embeds each

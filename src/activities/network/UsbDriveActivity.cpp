@@ -48,6 +48,10 @@ void UsbDriveActivity::loop() {
     const State nextState = Storage.usbDriveState();
     if (nextState != state) {
       state = nextState;
+      if (state == State::Connected && !everConnected) {
+        everConnected = true;
+        connectedAfterMs = millis() - hostWaitStartedAt;
+      }
       requestUpdate();
     }
   }
@@ -61,7 +65,7 @@ void UsbDriveActivity::loop() {
     } else if (millis() - hostSuspendStartedAt >= HOST_SUSPEND_TIMEOUT_MS) {
       LOG_INF("USB", "USB Drive host suspend timed out; ending session");
       // endUsbDrive() soft-disconnects before teardown and reboot.
-      restartToHome();
+      restartToHome(Exit::Suspended);
       return;
     }
   } else {
@@ -70,13 +74,13 @@ void UsbDriveActivity::loop() {
 
   if (state == State::WaitingForHost && millis() - hostWaitStartedAt >= HOST_WAIT_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive host wait timed out");
-    restartToHome();
+    restartToHome(Exit::NoComputer);
     return;
   }
 
   if (startFailed && millis() - startFailureStartedAt >= START_FAILURE_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive startup failure timed out");
-    restartToHome();
+    restartToHome(Exit::StartFailed);
     return;
   }
 
@@ -90,21 +94,38 @@ void UsbDriveActivity::loop() {
       }
     } else if (millis() - forcedDisconnectRequestedAt >= FORCED_DISCONNECT_TIMEOUT_MS) {
       LOG_ERR("USB", "USB Drive host disconnect timed out; forcing restart");
-      restartToHome();
+      restartToHome(Exit::IoError);
     }
     return;
   }
 
+  // Back or Power while no computer has taken the drive. Not the Home gesture: a touch on the screen while the cable
+  // goes in ended the session before the computer saw it (5i).
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
   if (canExitWithInput && (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-                           mappedInput.wasPressed(MappedInputManager::Button::Power) || mappedInput.wasHomeGesture())) {
+                           mappedInput.wasPressed(MappedInputManager::Button::Power))) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Power)) mappedInput.consumePowerGesture();
-    restartToHome();
+    restartToHome(startFailed ? Exit::StartFailed : Exit::Back);
     return;
   }
 
-  if (state == State::Ejected || state == State::Disconnected || state == State::Unsupported) {
-    restartToHome();
+  if (state == State::Ejected) {
+    restartToHome(Exit::Ejected);
+    return;
+  }
+  if (state == State::Unsupported) {
+    restartToHome(Exit::Unsupported);
+    return;
+  }
+  if (state == State::Disconnected) {
+    if (!disconnectPending) {
+      disconnectPending = true;
+      disconnectedAt = millis();
+    } else if (millis() - disconnectedAt >= DISCONNECT_HOLD_MS) {
+      restartToHome(Exit::Disconnected);
+    }
+  } else {
+    disconnectPending = false;
   }
 }
 
@@ -189,10 +210,41 @@ void UsbDriveActivity::buildDriveScreen(UiScreen& screen) const {
   }
 }
 
-void UsbDriveActivity::restartToHome() {
+namespace {
+// Kept across the restart that ends every USB Drive session.
+constexpr uint32_t kExitMark = 0x55534244;  // "USBD"
+RTC_NOINIT_ATTR uint32_t g_exitMark;
+RTC_NOINIT_ATTR uint8_t g_exitWhy;
+RTC_NOINIT_ATTR uint8_t g_exitConnected;
+RTC_NOINIT_ATTR uint32_t g_exitConnectedAfterMs;
+RTC_NOINIT_ATTR uint32_t g_exitLastedMs;
+}  // namespace
+
+void UsbDriveActivity::restartToHome(const Exit why) {
   if (restartRequested) return;
   restartRequested = true;
+  g_exitWhy = static_cast<uint8_t>(why);
+  g_exitConnected = everConnected ? 1 : 0;
+  g_exitConnectedAfterMs = static_cast<uint32_t>(connectedAfterMs);
+  g_exitLastedMs = static_cast<uint32_t>(millis() - hostWaitStartedAt);
+  g_exitMark = kExitMark;
   Storage.endUsbDrive();
   delay(20);
   restartToHomeAfterStorageHandoff();
+}
+
+void UsbDriveActivity::reportLastExit() {
+  if (g_exitMark != kExitMark) return;
+  g_exitMark = 0;
+  static const char* const kWhy[] = {"?",       "it did not start", "no computer took it", "Back or Power",
+                                     "ejected", "disconnected",     "the computer suspended the port",
+                                     "a card read or write failed", "not supported"};
+  const char* why = g_exitWhy < sizeof(kWhy) / sizeof(kWhy[0]) ? kWhy[g_exitWhy] : "?";
+  if (g_exitConnected) {
+    LOG_INF("USB", "Last USB Drive session ended: %s, after %u s; the computer took the drive %u ms in", why,
+            static_cast<unsigned>(g_exitLastedMs / 1000), static_cast<unsigned>(g_exitConnectedAfterMs));
+  } else {
+    LOG_INF("USB", "Last USB Drive session ended: %s, after %u s; no computer took the drive", why,
+            static_cast<unsigned>(g_exitLastedMs / 1000));
+  }
 }

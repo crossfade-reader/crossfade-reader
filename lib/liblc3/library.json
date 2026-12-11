@@ -1,0 +1,11 @@
+{
+  "name": "liblc3",
+  "version": "1.1.3",
+  "description": "Google liblc3 v1.1.3 (Apache-2.0), vendored unchanged: src/, include/, LICENSE from https://github.com/google/liblc3 tag v1.1.3 (commit 96a3af0beb5487aca3b98a4b992a539a1f6d80d1). The Bluetooth earbuds output (src/audio/LeLc3.cpp) uses its encoder.",
+  "license": "Apache-2.0",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include",
+    "flags": ["-O2", "-Wno-unused-function", "-Wno-unused-parameter", "-Wno-sign-compare"]
+  }
+}

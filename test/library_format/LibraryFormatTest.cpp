@@ -16,6 +16,7 @@ ClixHeader makeHeader(const uint16_t books, const uint32_t folderBytes = 300, co
   memcpy(h.magic, CLIX_MAGIC, sizeof(CLIX_MAGIC));
   h.formatVersion = CLIX_FORMAT_VERSION;
   h.foldVersion = CLIX_FOLD_VERSION;
+  h.filterVersion = CLIX_FILTER_VERSION;
   h.bookCount = books;
   h.folderCount = 4;
   layoutSections(h, folderBytes, nameBytes == 0 ? books * 80u : nameBytes);
@@ -85,6 +86,7 @@ TEST(LibraryFormat, SizeArithmeticMatchesTheSpecTable) {
   memcpy(h.magic, CLIX_MAGIC, sizeof(CLIX_MAGIC));
   h.formatVersion = CLIX_FORMAT_VERSION;
   h.foldVersion = CLIX_FOLD_VERSION;
+  h.filterVersion = CLIX_FILTER_VERSION;
   h.bookCount = 200;
   layoutSections(h, 29u * 50u, 80u * 200u);
   EXPECT_EQ(h.folderStart, 512u);
@@ -120,6 +122,18 @@ TEST(LibraryFormatValidation, RejectsUnknownVersionsSeparately) {
 
   // Reconciliation may ignore only the fold version, never damaged layout.
   EXPECT_EQ(validateHeaderStructure(h, h.selfSize - 1), ClixValidity::SizeMismatch);
+}
+
+TEST(LibraryFormatValidation, OtherExclusionsAreRecoverableLikeAFoldChange) {
+  // An index from before the field (0) or built with other exclusions: rebuilt
+  // once, its arrival order kept.
+  for (const uint8_t version : {uint8_t{0}, static_cast<uint8_t>(CLIX_FILTER_VERSION + 1)}) {
+    ClixHeader h = makeHeader(60, 116);
+    h.filterVersion = version;
+    EXPECT_EQ(validateHeader(h, h.selfSize), ClixValidity::StaleFilterVersion);
+    EXPECT_EQ(validateHeaderStructure(h, h.selfSize), ClixValidity::Ok);
+  }
+  EXPECT_EQ(offsetof(ClixHeader, filterVersion), 44u);
 }
 
 TEST(LibraryFormatValidation, RejectsLengthsBeyondTheFile) {

@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <CrossFadeFiles.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -117,7 +118,10 @@ void FileBrowserActivity::loadFiles() {
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
     const bool isDirectory = file.isDirectory();
-    if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') ||
+    // CrossFade's set-up files, logs and app data folders count as hidden files.
+    if ((!SETTINGS.showHiddenFiles &&
+         (fileNameBuffer[0] == '.' ||
+          crossfadefiles::isOwn(basepath, fileNameBuffer.get(), crossfadefiles::Use::FileBrowser))) ||
         strcmp(fileNameBuffer.get(), "System Volume Information") == 0) {
       continue;
     }
@@ -621,8 +625,9 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // Full path band at the bottom: separator on top, left-truncated so the
-  // deepest directory stays visible.
-  {
+  // deepest directory stays visible. The CrossFade look names the folder in the title and its parent in the back
+  // link instead.
+  if (!cfLook()) {
     const int pathLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
     const fui::Rect band = screen.takeBottom(static_cast<int16_t>(pathLineHeight + metrics.verticalSpacing));
     screen.target().fill(fui::Rect{band.x, band.y, band.width, 3}, fui::Paint::solid(fui::Color::Black));
@@ -679,7 +684,18 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif
-  screen.list(props);
+  drawList(screen, props);
+}
+
+const char* FileBrowserActivity::backLabelOverride() const {
+  // In a folder, Back goes up to the folder above it.
+  if (basepath == "/" || basepath.empty()) return nullptr;
+  const size_t slash = basepath.rfind('/');
+  if (slash == 0 || slash == std::string::npos) return tr(STR_SD_CARD);
+  const size_t prev = basepath.rfind('/', slash - 1);
+  const size_t from = prev == std::string::npos ? 0 : prev + 1;
+  snprintf(parentName_, sizeof(parentName_), "%.*s", static_cast<int>(slash - from), basepath.c_str() + from);
+  return parentName_;
 }
 
 void FileBrowserActivity::drawChrome() {

@@ -36,13 +36,14 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | --- | --- |
 | wolfSSL and wolfCrypt | GPL-2.0-or-later. CrossPoint selects GPLv3 for the combined firmware. |
 | Arduino-ESP32 and WebSockets | LGPL-2.1-or-later, with separate terms for some framework files. |
-| NimBLE-Arduino, PNGdec, and JPEGDEC | Apache-2.0 and the applicable upstream notices. |
+| NimBLE-Arduino, PNGdec, JPEGDEC, and AnimatedGIF | Apache-2.0 and the applicable upstream notices. |
 | ArduinoJson, SdFat, QRCode, Expat, and miniz | MIT and the original copyright notices. |
 | uzlib | Zlib-style terms in the source files. |
 | FreeInk SDK | MIT, with separate licenses for third-party code and assets. |
 | FreeType | FreeType License in `freeink-sdk/libs/font/FreeInkFont/third_party/freetype/FTL.TXT`. |
 | stb_truetype | MIT or its public-domain alternative. |
 | ESP-IDF | Apache-2.0 and separate terms for some components. |
+| Espressif esp_audio_codec (CrossFade audio builds with the Espressif AAC decoder) | Espressif Modified MIT: Espressif products only, binary only, fetched at build time. `Espressif-Modified-MIT.txt`. |
 | GCC runtime libraries | Their source grants include the GCC Runtime Library Exception. |
 | Copied utilities, browser code, and Unicode data | `borrowed-code.txt`. |
 | Built-in fonts and SD card fonts | `fonts.txt`. |
@@ -67,6 +68,8 @@ The notices do not grant permission to use a reserved name.
 Russian, Swedish, and Ukrainian hyphenation patterns use LPPL terms.
 Their compatibility with the combined GPL firmware remains an open question.
 The source requirements for some platform binary libraries also remain open.
+The same open question covers the Espressif esp_audio_codec binary that CrossFade audio builds link for AAC decoding.
+Build with `CROSSFADE_AAC=0` for a firmware without it.
 Keep these questions separate from the notice changes.
 
 ## Release files

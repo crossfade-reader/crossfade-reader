@@ -4,6 +4,7 @@
 #include <Logging.h>
 #include <Print.h>
 #include <Utf8.h>
+#include <XmlParserCreate.h>
 #include <XmlParserUtils.h>
 #include <expat.h>
 
@@ -92,7 +93,7 @@ size_t countUtf8Codepoints(const XML_Char* data, const int len) {
 class ParagraphTextCounter final : public Print {
  public:
   ParagraphTextCounter() {
-    parser = XML_ParserCreate(nullptr);
+    parser = createXmlParser();
     if (!parser) {
       LOG_ERR("KOX", "Failed to create XML parser");
       return;
@@ -225,7 +226,7 @@ class ParagraphTextCounter final : public Print {
 class XPathParagraphResolver final : public Print {
  public:
   explicit XPathParagraphResolver(const int targetParagraph) : targetParagraph(targetParagraph) {
-    parser = XML_ParserCreate(nullptr);
+    parser = createXmlParser();
     if (!parser) {
       LOG_ERR("KOX", "Failed to create XML parser");
       return;
@@ -362,7 +363,7 @@ class XPathProgressResolver final : public Print {
   explicit XPathProgressResolver(const size_t targetVisibleChar,
                                  const BoundaryMode boundaryMode = BoundaryMode::Exclusive)
       : targetVisibleChar(targetVisibleChar), boundaryMode(boundaryMode) {
-    parser = XML_ParserCreate(nullptr);
+    parser = createXmlParser();
     if (!parser) {
       LOG_ERR("KOX", "Failed to create XML parser");
       return;

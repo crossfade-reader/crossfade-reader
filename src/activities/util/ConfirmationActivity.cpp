@@ -3,7 +3,12 @@
 #include <I18n.h>
 
 #include "HalDisplay.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfUi.h"
+#endif
 
 ConfirmationActivity::ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const std::string& heading, const std::string& body,
@@ -24,6 +29,7 @@ void ConfirmationActivity::onEnter() {
       cancelLabel.empty() ? I18N.get(StrId::STR_CANCEL) : cancelLabel.c_str(),
       confirmLabel.empty() ? I18N.get(StrId::STR_CONFIRM) : confirmLabel.c_str(),
   };
+  confirmPopup.asDialog();
   confirmPopup.show(heading.c_str(), body.c_str(), options, 2, 0, [this](int idx) {
     ActivityResult res;
     res.isCancelled = (idx != 1);
@@ -36,6 +42,9 @@ void ConfirmationActivity::onEnter() {
 
 void ConfirmationActivity::render(RenderLock&& lock) {
   renderer.clearScreen();
+#if CROSSFADE_AUDIO
+  if (cf::active()) cf::ui::statusBar(renderer);  // the card on a white page under the top bar
+#endif
 
   if (confirmPopup.processRender(renderer, mappedInput)) return;
 

@@ -1,5 +1,10 @@
 #include "ClockSyncActivity.h"
 
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
+
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -41,6 +46,9 @@ void ClockSyncActivity::onExit() {
 
 void ClockSyncActivity::launchWifiSelection() {
   LOG_INF("CLK", "Manual sync requested without WiFi, launching WiFi selection");
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::ClockSettings);  // CrossFade 6o: where a restart for Wi-Fi comes back to
+#endif
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }

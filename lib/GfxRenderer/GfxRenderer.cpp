@@ -906,6 +906,20 @@ const char* replaceTokenPlanes(const char* text, std::string& visualBuffer) {
   return visualBuffer.c_str();
 }
 
+// 6p: drops C0 control characters (a line break or tab left in a string), which every font would otherwise draw as
+// U+FFFD ("Noch keine Hörbücher.��Erstelle"). Breaking lines is layout's job (wrappedText() honours '\n'); here
+// they are simply not drawn and take no width. Only called for text utf8ScanText() found them in.
+const char* dropControls(const char* text, std::string& visualBuffer) {
+  std::string kept;
+  kept.reserve(strlen(text));
+  for (const char* p = text; *p; ++p) {
+    const auto c = static_cast<unsigned char>(*p);
+    if (c >= 0x20 && c != 0x7F) kept.push_back(*p);
+  }
+  visualBuffer.swap(kept);
+  return visualBuffer.c_str();
+}
+
 // Draw, measure and prewarm all consume this stream, so every path sees the
 // same bidi-reordered, Arabic-shaped codepoints and, for complex scripts, the
 // same shaped glyph tokens. `shapingFont` is the resolved font the stream will
@@ -944,6 +958,7 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
   const Utf8TextScan scan = utf8ScanText(text);
   const char* plain =
       scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL ? resolveBidiText(text, visualBuffer, baseDir) : text;
+  if (scan.controls) plain = dropControls(plain, visualBuffer);
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
   if (!scan.complexScript) return {plain, false};
   const auto it = fonts.find(fontId);
@@ -1853,6 +1868,17 @@ void GfxRenderer::clearScreen(const uint8_t color) const {
     return;
   }
   display.clearScreen(color);
+  if (greyOverlay_) greyOverlay_->cleared();
+}
+
+bool GfxRenderer::panelBit(const int x, const int y, uint32_t& byteIndex, uint8_t& mask) const {
+  int phyX = 0;
+  int phyY = 0;
+  rotateCoordinates(orientation, x, y, &phyX, &phyY, panelWidth, panelHeight);
+  if (phyX < 0 || phyX >= panelWidth || phyY < 0 || phyY >= panelHeight) return false;
+  byteIndex = static_cast<uint32_t>(phyY) * panelWidthBytes + static_cast<uint32_t>(phyX) / 8;
+  mask = static_cast<uint8_t>(0x80u >> (phyX & 7));
+  return true;
 }
 
 void GfxRenderer::beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const {
@@ -1915,15 +1941,19 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   auto elapsed = millis() - start_ms;
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
+  if (greyOverlay_ && !_stripActive && greyOverlay_->show(*this, frameBuffer, frameBufferSize)) return;
   display.displayBuffer(refreshMode, fadingFix);
+  if (greyOverlay_ && !_stripActive) greyOverlay_->shown(*this, frameBuffer, frameBufferSize);
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
   refreshMode = applyPromotedRefresh(refreshMode);
   // The async path has no turn-off-screen hook, which the sunlight fading fix
   // relies on; keep those users on the blocking path.
-  if (fadingFix) {
+  if (fadingFix || (greyOverlay_ && greyOverlay_->pending())) {
+    if (greyOverlay_ && !_stripActive && greyOverlay_->show(*this, frameBuffer, frameBufferSize)) return;
     display.displayBuffer(refreshMode, fadingFix);
+    if (greyOverlay_ && !_stripActive) greyOverlay_->shown(*this, frameBuffer, frameBufferSize);
     return;
   }
   display.displayBufferAsync(refreshMode);
@@ -2023,63 +2053,85 @@ std::vector<std::string> GfxRenderer::wrappedText(const int fontId, const char* 
                                                   const int maxLines, const EpdFontFamily::Style style) const {
   std::vector<std::string> lines;
 
-  if (!text || maxWidth <= 0 || maxLines <= 0) return lines;
+  if (!text || !*text || maxWidth <= 0 || maxLines <= 0) return lines;
 
-  std::string remaining = text;
-  std::string currentLine;
-
-  while (!remaining.empty()) {
-    if (static_cast<int>(lines.size()) == maxLines - 1) {
-      // Last available line: combine any word already started on this line with
-      // the rest of the text, then let truncatedText fit it with an ellipsis.
-      std::string lastContent = currentLine.empty() ? remaining : currentLine + " " + remaining;
-      lines.push_back(truncatedText(fontId, lastContent.c_str(), maxWidth, style));
-      return lines;
+  // 6p: a line break in the text ends its line, and "\n\n" leaves an empty line between two paragraphs (the breaks
+  // were drawn as U+FFFD before). Each paragraph wraps on its own; the last line the budget allows takes everything
+  // still to come, shortened with an ellipsis.
+  const char* para = text;
+  while (static_cast<int>(lines.size()) < maxLines) {
+    const char* nl = strchr(para, '\n');
+    std::string remaining = nl ? std::string(para, nl - para) : std::string(para);
+    if (!remaining.empty() && remaining.back() == '\r') remaining.pop_back();
+    if (!nl && remaining.empty() && para != text) break;  // a break at the very end adds no empty line
+    std::string after;  // the paragraphs after this one, on one line, for a last line that has to take them
+    if (nl) {
+      for (const char* q = nl + 1; *q; ++q) after.push_back(*q == '\n' || *q == '\r' ? ' ' : *q);
     }
-
-    // Find next word
-    size_t spacePos = remaining.find(' ');
-    std::string word;
-
-    if (spacePos == std::string::npos) {
-      word = remaining;
-      remaining.clear();
-    } else {
-      word = remaining.substr(0, spacePos);
-      remaining.erase(0, spacePos + 1);
-    }
-
-    std::string testLine = currentLine.empty() ? word : currentLine + " " + word;
-
-    if (getTextWidth(fontId, testLine.c_str(), style) <= maxWidth) {
-      currentLine = testLine;
-    } else if (!currentLine.empty()) {
-      lines.push_back(currentLine);
-      currentLine.clear();
-      // Requeue the word instead of deciding its fate here: the loop top then
-      // applies the last-line ellipsis or the overlong split with the correct
-      // remaining line budget.
-      remaining = remaining.empty() ? word : word + " " + remaining;
-    } else {
-      // Single word wider than the line — a no-space filename or a CJK run,
-      // which has no space boundaries at all. Hard-split at the widest UTF-8
-      // prefix that fits (never below one codepoint, so the loop advances) and
-      // requeue the rest to keep wrapping.
-      size_t fit = 0;
-      while (fit < word.size()) {
-        size_t next = fit + 1;
-        while (next < word.size() && (static_cast<unsigned char>(word[next]) & 0xC0) == 0x80) next++;
-        if (fit > 0 && getTextWidth(fontId, word.substr(0, next).c_str(), style) > maxWidth) break;
-        fit = next;
+    if (remaining.empty()) {
+      if (static_cast<int>(lines.size()) == maxLines - 1 && !after.empty()) {
+        lines.push_back(truncatedText(fontId, after.c_str(), maxWidth, style));
+        return lines;
       }
-      lines.push_back(word.substr(0, fit));
-      const std::string rest = word.substr(fit);
-      if (!rest.empty()) remaining = remaining.empty() ? rest : rest + " " + remaining;
+      lines.emplace_back();
     }
-  }
+    std::string currentLine;
+    while (!remaining.empty()) {
+      if (static_cast<int>(lines.size()) == maxLines - 1) {
+        // Last available line: combine any word already started on this line with
+        // the rest of the text, then let truncatedText fit it with an ellipsis.
+        std::string lastContent = currentLine.empty() ? remaining : currentLine + " " + remaining;
+        if (!after.empty()) lastContent += " " + after;
+        lines.push_back(truncatedText(fontId, lastContent.c_str(), maxWidth, style));
+        return lines;
+      }
 
-  if (!currentLine.empty() && static_cast<int>(lines.size()) < maxLines) {
-    lines.push_back(currentLine);
+      // Find next word
+      size_t spacePos = remaining.find(' ');
+      std::string word;
+
+      if (spacePos == std::string::npos) {
+        word = remaining;
+        remaining.clear();
+      } else {
+        word = remaining.substr(0, spacePos);
+        remaining.erase(0, spacePos + 1);
+      }
+
+      std::string testLine = currentLine.empty() ? word : currentLine + " " + word;
+
+      if (getTextWidth(fontId, testLine.c_str(), style) <= maxWidth) {
+        currentLine = testLine;
+      } else if (!currentLine.empty()) {
+        lines.push_back(currentLine);
+        currentLine.clear();
+        // Requeue the word instead of deciding its fate here: the loop top then
+        // applies the last-line ellipsis or the overlong split with the correct
+        // remaining line budget.
+        remaining = remaining.empty() ? word : word + " " + remaining;
+      } else {
+        // Single word wider than the line — a no-space filename or a CJK run,
+        // which has no space boundaries at all. Hard-split at the widest UTF-8
+        // prefix that fits (never below one codepoint, so the loop advances) and
+        // requeue the rest to keep wrapping.
+        size_t fit = 0;
+        while (fit < word.size()) {
+          size_t next = fit + 1;
+          while (next < word.size() && (static_cast<unsigned char>(word[next]) & 0xC0) == 0x80) next++;
+          if (fit > 0 && getTextWidth(fontId, word.substr(0, next).c_str(), style) > maxWidth) break;
+          fit = next;
+        }
+        lines.push_back(word.substr(0, fit));
+        const std::string rest = word.substr(fit);
+        if (!rest.empty()) remaining = remaining.empty() ? rest : rest + " " + remaining;
+      }
+    }
+
+    if (!currentLine.empty() && static_cast<int>(lines.size()) < maxLines) {
+      lines.push_back(currentLine);
+    }
+    if (!nl) break;
+    para = nl + 1;
   }
 
   return lines;
@@ -2558,6 +2610,7 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
   const auto& font = fontIt->second;
   std::string visual;
   const Utf8TextScan scan = utf8ScanText(text);
+  if (scan.controls) text = dropControls(text, visual);
   if (scan.tokenPlanes) text = replaceTokenPlanes(text, visual);
   const VisualText visualText =
       scan.complexScript ? resolveComplexText(text, visual, &font, style) : VisualText{text, false};

@@ -76,6 +76,9 @@ class SdCardFontSystem {
   void refreshRegistry();
 
  private:
+  // The saved UI font family to apply: SETTINGS.uiFontFamilyName, or "" where the look is CrossFade's alone
+  // (UITheme::crossFadeLookOnly(): the built-in faces, whatever an earlier build saved; the setting is kept).
+  static const char* savedUiFamily();
   bool loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer);
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void clearCpfontUiFallbacks(GfxRenderer& renderer);

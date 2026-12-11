@@ -19,6 +19,8 @@ class I18n {
   const char* get(StrId id) const;
 
   Language getLanguage() const { return _language; }
+  // The language is written right to left (its _bcp47 tag, gen_i18n.py).
+  bool isRtl() const { return isRtlLanguage(_language); }
   void setLanguage(Language lang);
   const char* getLanguageName(Language lang) const;
   static Language languageFromCode(const char* code);

@@ -1,3 +1,4 @@
+#include <esp_heap_caps.h>
 #include "JpegToBmpConverter.h"
 
 #include <HalDisplay.h>
@@ -239,11 +240,20 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
-                                                     int targetHeight, bool oneBit, bool crop,
-                                                     bool originalThresholds) {
+                                                     int targetHeight, bool oneBit, bool crop, bool originalThresholds,
+                                                     bool scaledDecode) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
-  if (ESP.getFreeHeap() < MIN_FREE_HEAP) {
+#ifdef BOARD_HAS_PSRAM
+  // With PSRAM the decoder object (about 21 KB) and the row buffers are taken from it, so the internal heap only
+  // needs a small reserve. Without this, every cover failed while LE Audio earbuds were streaming (they leave
+  // 28 to 50 KB of internal RAM free; the rule below asks for 53 KB).
+  const bool psramRoom = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= 256 * 1024 &&
+                         heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 12 * 1024;
+#else
+  const bool psramRoom = false;
+#endif
+  if (!psramRoom && ESP.getFreeHeap() < MIN_FREE_HEAP) {
     LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", ESP.getFreeHeap(), MIN_FREE_HEAP);
     return false;
   }
@@ -269,8 +279,22 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
   const bool progressiveDecode = (jpeg->getJPEGType() == JPEG_MODE_PROGRESSIVE);
   // JPEGDEC forces progressive streams to JPEG_SCALE_EIGHTH in DecodeJPEG,
   // so callback coordinates and MCU buffering must use the reduced decode grid.
-  const int decodedSrcWidth = progressiveDecode ? ((srcWidth + 7) >> 3) : srcWidth;
-  const int decodedSrcHeight = progressiveDecode ? ((srcHeight + 7) >> 3) : srcHeight;
+  // scaledDecode (baseline only): the smallest JPEGDEC scale whose picture still covers the target, and at least the
+  // one that brings it under the size limit below.
+  int scaleShift = 0;
+  if (scaledDecode && !progressiveDecode && srcWidth > 0 && srcHeight > 0) {
+    const auto scaled = [](const int v, const int shift) { return (v + (1 << shift) - 1) >> shift; };
+    while (scaleShift < 3 && (scaled(srcWidth, scaleShift) > 2048 || scaled(srcHeight, scaleShift) > 3072))
+      scaleShift++;
+    while (scaleShift < 3 && targetWidth > 0 && targetHeight > 0 && scaled(srcWidth, scaleShift + 1) >= targetWidth &&
+           scaled(srcHeight, scaleShift + 1) >= targetHeight) {
+      scaleShift++;
+    }
+  }
+  const int decodedSrcWidth =
+      progressiveDecode ? ((srcWidth + 7) >> 3) : ((srcWidth + (1 << scaleShift) - 1) >> scaleShift);
+  const int decodedSrcHeight =
+      progressiveDecode ? ((srcHeight + 7) >> 3) : ((srcHeight + (1 << scaleShift) - 1) >> scaleShift);
 
   LOG_DBG("JPG", "JPEG dimensions: %dx%d", srcWidth, srcHeight);
   if (progressiveDecode) {
@@ -280,7 +304,11 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
   constexpr int MAX_IMAGE_WIDTH = 2048;
   constexpr int MAX_IMAGE_HEIGHT = 3072;
 
-  if (srcWidth <= 0 || srcHeight <= 0 || srcWidth > MAX_IMAGE_WIDTH || srcHeight > MAX_IMAGE_HEIGHT) {
+  // The limit is on the grid decoded: a baseline picture at full size (scaleShift 0) or reduced, a progressive one
+  // always at 1/8 (6p: a 3000 x 3000 progressive podcast cover decodes as 375 x 375 and was refused for its size).
+  if (srcWidth <= 0 || srcHeight <= 0 ||
+      ((srcWidth > MAX_IMAGE_WIDTH || srcHeight > MAX_IMAGE_HEIGHT) && scaleShift == 0 && !progressiveDecode) ||
+      decodedSrcWidth > MAX_IMAGE_WIDTH || decodedSrcHeight > MAX_IMAGE_HEIGHT) {
     LOG_DBG("JPG", "Image too large or invalid (%dx%d), max supported: %dx%d", srcWidth, srcHeight, MAX_IMAGE_WIDTH,
             MAX_IMAGE_HEIGHT);
     return false;
@@ -346,7 +374,10 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
   jpeg->setPixelType(EIGHT_BIT_GRAYSCALE);
   jpeg->setUserPointer(&ctx);
 
-  rc = jpeg->decode(0, 0, 0);
+  // The decoder's own names for the scales: their values are its business (the simulator's stand-in once had others,
+  // and every scaled picture there came out as a header with no rows).
+  static constexpr int kScaleOption[4] = {0, JPEG_SCALE_HALF, JPEG_SCALE_QUARTER, JPEG_SCALE_EIGHTH};
+  rc = jpeg->decode(0, 0, kScaleOption[scaleShift]);
 
   if (rc == 1 && ctx.smoothUpscale && !ctx.error) {
     finishSmoothUpscale(&ctx);
@@ -354,6 +385,12 @@ bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& b
 
   if (rc != 1 || ctx.error) {
     LOG_ERR("JPG", "JPEG decode failed (rc=%d, err=%d)", rc, jpeg->getLastError());
+    return false;
+  }
+  // A decode that ends without every row is a failure, not a picture: the BMP's header promises outHeight rows.
+  if (ctx.output.getRowsWritten() != outHeight) {
+    LOG_ERR("JPG", "JPEG decode gave %d of %d rows (decode grid %dx%d, scale 1/%d)", ctx.output.getRowsWritten(),
+            outHeight, scaleSrcWidth, scaleSrcHeight, 1 << scaleShift);
     return false;
   }
 
@@ -373,4 +410,9 @@ bool JpegToBmpConverter::jpegFileToBmpStream(HalFile& jpegFile, Print& bmpOut, b
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                          int targetMaxHeight) {
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
+}
+
+bool JpegToBmpConverter::jpegFileTo1BitBmpStreamScaled(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+                                                       int targetMaxHeight) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, true);
 }

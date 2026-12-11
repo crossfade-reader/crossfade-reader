@@ -24,6 +24,7 @@
 #include <base64.h>
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
+#include <esp_random.h>
 #include <fcntl.h>
 #include <lwip/sockets.h>
 #include <unistd.h>
@@ -44,6 +45,7 @@
 #include "ProtectedPaths.h"
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
+#include "SetupFiles.h"
 #include "WebDAVHandler.h"
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
@@ -51,10 +53,13 @@
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
+#include "html/LockPageHtml.generated.h"
+#include "html/SetupPageHtml.generated.h"
 #include "html/PluginsPageHtml.generated.h"
 #include "html/RunnerPageHtml.generated.h"
 #include "html/SettingsPageHtml.generated.h"
-#include "html/assets/crosspoint_iconSvg.generated.h"
+#include "html/assets/HankenGrotesk_LatinTtf.generated.h"
+#include "html/assets/crossfade_iconSvg.generated.h"
 #include "html/assets/iconsSvg.generated.h"
 #include "html/assets/webCss.generated.h"
 #include "html/js/epub_optimizerJs.generated.h"
@@ -67,6 +72,11 @@
 #include "util/PluginLocations.h"
 #include "util/TaskWatchdog.h"
 #include "util/UrlUtils.h"
+
+#if CROSSFADE_AUDIO
+#include "audio/PodcastLibrary.h"
+#include "crossfade/about/CfVersion.h"
+#endif
 
 static void sendStaticContent(WebServer* server, const char* data, size_t len, const char* etag,
                               const char* contentType);
@@ -231,6 +241,89 @@ class ChunkedReply final : public Print {
   size_t used_ = 0;
 };
 
+// The four destinations of the transfer pages are folders of the card. An upload into one of them (or below it)
+// makes the folder when it is missing, so a new card works without setting anything up first.
+constexpr const char* DESTINATION_ROOTS[] = {"/books", "/music", "/audiobooks", "/podcasts"};
+
+void ensureDestinationFolder(const String& path) {
+  for (const char* root : DESTINATION_ROOTS) {
+    const size_t len = strlen(root);
+    if (strncasecmp(path.c_str(), root, len) == 0 && (path.length() == len || path[len] == '/')) {
+      if (!Storage.exists(path.c_str())) Storage.ensureDirectoryExists(path.c_str());
+      return;
+    }
+  }
+}
+
+// The Set-up page edits these files itself, so it works with them as text. The generic file routes still refuse them
+// (ProtectedPaths.h): nothing here reads one back to the browser except names.
+constexpr const char* FEEDS_PATH = "/podcasts/feeds.txt";
+constexpr const char* CALENDARS_PATH = "/data/calendars.txt";
+constexpr const char* KEY_PATH = "/cosmos/freeastro-key.txt";
+constexpr size_t SETUP_FILE_CAP = 32 * 1024;
+
+bool readSetupText(const char* path, std::string& out) {
+  out.clear();
+  if (!Storage.exists(path)) return true;
+  {
+    HalFile f = Storage.open(path);
+    if (!f) return false;
+    const bool empty = f.fileSize() == 0;
+    f.close();
+    if (empty) return true;
+  }
+  return Storage.readFileToString("WEB", path, SETUP_FILE_CAP, out);
+}
+
+// Written beside the file, then renamed over it, so a card pulled mid-write leaves the old file.
+bool writeSetupText(const char* path, const std::string& text) {
+  const std::string p = path;
+  const size_t slash = p.rfind('/');
+  if (slash != std::string::npos && slash > 0) Storage.ensureDirectoryExists(p.substr(0, slash).c_str());
+  const std::string tmp = p + ".tmp";
+  HalFile f;
+  if (!Storage.openFileForWrite("WEB", tmp, f)) return false;
+  const size_t written = text.empty() ? 0 : f.write(text.data(), text.size());
+  f.close();
+  if (written != text.size()) {
+    Storage.remove(tmp.c_str());
+    return false;
+  }
+  if (Storage.exists(path) && !Storage.remove(path)) {
+    Storage.remove(tmp.c_str());
+    return false;
+  }
+  return Storage.rename(tmp.c_str(), path);
+}
+
+#if CROSSFADE_AUDIO
+// Show titles by feed address, from the show folders an update made.
+std::vector<std::pair<std::string, std::string>> showTitles() {
+  std::vector<std::pair<std::string, std::string>> out;
+  HalFile dir = Storage.open("/podcasts");
+  if (!dir || !dir.isDirectory()) return out;
+  std::unique_ptr<audio::podcast::ShowRecord> rec(new (std::nothrow) audio::podcast::ShowRecord());
+  if (!rec) return out;
+  char name[300];
+  for (HalFile e = dir.openNextFile(); e; e = dir.openNextFile()) {
+    const bool isDir = e.isDirectory();
+    e.getName(name, sizeof(name));
+    e.close();
+    if (!isDir) continue;
+    const std::string showPath = std::string("/podcasts/") + name + "/show.bin";
+    HalFile f = Storage.open(showPath.c_str());
+    if (!f) continue;
+    const int n = f.read(rec.get(), sizeof(*rec));
+    f.close();
+    if (n != static_cast<int>(sizeof(*rec)) || rec->magic != audio::podcast::ShowRecord{}.magic) continue;
+    rec->feedUrl[sizeof(rec->feedUrl) - 1] = '\0';
+    rec->title[sizeof(rec->title) - 1] = '\0';
+    out.emplace_back(rec->feedUrl, rec->title);
+  }
+  return out;
+}
+#endif
+
 // True if key is one of the comma-separated names in list.
 bool listContainsKey(const String& list, const char* key) {
   const size_t keyLen = strlen(key);
@@ -268,7 +361,8 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
   }
   bool canUpload(WebServer&, const String& uri) override {
     const Route* route = find(HTTP_POST, uri);
-    return route && route->upload;
+    // The body is written to the card while it is parsed, before the middleware can refuse the request.
+    return route && route->upload && owner_.authorized();
   }
   bool handle(WebServer&, const HTTPMethod method, const String& uri) override {
     const Route* route = find(method, uri);
@@ -294,7 +388,22 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
     using S = CrossPointWebServer;
     static constexpr Route ROUTES[] = {
         {"/", HTTP_GET, [](S& s) { s.handleRoot(); }, nullptr},
+        // One page for the card's folders: the four destinations start in their own folder, /files in the root.
         {"/files", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/books", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/music", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/audiobooks", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/podcasts", HTTP_GET, [](S& s) { s.handleFileList(); }, nullptr},
+        {"/setup", HTTP_GET, [](S& s) { s.handleSetupPage(); }, nullptr},
+        {"/lock", HTTP_GET, [](S& s) { s.handleLockPage(); }, nullptr},
+        {"/api/unlock", HTTP_POST, [](S& s) { s.handleUnlock(); }, nullptr},
+        {"/api/overview", HTTP_GET, [](S& s) { s.handleOverview(); }, nullptr},
+        {"/api/setup", HTTP_GET, [](S& s) { s.handleGetSetup(); }, nullptr},
+        {"/api/setup/feeds", HTTP_POST, [](S& s) { s.handlePostFeed(); }, nullptr},
+        {"/api/setup/feeds/delete", HTTP_POST, [](S& s) { s.handleDeleteFeed(); }, nullptr},
+        {"/api/setup/calendars", HTTP_POST, [](S& s) { s.handlePostCalendar(); }, nullptr},
+        {"/api/setup/calendars/delete", HTTP_POST, [](S& s) { s.handleDeleteCalendar(); }, nullptr},
+        {"/api/setup/key", HTTP_POST, [](S& s) { s.handlePostKey(); }, nullptr},
         {"/js/jszip.min.js", HTTP_GET, [](S& s) { s.handleJszip(); }, nullptr},
         {"/js/epub-optimizer.js", HTTP_GET,
          [](S& s) {
@@ -313,10 +422,16 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
         {"/assets/icons.svg", HTTP_GET,
          [](S& s) { sendStaticContent(s.server.get(), iconsSvg, sizeof(iconsSvg), iconsSvgETag, "image/svg+xml"); },
          nullptr},
-        {"/assets/crosspoint-icon.svg", HTTP_GET,
+        {"/assets/crossfade-icon.svg", HTTP_GET,
          [](S& s) {
-           sendStaticContent(s.server.get(), crosspoint_iconSvg, sizeof(crosspoint_iconSvg), crosspoint_iconSvgETag,
+           sendStaticContent(s.server.get(), crossfade_iconSvg, sizeof(crossfade_iconSvg), crossfade_iconSvgETag,
                              "image/svg+xml");
+         },
+         nullptr},
+        {"/assets/HankenGrotesk-Latin.ttf", HTTP_GET,
+         [](S& s) {
+           sendStaticContent(s.server.get(), HankenGrotesk_LatinTtf, sizeof(HankenGrotesk_LatinTtf),
+                             HankenGrotesk_LatinTtfETag, "font/ttf");
          },
          nullptr},
 
@@ -370,7 +485,7 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
   CrossPointWebServer& owner_;
 };
 
-void CrossPointWebServer::begin(GfxRenderer& renderer) {
+void CrossPointWebServer::begin(GfxRenderer& renderer, const bool lockWithCode) {
   if (running) {
     LOG_DBG("WEB", "Web server already running");
     return;
@@ -438,6 +553,41 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
     });
   }
 
+  // The lock code: a new one for every start of the server.
+  if (lockWithCode) {
+    gate.begin([]() -> uint32_t { return esp_random(); });  // the hardware random source (Wi-Fi is on)
+    LOG_INF("WEB", "Transfer lock on");  // the code itself is never logged
+    server->addMiddleware([this](WebServer& s, Middleware::Callback next) {
+      if (isOpenRoute(static_cast<HTTPMethod>(s.method()), s.uri()) || authorized()) return next();
+      // A page goes to the code page; an API call, upload or WebDAV request gets 401. Only a client that already
+      // sends credentials, or speaks WebDAV, is asked for a Basic password: a browser must not show its own dialog.
+      const HTTPMethod m = s.method();
+      const bool api = s.uri().startsWith("/api/") || s.uri().startsWith("/download");
+      if (m == HTTP_GET && !api) {
+        String target = "/lock?next=";
+        for (const char* p = s.uri().c_str(); *p; p++) {
+          const unsigned char c = static_cast<unsigned char>(*p);
+          if (isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.') {
+            target += static_cast<char>(c);
+          } else {
+            char hex[4];
+            snprintf(hex, sizeof(hex), "%%%02X", c);
+            target += hex;
+          }
+        }
+        s.sendHeader("Location", target, true);
+        s.send(302, "text/plain", "");
+        return true;
+      }
+      const bool davMethod = m != HTTP_GET && m != HTTP_POST && m != HTTP_HEAD;
+      if (davMethod || s.hasHeader("Authorization")) s.sendHeader("WWW-Authenticate", "Basic realm=\"CrossFade\"");
+      s.send(401, "application/json", "{\"error\":\"locked\"}");
+      return true;
+    });
+  } else {
+    gate.disable();
+  }
+
   // Setup routes
   LOG_DBG("WEB", "Setting up routes...");
   server->addHandler(new RouteHandler(*this));  // Deleted with the WebServer (stop() resets it)
@@ -447,21 +597,19 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
   // Collect WebDAV headers and register handler
   // If-None-Match is collected so static pages and plugin files can answer conditional GETs with 304,
   // and Host for the captive-portal check
-  const char* collectedHeaders[] = {"Depth",      "Destination", "Overwrite",     "If",
-                                    "Lock-Token", "Timeout",     "If-None-Match", "Host"};
-  server->collectHeaders(collectedHeaders, 8);
-  server->addHandler(new WebDAVHandler());  // Note: WebDAVHandler will be deleted by WebServer when server is stopped
+  // Cookie and Authorization are read for the transfer lock.
+  const char* collectedHeaders[] = {"Depth",   "Destination",   "Overwrite", "If",     "Lock-Token",
+                                    "Timeout", "If-None-Match", "Host",      "Cookie", "Authorization"};
+  server->collectHeaders(collectedHeaders, 10);
+  server->addHandler(new WebDAVHandler([this](WebServer&) { return authorized(); }));  // Note: WebDAVHandler will be deleted by WebServer when server is stopped
   LOG_DBG("WEB", "WebDAV handler initialized");
 
   server->begin();
 
   // Start WebSocket server for fast binary uploads
   LOG_DBG("WEB", "Starting WebSocket server on port %d...", wsPort);
-  wsServer.reset(new WebSocketsServer(wsPort));
-  std::fill(std::begin(wsLastActivity), std::end(wsLastActivity), 0);
+  startWsServer();
   wsInstance = const_cast<CrossPointWebServer*>(this);
-  wsServer->begin();
-  wsServer->onEvent(wsEventCallback);
   LOG_DBG("WEB", "WebSocket server started");
 
   openDiscoverySocket();
@@ -482,6 +630,39 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
   LOG_DBG("WEB", "[MEM] Free heap after server.begin(): %d bytes", ESP.getFreeHeap());
 }
 
+// The WebSocket upload port. A locked server only accepts a handshake that carries the session cookie (browsers send
+// cookies to any port of the host).
+void CrossPointWebServer::startWsServer() {
+  auto* ws = new (std::nothrow) WebSocketsServer(wsPort);
+  if (!ws) return;
+  wsServer.reset(ws);
+  std::fill(std::begin(wsLastActivity), std::end(wsLastActivity), 0);
+  if (gate.enabled()) {
+    static const char* kMandatory[] = {"Cookie"};
+    wsServer->onValidateHttpHeader([this](String, String value) { return gate.sessionValid(value.c_str()); },
+                                   kMandatory, 1);
+  }
+  wsServer->begin();
+  wsServer->onEvent(wsEventCallback);
+}
+
+bool CrossPointWebServer::authorized() {
+  if (!gate.enabled()) return true;
+  if (!server) return false;
+  if (gate.sessionValid(server->header("Cookie").c_str())) return true;
+  const String auth = server->header("Authorization");
+  return auth.length() > 0 && gate.basicValid(auth.c_str(), millis());
+}
+
+// What a browser needs before it has a session: the code page, the call that checks a code, and the page's own look.
+bool CrossPointWebServer::isOpenRoute(const HTTPMethod method, const String& uri) {
+  if (method == HTTP_GET) {
+    return uri == "/lock" || uri == "/assets/web.css" || uri == "/assets/icons.svg" ||
+           uri == "/assets/crossfade-icon.svg" || uri == "/assets/HankenGrotesk-Latin.ttf";
+  }
+  return method == HTTP_POST && uri == "/api/unlock";
+}
+
 void CrossPointWebServer::suspendTransferServices() {
   // Leave the WebSocket server alone mid-upload; killing it would abort the
   // transfer. The fetch just stalls that upload until it completes.
@@ -497,15 +678,8 @@ void CrossPointWebServer::suspendTransferServices() {
 void CrossPointWebServer::resumeTransferServices() {
   if (!running) return;
   if (!wsServer) {
-    auto* ws = new (std::nothrow) WebSocketsServer(wsPort);
-    if (ws) {
-      wsServer.reset(ws);
-      std::fill(std::begin(wsLastActivity), std::end(wsLastActivity), 0);
-      wsServer->begin();
-      wsServer->onEvent(wsEventCallback);
-    } else {
-      LOG_ERR("WEB", "OOM: WebSocket server restart");
-    }
+    startWsServer();
+    if (!wsServer) LOG_ERR("WEB", "OOM: WebSocket server restart");
   }
   openDiscoverySocket();
   LOG_DBG("WEB", "Transfer services resumed, heap %u, max block %u", (unsigned)ESP.getFreeHeap(),
@@ -678,6 +852,9 @@ static void sendStaticContent(WebServer* server, const char* data, size_t len, c
     // stays current on every navigation without an extra request.
     server->sendHeader("Set-Cookie", SETTINGS.pluginsEnabled ? "cpPlugins=1; Path=/; SameSite=Strict"
                                                              : "cpPlugins=0; Path=/; SameSite=Strict");
+    // Read by the pages to set dir="rtl" for Hebrew and Arabic.
+    server->sendHeader("Set-Cookie", I18N.isRtl() ? "cfDir=rtl; Path=/; SameSite=Strict"
+                                                  : "cfDir=ltr; Path=/; SameSite=Strict");
   }
   // Content is baked into flash at build time, so the ETag is stable for the
   // lifetime of a firmware image. Honor If-None-Match with a 304 so browsers
@@ -724,7 +901,14 @@ void CrossPointWebServer::handleStatus() const {
   const String ipAddr = apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
 
   JsonDocument doc;
+#if CROSSFADE_AUDIO
+  // The firmware's own number (CrossFade's, "1.0.0"); CrossPoint's, its base, beside it for whatever asks for that.
+  // Plug-in compatibility goes by firmwareFamily, pluginApi and pluginCapabilities, never by the version.
+  doc["version"] = cf::about::crossfadeVersion();
+  doc["crosspointVersion"] = cf::about::crosspointVersion();
+#else
   doc["version"] = CROSSPOINT_VERSION;
+#endif
   doc["firmwareFamily"] = firmwareidentity::FAMILY;
   doc["pluginApi"] = firmwareidentity::PLUGIN_API_VERSION;
   doc["pluginCapabilities"] = firmwareidentity::PLUGIN_CAPABILITIES;
@@ -816,6 +1000,13 @@ void CrossPointWebServer::scanFiles(const char* path, const std::function<void(F
     }
 
     if (!shouldHide) {
+      String itemPath = path;
+      if (!itemPath.endsWith("/")) itemPath += "/";
+      itemPath += fileName;
+      shouldHide = protectedpaths::isSensitivePath(itemPath.c_str());
+    }
+
+    if (!shouldHide) {
       FileInfo info;
       info.name = fileName;
       info.isDirectory = file.isDirectory();
@@ -878,6 +1069,195 @@ void CrossPointWebServer::handleFileListData() const {
   LOG_DBG("WEB", "Served file listing page for path: %s", currentPath.c_str());
 }
 
+void CrossPointWebServer::handleLockPage() const {
+  sendStaticContent(server.get(), LockPageHtml, sizeof(LockPageHtml), LockPageHtmlETag, "text/html");
+}
+
+// POST /api/unlock {"code":"123456"}: a right code sets the session cookie. Too many wrong codes in a row make the
+// reader refuse every try for a while (429), the right code included.
+void CrossPointWebServer::handleUnlock() {
+  if (!gate.enabled()) {
+    server->send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  const char* code = body["code"] | "";
+  char token[weblock::TOKEN_LEN + 1];
+  uint32_t retryAfter = 0;
+  switch (gate.tryCode(code, millis(), token, retryAfter)) {
+    case weblock::Gate::Attempt::Accepted: {
+      char cookie[96];
+      weblock::Gate::cookieFor(token, cookie, sizeof(cookie));
+      server->sendHeader("Set-Cookie", cookie);
+      server->send(200, "application/json", "{\"ok\":true}");
+      break;
+    }
+    case weblock::Gate::Attempt::Wrong:
+      server->send(403, "application/json", "{\"error\":\"wrong\"}");
+      break;
+    case weblock::Gate::Attempt::Locked: {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "{\"error\":\"locked\",\"retryAfter\":%u}", static_cast<unsigned>(retryAfter));
+      server->sendHeader("Retry-After", String(retryAfter));
+      server->send(429, "application/json", msg);
+      break;
+    }
+  }
+}
+
+// GET /api/overview: what the home page shows besides the status: the card's space and a count for each destination.
+void CrossPointWebServer::handleOverview() const {
+  JsonDocument doc;
+  const auto count = [this](const char* path, uint32_t& files, uint32_t& folders) {
+    files = 0;
+    folders = 0;
+    scanFiles(path, [&files, &folders](const FileInfo& info) {
+      if (info.isDirectory) {
+        folders++;
+      } else {
+        files++;
+      }
+    });
+  };
+  uint32_t files = 0, folders = 0;
+  count("/books", files, folders);
+  doc["books"] = files + folders;
+  count("/music", files, folders);
+  doc["musicAlbums"] = folders;
+  doc["musicTracks"] = files;
+  count("/audiobooks", files, folders);
+  doc["audiobooks"] = files + folders;
+  count("/podcasts", files, folders);
+  doc["podcasts"] = folders;
+  doc["fonts"] = sdFontSystem.registry().getFamilies().size();
+  const uint64_t total = Storage.sdTotalBytes();
+  uint64_t used = 0;
+  if (total > 0 && Storage.sdUsedBytes(used)) {
+    JsonObject storage = doc["storage"].to<JsonObject>();
+    storage["total"] = total;
+    storage["used"] = used;
+  }
+  sendJson(doc);
+}
+
+void CrossPointWebServer::handleSetupPage() const {
+  sendStaticContent(server.get(), SetupPageHtml, sizeof(SetupPageHtml), SetupPageHtmlETag, "text/html");
+}
+
+// The Set-up page's whole state: names and ids only. A feed or calendar address, and the key, are never sent.
+void CrossPointWebServer::sendSetupState() const {
+  JsonDocument doc;
+  std::string text;
+  if (!readSetupText(FEEDS_PATH, text)) {
+    server->send(500, "application/json", "{\"error\":\"Could not read the feeds\"}");
+    return;
+  }
+#if CROSSFADE_AUDIO
+  const auto titles = showTitles();
+  const auto titleFor = [&titles](const std::string& url) {
+    for (const auto& t : titles) {
+      if (t.first == url) return t.second;
+    }
+    return std::string();
+  };
+#else
+  const auto titleFor = [](const std::string&) { return std::string(); };
+#endif
+  JsonArray feeds = doc["feeds"].to<JsonArray>();
+  for (const auto& e : setupfiles::listFeeds(text, titleFor)) {
+    JsonObject o = feeds.add<JsonObject>();
+    o["id"] = e.id;
+    o["name"] = e.name;
+  }
+  if (!readSetupText(CALENDARS_PATH, text)) {
+    server->send(500, "application/json", "{\"error\":\"Could not read the calendars\"}");
+    return;
+  }
+  JsonArray calendars = doc["calendars"].to<JsonArray>();
+  for (const auto& e : setupfiles::listCalendars(text)) {
+    JsonObject o = calendars.add<JsonObject>();
+    o["id"] = e.id;
+    o["name"] = e.name;
+  }
+  bool keySaved = false;
+  if (Storage.exists(KEY_PATH)) {
+    HalFile f = Storage.open(KEY_PATH);
+    keySaved = f && f.fileSize() > 0;
+  }
+  doc["keySaved"] = keySaved;
+  sendJson(doc);
+}
+
+void CrossPointWebServer::handleGetSetup() const { sendSetupState(); }
+
+namespace {
+void sendSetupError(WebServer& server, const char* message) {
+  JsonDocument doc;
+  doc["error"] = message;
+  String out;
+  serializeJson(doc, out);
+  server.send(400, "application/json", out);
+}
+}  // namespace
+
+void CrossPointWebServer::handlePostFeed() {
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  std::string text;
+  if (!readSetupText(FEEDS_PATH, text)) return sendSetupError(*server, "Could not read the feeds");
+  const char* reason = setupfiles::addFeed(text, body["url"] | "");
+  if (reason[0]) return sendSetupError(*server, reason);
+  if (!writeSetupText(FEEDS_PATH, text)) return sendSetupError(*server, "Could not write to the card");
+  LOG_INF("WEB", "Set-up: feed added");  // the address is never logged
+  sendSetupState();
+}
+
+void CrossPointWebServer::handleDeleteFeed() {
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  std::string text;
+  if (!readSetupText(FEEDS_PATH, text)) return sendSetupError(*server, "Could not read the feeds");
+  if (!setupfiles::removeFeed(text, body["id"].as<uint32_t>())) return sendSetupError(*server, "Not found");
+  if (!writeSetupText(FEEDS_PATH, text)) return sendSetupError(*server, "Could not write to the card");
+  sendSetupState();
+}
+
+void CrossPointWebServer::handlePostCalendar() {
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  std::string text;
+  if (!readSetupText(CALENDARS_PATH, text)) return sendSetupError(*server, "Could not read the calendars");
+  const char* reason = setupfiles::addCalendar(text, body["name"] | "", body["url"] | "");
+  if (reason[0]) return sendSetupError(*server, reason);
+  if (!writeSetupText(CALENDARS_PATH, text)) return sendSetupError(*server, "Could not write to the card");
+  LOG_INF("WEB", "Set-up: calendar added");
+  sendSetupState();
+}
+
+void CrossPointWebServer::handleDeleteCalendar() {
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  std::string text;
+  if (!readSetupText(CALENDARS_PATH, text)) return sendSetupError(*server, "Could not read the calendars");
+  if (!setupfiles::removeCalendar(text, body["id"].as<uint32_t>())) return sendSetupError(*server, "Not found");
+  if (!writeSetupText(CALENDARS_PATH, text)) return sendSetupError(*server, "Could not write to the card");
+  sendSetupState();
+}
+
+// Write-only: the key replaces the saved one and is not logged or sent back.
+void CrossPointWebServer::handlePostKey() {
+  JsonDocument body;
+  if (!readJsonBody(body)) return;
+  std::string key;
+  if (!setupfiles::cleanKey(body["key"] | "", key)) return sendSetupError(*server, "That is not a key");
+  key += '\n';
+  const bool ok = writeSetupText(KEY_PATH, key);
+  std::fill(key.begin(), key.end(), '\0');
+  if (!ok) return sendSetupError(*server, "Could not write to the card");
+  server->send(200, "application/json", "{\"ok\":true}");
+}
+
 void CrossPointWebServer::streamFileToClient(HalFile& file) const {
   NetworkClient client = server->client();
   static constexpr size_t CHUNK_SIZE = 4096;
@@ -920,7 +1300,8 @@ void CrossPointWebServer::handleDownload() const {
   }
 
   const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
-  if (itemName.startsWith(".") || protectedpaths::isSensitivePath(itemPath.c_str())) {
+  // A file in a hidden folder is hidden too (/.crosspoint/...).
+  if (protectedpaths::hasHiddenComponent(itemPath.c_str()) || protectedpaths::isSensitivePath(itemPath.c_str())) {
     server->send(403, "text/plain", "Cannot access system files");
     return;
   }
@@ -1052,13 +1433,17 @@ void CrossPointWebServer::handleUpload(UploadState& state) const {
       state.path = "/";
     }
 
+    ensureDestinationFolder(state.path);
     LOG_DBG("WEB", "[UPLOAD] START: %s to path: %s", state.fileName.c_str(), state.path.c_str());
     LOG_DBG("WEB", "[UPLOAD] Free heap: %d bytes", ESP.getFreeHeap());
 
     String filePath = state.path;
     if (!filePath.endsWith("/")) filePath += "/";
     filePath += state.fileName;
-    if (protectedpaths::isSensitivePath(filePath.c_str())) {
+    // A set-up file (feeds.txt, calendars.txt, the API key) may be put on the card while there is none; one that
+    // is there is never replaced from here.
+    if (protectedpaths::isSensitivePath(filePath.c_str()) &&
+        (!protectedpaths::isCreateOnlyPath(filePath.c_str()) || Storage.exists(filePath.c_str()))) {
       state.error = "Cannot write protected items";
       return;
     }
@@ -1249,6 +1634,11 @@ void CrossPointWebServer::handleCreateFolder() const {
   String folderPath = parentPath;
   if (!folderPath.endsWith("/")) folderPath += "/";
   folderPath += folderName;
+  // A folder in a protected file's place would keep the device from writing it.
+  if (protectedpaths::isSensitivePath(folderPath.c_str())) {
+    server->send(403, "text/plain", "Cannot create protected item");
+    return;
+  }
 
   LOG_DBG("WEB", "Creating folder: %s", folderPath.c_str());
 
@@ -1509,7 +1899,7 @@ void CrossPointWebServer::handleDelete() const {
     // Security check: prevent deletion of protected items
     const String itemName = itemPath.substring(itemPath.lastIndexOf('/') + 1);
 
-    // Credential stores are protected. Hidden (dot-named) items can be deleted.
+    // Protected files (ProtectedPaths.h) stay. Hidden (dot-named) items can be deleted.
     if (protectedpaths::isSensitivePath(itemPath.c_str())) {
       failedItems += itemPath + " (protected file); ";
       allSuccess = false;
@@ -3109,6 +3499,7 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
           }
           wsUploadSize = sizeToken.toInt();
           wsUploadPath = normalizeWebPath(msg.substring(secondColon + 1));
+          ensureDestinationFolder(wsUploadPath);
           wsUploadReceived = 0;
           wsLastProgressSent = 0;
           wsUploadStartTime = millis();
@@ -3116,7 +3507,9 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
           String filePath = wsUploadPath;
           if (!filePath.endsWith("/")) filePath += "/";
           filePath += wsUploadFileName;
-          if (protectedpaths::isSensitivePath(filePath.c_str())) {
+          // A set-up file may be created while there is none (handleUpload).
+          if (protectedpaths::isSensitivePath(filePath.c_str()) &&
+              (!protectedpaths::isCreateOnlyPath(filePath.c_str()) || Storage.exists(filePath.c_str()))) {
             wsServer->sendTXT(num, "ERROR:Cannot write protected items");
             return;
           }

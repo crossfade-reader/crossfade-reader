@@ -5,10 +5,15 @@
 #include <algorithm>
 
 #include "MappedInputManager.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/UiAppHost.h"
+#include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 
 // Shared slider-dialog popup, drawn over the current screen (no clear) via
 // fui::optionDialog with the same chrome OptionPopup uses: title caption, a
@@ -35,11 +40,84 @@ struct UiSliderDialogSpec {
   // Step hints for button boards (small step, large step); skipped on touch.
   const char* hintLine1 = nullptr;
   const char* hintLine2 = nullptr;
+  // The CrossFade value sheet's filled button ("Go", "Done"); Confirm when unset.
+  const char* okLabel = nullptr;
 };
+
+#if CROSSFADE_AUDIO
+// The CrossFade look: a value sheet over the page (the in-book sheet's frame): the title, the value large, a level
+// bar with its ends' labels, then - and + and the filled button. A tap above the sheet cancels (the activity's
+// unrouted release, as for the dialog).
+inline void buildCfValueSheet(UiAppHost::UiScreen& screen, const UiSliderDialogSpec& spec) {
+  namespace fui = freeink::ui;
+  using namespace cf;
+  extern GfxRenderer renderer;  // main.cpp's (the activities' own)
+  const GfxRenderer& r = renderer;
+  const Face titleFace = face::rowLabel();
+  const Face valueFace = face::pageTitle();
+  const Face endFace = face::note();
+  constexpr int kBarH = 16;
+  const int kButton = std::max(48, lineBox(face::bodyStrong()) + 18);
+  constexpr int kFoot = 22;
+  const int valueTop = ui::kSheetTitleTop + lineBox(titleFace) + 14;
+  const int barTop = valueTop + lineBox(valueFace) + 14;
+  const int endsTop = barTop + kBarH + 6;
+  const int buttonsTop = endsTop + lineBox(endFace) + 16;
+  const int sheetH = buttonsTop + kButton + kFoot;
+  const int top = ui::screenH() - sheetH;
+  ui::sheetFrame(r, top);
+  screen.frame().hit(
+      fui::Rect{0, static_cast<int16_t>(top), static_cast<int16_t>(ui::screenW()), static_cast<int16_t>(sheetH)},
+      spec.chromeAction, 0, fui::InputTouch);
+  if (spec.title) {
+    ui::textFrom(r, titleFace, ui::kSide, baseline(titleFace, top + ui::kSheetTitleTop), spec.title, kInk,
+                 ui::contentW());
+  }
+  if (spec.readout) {
+    ui::textFrom(r, valueFace, ui::kSide, baseline(valueFace, top + valueTop), spec.readout, kInk, ui::contentW());
+  }
+  // The bar fills from its left end in either direction (as the Light row's).
+  const int max = spec.max > 0 ? spec.max : 1;
+  const int percent = std::max(0, std::min(100, spec.value * 100 / max));
+  const int barY = top + barTop;
+  ui::bar(r, ui::kSide, barY, ui::contentW(), kBarH, percent);
+  // The whole band, a finger's height: a touch a little off the bar still sets it.
+  screen.frame().hit(fui::Rect{static_cast<int16_t>(ui::kSide), static_cast<int16_t>(barY + kBarH / 2 - 22),
+                               static_cast<int16_t>(ui::contentW()), 44},
+                     spec.sliderAction, 0, fui::InputTouch | fui::InputDrag);
+  const int endsBase = baseline(endFace, top + endsTop);
+  if (spec.minLabel) text(r, endFace, ui::kSide, endsBase, spec.minLabel, kGrey);
+  if (spec.maxLabel) textRight(r, endFace, ui::contentRight(), endsBase, spec.maxLabel, kGrey);
+  // - and + at the start, the filled button at the end (mirrored right to left).
+  const int by = top + buttonsTop;
+  const char* signs[2] = {"-", "+"};
+  for (int k = 0; k < 2; ++k) {
+    const int bx = ui::mx(ui::kSide + k * (kButton + 12), kButton);
+    ui::button(r, bx, by, kButton, kButton, signs[k]);
+    screen.frame().hit(fui::Rect{static_cast<int16_t>(bx), static_cast<int16_t>(by), static_cast<int16_t>(kButton),
+                                 static_cast<int16_t>(kButton)},
+                       spec.stepAction, static_cast<int16_t>(k == 0 ? -1 : 1), fui::InputTouch);
+  }
+  const char* okLabel = spec.okLabel ? spec.okLabel : tr(STR_CONFIRM);
+  const int kOkW = std::min(ui::contentW() - 2 * (kButton + 12),
+                            std::max(140, textWidth(r, face::bodyStrong(), okLabel) + 32));
+  const int okX = ui::mx(ui::contentRight() - kOkW, kOkW);
+  ui::button(r, okX, by, kOkW, kButton, okLabel, /*inverted=*/true);
+  screen.frame().hit(fui::Rect{static_cast<int16_t>(okX), static_cast<int16_t>(by), static_cast<int16_t>(kOkW),
+                               static_cast<int16_t>(kButton)},
+                     spec.okAction, 0, fui::InputTouch);
+}
+#endif
 
 inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::GfxRendererTarget& uiTarget,
                                     const MappedInputManager& mappedInput, const UiSliderDialogSpec& spec) {
   namespace fui = freeink::ui;
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    buildCfValueSheet(screen, spec);
+    return;
+  }
+#endif
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto& theme = screen.theme();
 

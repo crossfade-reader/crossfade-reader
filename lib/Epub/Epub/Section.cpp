@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 #include <Serialization.h>
 
 #include <algorithm>
@@ -304,6 +305,17 @@ bool Section::clearCache() const {
   return true;
 }
 
+namespace {
+// 5i: one line when a section build starts and one when it ends, so a device log shows what the build took from
+// internal RAM (the earbud link's). "min" is the lowest free figure since boot.
+void logBuildRam(const char* what, const int spineIndex, const unsigned pages) {
+  const auto ram = psram::internalHeap();
+  LOG_INF("SCT", "Section build %s: spine %d, %u pages, internal free %u largest %u min %u%s", what, spineIndex, pages,
+          static_cast<unsigned>(ram.freeBytes), static_cast<unsigned>(ram.largestBlock),
+          static_cast<unsigned>(ram.minFreeBytes), psram::kRouted ? " (PSRAM first)" : "");
+}
+}  // namespace
+
 bool Section::createSectionFile(const ReaderRenderSpec& spec, const std::function<void()>& popupFn) {
   // One-shot build: start, then lay out the whole section in a single pass.
   if (!startBuild(spec, popupFn)) {
@@ -320,6 +332,9 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
     LOG_ERR("SCT", "startBuild called while a build is already active");
     return false;
   }
+  // 5i: the parser, its text and the pages it lays out come from PSRAM first (here and in buildSomeMore).
+  psram::Scope psramFirst;
+  logBuildRam("start", spineIndex, partial_ ? partialPageCount_ : 0);
   // Reclaim rebuildable font caches before CSS and layout allocations.
   if (auto* fontCache = renderer.getFontCacheManager()) {
     fontCache->releaseSdFontCaches();
@@ -516,6 +531,7 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
     LOG_ERR("SCT", "buildSomeMore with no active build");
     return false;
   }
+  psram::Scope psramFirst;
   // Pace on pages laid out by THIS build, not pageCount: during a rebuild over a partial,
   // pageCount stays pinned at the partial's watermark until the build passes it, which
   // would otherwise turn one "small" chunk into a blocking rebuild of the whole watermark.
@@ -798,6 +814,7 @@ bool Section::finalizeBuild() {
   partial_ = false;
   partialPageCount_ = 0;
   pageCount = builtPageCount_;
+  logBuildRam("end (complete)", spineIndex, pageCount);
   // Drop caches grown beside parser allocations so prewarming can reuse the freed space.
   if (auto* fontCache = renderer.getFontCacheManager()) {
     fontCache->releaseSdFontCaches();
@@ -807,6 +824,7 @@ bool Section::finalizeBuild() {
 
 void Section::suspendBuild() {
   if (!build_) return;
+  psram::Scope psramFirst;
 
   // Only worth persisting if this build produced pages a pre-existing partial doesn't
   // already cover; otherwise keep the older (bigger) partial and just drop the tmp.
@@ -842,6 +860,7 @@ void Section::suspendBuild() {
   buildComplete_ = false;
   pageCount = partial_ ? partialPageCount_ : 0;
   builtPageCount_ = 0;
+  logBuildRam(committed ? "end (suspended, kept)" : "end (suspended)", spineIndex, pageCount);
 }
 
 void Section::abandonBuild() {
@@ -867,6 +886,7 @@ void Section::abandonBuild() {
   partialPageCount_ = 0;
   pageCount = 0;
   builtPageCount_ = 0;
+  logBuildRam("end (abandoned)", spineIndex, 0);
 }
 
 std::unique_ptr<Page> Section::loadPageDuringBuild(const int page) {
@@ -931,6 +951,7 @@ std::unique_ptr<Page> Section::loadPage(const int page) {
   if (page < 0) {
     return nullptr;
   }
+  psram::Scope psramFirst;  // 5i: the page's lines and words
   if (build_ && page < static_cast<int>(build_->lut.size())) {
     return loadPageDuringBuild(page);
   }

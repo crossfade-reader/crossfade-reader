@@ -34,6 +34,8 @@ int TimezonePickerActivity::listCount() const { return static_cast<int>(timezone
 
 const char* TimezonePickerActivity::headerTitle() const { return tr(STR_TIMEZONE); }
 
+bool TimezonePickerActivity::cfRowChosen(const int index) const { return index == timezones::activeIndex(); }
+
 void TimezonePickerActivity::activateIndex(const int index) {
   if (index < 0 || index >= listCount()) return;
   SETTINGS.clockTimezone = static_cast<uint8_t>(index);
@@ -57,5 +59,5 @@ void TimezonePickerActivity::buildScreen(UiScreen& screen) {
   props.labelText = screen.theme().smallText;
   props.labelText.maxLines = 1;
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

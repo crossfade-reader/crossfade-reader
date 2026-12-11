@@ -42,6 +42,11 @@ class UITheme {
                                       EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                                       TextVerticalAlignment verticalAlignment = TextVerticalAlignment::CENTER);
   static bool supportsCoverGrid();
+  // CrossFade builds on a board that runs the CrossFade screens (touch and PSRAM): the look is CrossFade's alone.
+  // The UI Theme and UI Font settings are not offered there (SettingsList.h isHiddenOnDevice), whatever theme an
+  // earlier build saved comes up as CrossFade (reload()), and a saved SD card UI font is not applied
+  // (SdCardFontSystem). The saved values stay in the settings file. False in every other build.
+  static bool crossFadeLookOnly();
   static bool hasCoverGridHome();
   static void drawCoverGridHome(CoverGridHomeUi& home);
   void reload();

@@ -74,6 +74,7 @@ void EpubReaderClippingListActivity::openSelected() {
   if (!clipping) return;
   static constexpr StrId OPTIONS[] = {StrId::STR_OPEN, StrId::STR_GO_TO_PASSAGE};
   const bool anchored = clipping->startOffset != UINT32_MAX && clipping->endOffset != UINT32_MAX;
+  confirmPopup.asActions();
   confirmPopup.show(StrId::STR_CLIPPINGS, OPTIONS, anchored ? 2 : 1, 0, [this](const int index) {
     if (index == 0) {
       readSelected();
@@ -124,6 +125,7 @@ void EpubReaderClippingListActivity::showDeleteConfirmation() {
   if (listCount() == 0 || confirmPopup.isActive()) return;
   confirmingDelete = true;
   const char* options[] = {tr(STR_CANCEL), tr(STR_DELETE)};
+  confirmPopup.asDialog();
   confirmPopup.show(tr(STR_DELETE_CLIPPING_CONFIRM), options, 2, 0, [this](const int index) {
     confirmingDelete = false;
     if (index == 1) deleteSelected();
@@ -202,7 +204,7 @@ void EpubReaderClippingListActivity::buildScreen(UiScreen& screen) {
   props.items = rowItems.data();
   props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
   props.itemsWindowCount = static_cast<uint16_t>(windowCount);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void EpubReaderClippingListActivity::render(RenderLock&& lock) {

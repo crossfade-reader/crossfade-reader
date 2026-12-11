@@ -5,6 +5,7 @@
 #include <atomic>
 
 #include "activities/Activity.h"
+#include "components/CfListPager.h"
 #include "components/UiAppHost.h"
 #include "util/ButtonNavigator.h"
 
@@ -23,12 +24,15 @@ class UiListActivity : public Activity, protected UiAppHost {
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
+  const char* backTitle() const override { return headerTitle(); }
 
  protected:
   // Base-owned row action; subclass-registered actions start at ACTION_USER.
   static constexpr freeink::ui::ActionId ACTION_ROW = 1;
   static constexpr freeink::ui::ActionId ACTION_SWIPE_DELETE = 2;
   static constexpr freeink::ui::ActionId ACTION_USER = 3;
+  // The CrossFade look's page footer ("1 of 3 · Next page ›"); out of the subclasses' range.
+  static constexpr freeink::ui::ActionId ACTION_CF_PAGE = 0x7F01;
 
   UiListActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                  bool wantsTouchLongPress = false);
@@ -83,6 +87,19 @@ class UiListActivity : public Activity, protected UiAppHost {
   // SDK resolves fonts, content padding and touch minimum before measuring.
   // selectionOffset reserves leading ring entries such as the tab bar.
   void syncListViewport(UiScreen& screen, freeink::ui::ListProps& props, int selectionOffset = 0);
+  // The list itself, after syncListViewport (and any window refresh): screen.list(props), or in the CrossFade
+  // look the page of rows syncListViewport chose, drawn as the Settings pages draw theirs, with the page footer.
+  void drawList(UiScreen& screen, freeink::ui::ListProps& props);
+  // CrossFade look: the first row's top (under the page header unless the screen shows something above its rows)
+  // and the lowest a row may end when the list fits one page (less when the screen keeps a band at its foot).
+  virtual int cfListTop() const;
+  virtual int cfListBottom() const;
+  // CrossFade look: row `index` opens another screen (a chevron at its end).
+  virtual bool cfRowOpens(int index) const { return false; }
+  // CrossFade look: row `index` is a picker's chosen one (the tick). A row whose value is "Selected" is too.
+  virtual bool cfRowChosen(int index) const { return false; }
+  // CrossFade look: whether this screen draws in it (the CrossFade theme is on).
+  static bool cfLook();
   // Move the selection to index and pull the viewport to it.
   void moveSelectionTo(int index);
 
@@ -106,4 +123,13 @@ class UiListActivity : public Activity, protected UiAppHost {
 #endif
 
   const bool wantsTouchLongPress;
+
+  // CrossFade look: the list a page at a time (swipes, the footer and the page buttons turn it).
+  static void cfPageTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  // syncListViewport's CrossFade branch: chooses the page; false in the stock look.
+  bool cfSyncList(freeink::ui::ListProps& props, int selectionOffset);
+  // The row ends the pager measures and draws with (cfRowOpens, cfRowChosen).
+  CfListPager::RowInfo cfRowInfo() const;
+  void cfRequestPage(int step);
+  CfListPager cfPager_;
 };

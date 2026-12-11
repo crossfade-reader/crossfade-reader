@@ -53,6 +53,14 @@ class HalPowerManager {
   bool holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(bool charging, uint16_t percent)) const;
 #endif
 
+  // A sleep that keeps memory and can end by itself (for a sleep screen that redraws): true on readers that have
+  // lightSleepFor(). Elsewhere the caller draws once and uses the full sleep.
+  static bool hasTimedSleep();
+  // Light-sleeps for up to `us` microseconds. True when the power button ended it (it is still down), false when
+  // the time ran out. waitRelease: first wait for a press that is still down to be let go (the one that asked for
+  // sleep). Without hasTimedSleep(): returns false at once.
+  bool lightSleepFor(uint64_t us, bool waitRelease) const;
+
   // Get battery percentage (range 0-100)
   uint16_t getBatteryPercentage() const;
 

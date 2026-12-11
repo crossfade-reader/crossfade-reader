@@ -1,5 +1,10 @@
 #include "OpdsBookBrowserActivity.h"
 
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
+
 #include <Arduino.h>
 #include <FontCacheManager.h>
 #include <FreeInkUIIcon.h>
@@ -272,7 +277,7 @@ void OpdsBookBrowserActivity::buildBrowsingScreen(UiScreen& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the nav chevron and the row edge
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void OpdsBookBrowserActivity::drawFooter() {
@@ -553,7 +558,7 @@ void OpdsBookBrowserActivity::downloadBook(const OpdsEntry& book) {
     downloadUrl = resolved;
   }
   const std::string filename = downloadDestination(book);
-  LOG_DBG("OPDS", "Downloading: %s -> %s", downloadUrl.c_str(), filename.c_str());
+  LOG_DBG("OPDS", "Downloading: %s -> %s", HttpDownloader::addressForLog(downloadUrl).c_str(), filename.c_str());
 
   // The selected book data is now copied into the download URL, filename, and
   // status line. Reclaim the catalog while TLS owns its record buffers; reload
@@ -649,7 +654,7 @@ void OpdsBookBrowserActivity::downloadLcpBook(const OpdsEntry& book) {
   // firmware works unchanged when the service gains the production profile.
 
   const std::string filename = downloadDestination(book);
-  LOG_DBG("OPDS", "LCP fulfill: %s -> %s", licenseUrl.c_str(), filename.c_str());
+  LOG_DBG("OPDS", "LCP fulfill: %s -> %s", HttpDownloader::addressForLog(licenseUrl).c_str(), filename.c_str());
 
   // Reclaim the catalog while TLS owns its record buffers, as for a plain
   // download; downloadFile() gates the heap and pumps cancel input.
@@ -1027,7 +1032,7 @@ bool OpdsBookBrowserActivity::persistTokens() {
   if (!persisted) {
     // Best-effort cache: on failure the reader just re-authenticates next
     // session. Report it so the caller can detect it, rather than swallowing it.
-    LOG_ERR("OPDS", "Failed to persist OPDS tokens for %s", server.url.c_str());
+    LOG_ERR("OPDS", "Failed to persist OPDS tokens for %s", HttpDownloader::addressForLog(server.url).c_str());
   }
   return persisted;
 }
@@ -1075,4 +1080,11 @@ void OpdsBookBrowserActivity::performSearch(const std::string& query) {
   currentPath = url;
 
   startBrowse();
+}
+
+// CrossFade 6o: where a restart for Wi-Fi comes back to (network/NetSession.h, "Wi-Fi pages").
+void OpdsBookBrowserActivity::declareWifiPage() {
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::Catalogs);
+#endif
 }

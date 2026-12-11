@@ -32,8 +32,7 @@ function fixtureHtml() {
     '<!doctype html><html><head><meta charset="utf-8">',
     '<style>body{margin:0}.card{height:600px}#plugin-picker{position:sticky;top:0}</style>',
     '</head><body><button id="before-action">Before cards</button>',
-    '<div id="plugin-picker" hidden><select id="plugin-select">',
-    '<option value="">Choose plugin</option></select></div>',
+    '<div id="plugin-picker" hidden></div><h2 id="plugin-heading" hidden></h2>',
     '<div id="plugin-container">',
     '<section class="card" id="plugin-first"><button id="first-action">First</button></section>',
     '<section class="card" id="plugin-middle"><button id="middle-action">Middle</button></section>',
@@ -41,6 +40,7 @@ function fixtureHtml() {
     '</div><div id="empty-state" hidden><p></p></div>',
     '<p id="plugin-message"></p>',
     '<script>',
+    'window.cfIcon = () => "";',
     'window.__focusArgs = [];',
     'const nativeFocus = HTMLElement.prototype.focus;',
     'HTMLElement.prototype.focus = function(options) {',
@@ -134,16 +134,15 @@ test('Tab after jumping to a later plugin begins inside its card', {
       {url: 'data:text/html;charset=utf-8,' + encodeURIComponent(fixtureHtml())});
     let ready = false;
     for (let i = 0; i < 100; i++) {
-      ready = await cdp.evaluate("document.querySelectorAll('#plugin-select option').length === 4");
+      ready = await cdp.evaluate("document.querySelectorAll('#plugin-picker a').length === 3");
       if (ready) break;
       await wait(50);
     }
-    assert.ok(ready, 'plugin discovery did not fill the selector');
+    assert.ok(ready, 'plugin discovery did not fill the list');
     const focused = await cdp.evaluate([
       '(function() {',
-      ' const picker = document.getElementById("plugin-select");',
-      ' picker.focus(); picker.value = "plugin-last";',
-      ' picker.dispatchEvent(new Event("change", {bubbles:true}));',
+      ' const row = document.querySelectorAll("#plugin-picker a")[2];',
+      ' row.focus(); row.click();',
       ' return {id:document.activeElement.id,',
       '  tabIndex:document.getElementById("plugin-last").tabIndex,',
       '  preventScroll:window.__focusArgs[0]?.preventScroll};',

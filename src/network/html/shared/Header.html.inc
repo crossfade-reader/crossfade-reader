@@ -1,44 +1,4 @@
-<header class="brand">
-  <div class="brand-inner">
-    <h1>
-      <a class="brand-link" href="/"
-        ><img
-          class="brand-logo"
-          src="/assets/crosspoint-icon.svg"
-          alt=""
-          width="32"
-          height="32"
-        />CrossPoint <span class="brand-reader">Reader</span></a
-      >
-    </h1>
-    <nav class="nav-links desktop-nav">
-      <a href="/">Home</a>
-      <a href="/files">File Manager</a>
-      <a href="/settings">Settings</a>
-      <a href="/fonts">Fonts</a>
-      <a href="/plugins">Plugins</a>
-    </nav>
-  </div>
-  <details class="mobile-nav">
-    <summary aria-label="Navigation menu">
-      <svg class="icon menu-open" viewBox="0 0 24 24">
-        <path d="M4 7h16M4 12h16M4 17h16" /></svg
-      ><svg class="icon menu-close" viewBox="0 0 24 24">
-        <path d="m6 6 12 12M6 18 18 6" />
-      </svg>
-    </summary>
-    <nav class="nav-links mobile-links">
-      <a href="/">Home</a>
-      <a href="/files">File Manager</a>
-      <a href="/settings">Settings</a>
-      <a href="/fonts">Fonts</a>
-      <a href="/plugins">Plugins</a>
-    </nav>
-  </details>
-  <script>
-    // The server sets cpPlugins=1 on every page while plugins are enabled.
-    if (!document.cookie.split('; ').includes('cpPlugins=1')) {
-      document.querySelectorAll('.brand a[href="/plugins"]').forEach((a) => a.remove());
-    }
-  </script>
-</header>
+<div class="tx-top">
+  <a class="tx-back" href="/"><svg class="tx-ico flip" width="18" height="18"><use href="/assets/icons.svg#back"></use></svg><span data-t="home">Home</span></a>
+  <span class="tx-top-end"><span class="tag" data-link>Connected</span><span class="brand-link" aria-label="CrossFade"><svg viewBox="0 0 64 64" width="24" height="24" style="flex:none"><g fill="none" stroke-width="8"><path d="M8 12C11.4 12 14.64 13.52 17.77 15.97" stroke="#111"/><path d="M17.48 15.74C20.16 17.79 22.77 20.51 25.34 23.56" stroke="#383838"/><path d="M25.07 23.24C27.4 25.98 29.7 28.99 32 32" stroke="#5c5c5c"/><path d="M31.72 31.64C34.03 34.65 36.33 37.67 38.66 40.44" stroke="#808080"/><path d="M38.38 40.1C40.95 43.18 43.55 45.94 46.23 48.03" stroke="#a6a6a6"/><path d="M45.94 47.8C49.17 50.38 52.5 52 56 52" stroke="#ccc"/><path d="M8 52C25.44 52 38.56 12 56 12" stroke="#fff" stroke-width="13"/><path d="M8 52C25.44 52 38.56 12 56 12" stroke="#111"/></g></svg></span></span>
+</div>

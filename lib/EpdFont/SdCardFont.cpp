@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -727,6 +728,7 @@ void SdCardFont::computeStyleFileOffsets(PerStyle& s, uint32_t baseOffset) {
 // --- Load ---
 
 bool SdCardFont::load(const char* path) {
+  psram::Scope psramFirst;  // 5i: the per-style records and the loader's scratch, next to the tables (FontPsram.h)
   freeAll();
   if (strlen(path) >= sizeof(filePath_)) {
     LOG_ERR("SDCF", "Path too long (%zu bytes, max %zu)", strlen(path), sizeof(filePath_) - 1);
@@ -1081,6 +1083,7 @@ int SdCardFont::prewarm(const char* utf8Text, uint8_t styleMask, bool metadataOn
 int SdCardFont::prewarm(TextGetter getter, const void* ctx, uint32_t textCount, uint8_t styleMask, bool metadataOnly,
                         bool loadKernLig, bool accumulate) {
   if (!loaded_ || getter == nullptr) return -1;
+  psram::Scope psramFirst;  // 5i: the scan's scratch arrays
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
 
@@ -1821,6 +1824,7 @@ uint16_t SdCardFont::getAdvance(uint32_t codepoint, uint8_t style) const {
 // batch-read advanceX from SD, and merge into the persistent advance table.
 // Caller owns the codepoints buffer.
 int SdCardFont::fetchAdvancesForCodepoints(uint32_t* codepoints, uint32_t cpCount, uint8_t styleMask) {
+  psram::Scope psramFirst;  // 5i: the staging arrays
   int totalMissed = 0;
   for (uint8_t si = 0; si < MAX_STYLES; si++) {
     if (!(styleMask & (1 << si)) || !hasStyle(si)) continue;
@@ -1930,6 +1934,7 @@ int SdCardFont::buildAdvanceTablePacked(const char* const* segments, const size_
                                         const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
                                         uint8_t styleMask, const char* extraText, const bool includeSmallCaps) {
   if (!loaded_) return -1;
+  psram::Scope psramFirst;  // 5i
   styleMask = resolveStyleMask(styleMask);
   if (styleMask == 0) return 0;
 

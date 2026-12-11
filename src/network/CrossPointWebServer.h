@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "WebLock.h"
+
 // Structure to hold file information
 struct FileInfo {
   String name;
@@ -55,8 +57,13 @@ class CrossPointWebServer {
   CrossPointWebServer();
   ~CrossPointWebServer();
 
-  // Start the web server (call after WiFi is connected)
-  void begin(GfxRenderer& renderer);
+  // Start the web server (call after WiFi is connected). With `lockWithCode` a new random six-digit code is made and
+  // every page, API call, upload and WebDAV request needs it (lockCode()); the Calibre connection starts the server
+  // without it, as the Calibre plug-in has no way to type one.
+  void begin(GfxRenderer& renderer, bool lockWithCode = false);
+
+  // The code to show on the reader's screen; "" when the server is not locked.
+  const char* lockCode() const { return gate.code(); }
 
   // Stop the web server
   void stop();
@@ -75,6 +82,12 @@ class CrossPointWebServer {
 
  private:
   std::unique_ptr<WebServer> server = nullptr;
+  weblock::Gate gate;
+  // Whether the current request carries a live session cookie or the code as a Basic password (always true when the
+  // server is not locked).
+  bool authorized();
+  static bool isOpenRoute(HTTPMethod method, const String& uri);
+  void startWsServer();
   std::unique_ptr<WebSocketsServer> wsServer = nullptr;
   bool running = false;
   bool apMode = false;  // true when running in AP mode, false for STA mode
@@ -107,6 +120,17 @@ class CrossPointWebServer {
   void handleStatus() const;
   void handleFileList() const;
   void handleFileListData() const;
+  void handleLockPage() const;
+  void handleUnlock();
+  void handleOverview() const;
+  void handleSetupPage() const;
+  void handleGetSetup() const;
+  void handlePostFeed();
+  void handleDeleteFeed();
+  void handlePostCalendar();
+  void handleDeleteCalendar();
+  void handlePostKey();
+  void sendSetupState() const;
   void handleDownload() const;
   // Streams an already-open file to the client in 4KB chunks, feeding the
   // watchdog per write and aborting cleanly (rather than looping past a dead

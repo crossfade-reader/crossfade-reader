@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "audio/AudioDevice.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -31,6 +32,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME = 6,
     TRANSPARENT_CUSTOM = 7,
     COVER_TRANSPARENT = 8,
+    TILES = 9,       // CrossFade: the tiles sleep screen (crossfade/sleephub)
+    WIDE_TILES = 10,  // CrossFade until 6q: its Wide layout (now Tiles with sleepTilesLayout Wide; loads as that)
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
@@ -179,6 +182,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     PWR_SYNC = 8,
     PWR_READER_MENU = 9,
     PWR_FRONTLIGHT = 10,
+    PWR_PLAY_PAUSE = 11,  // CrossFade, double click only: pause or resume what the player holds
     SHORT_PWRBTN_COUNT
   };
 
@@ -207,7 +211,19 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   };
 
   // UI Theme
+#if CROSSFADE_AUDIO
+  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4, CROSSFADE = 5 };
+  // CrossFade Home carousel: books and audio, or books only.
+  enum HOME_CAROUSEL { HOME_CAROUSEL_EVERYTHING = 0, HOME_CAROUSEL_BOOKS = 1 };
+  // CrossFade screens: the size of the text below the titles.
+  // CrossFade Home: the words fading through six greys, or all black. (Tiles and Index are designed, not built.)
+  enum CF_HOME_THEME { CF_HOME_FADE = 0, CF_HOME_SOLID = 1, CF_HOME_TILES = 2, CF_HOME_INDEX = 3 };
+  enum CF_TEXT_SIZE { CF_TEXT_SMALL = 0, CF_TEXT_MEDIUM = 1, CF_TEXT_LARGE = 2 };
+  // CrossFade Library: rows with a small cover, or covers three across (its view button).
+  enum CF_LIBRARY_VIEW { CF_LIBRARY_LIST = 0, CF_LIBRARY_COVERS = 1 };
+#else
   enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, COVER_GRID = 4 };
+#endif
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -220,10 +236,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     IMAGE_RENDERING_COUNT
   };
 
-  // How Select opens the reader menu: the classic full-screen list, or a toolbar
-  // overlay (top/bottom bars with Contents / Text / More bottom-sheet panels)
-  // painted over the page.
-  enum READER_MENU_STYLE { READER_MENU_LIST = 0, READER_MENU_TOOLBAR = 1, READER_MENU_STYLE_COUNT };
+  // Automatic page turning: off, or 1, 3, 6 or 12 pages a minute. Starts when a book opens; a button press or a
+  // tap pauses it until the book is opened again.
+  enum AUTO_PAGE_TURN { AUTO_TURN_OFF = 0, AUTO_TURN_1, AUTO_TURN_3, AUTO_TURN_6, AUTO_TURN_12, AUTO_PAGE_TURN_COUNT };
 
   enum TILT_PAGE_TURN { TILT_OFF = 0, TILT_NORMAL = 1, TILT_NVERTED = 2, TILT_PAGE_TURN_COUNT };
   enum VIBRATION { VIBRATION_TOUCH = 0, VIBRATION_TOUCH_PAGE = 1, VIBRATION_OFF = 2 };
@@ -255,8 +270,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME_SLEEP_SCREEN_COUNT
   };
 
-  // Sleep screen settings
+  // Sleep screen settings. CrossFade starts on its Tiles sleep screen and offers five of these
+  // (crossfade/settings/CfSleepChoices.h: the others load as one of the five).
+#if CROSSFADE_AUDIO
+  uint8_t sleepScreen = TILES;
+  // CrossFade: the Tiles sleep screen's layout, Tiles or Wide (cf::sleep::Layout).
+  uint8_t sleepTilesLayout = 0;
+#else
   uint8_t sleepScreen = DARK;
+#endif
   // Night mode: inverted output polarity, applied to every activity per
   // render by ActivityManager. The sleep screen opts out itself.
   uint8_t screenInverted = 0;
@@ -358,7 +380,15 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
   // UI Theme
+#if CROSSFADE_AUDIO
+  uint8_t uiTheme = CROSSFADE;
+  uint8_t homeCarousel = HOME_CAROUSEL_EVERYTHING;
+  uint8_t cfTextSize = CF_TEXT_MEDIUM;
+  uint8_t cfHomeTheme = CF_HOME_FADE;
+  uint8_t cfLibraryView = CF_LIBRARY_LIST;
+#else
   uint8_t uiTheme = LYRA;
+#endif
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
   // The fading fix compensates the X4/X3 grayscale waveforms; other boards never get it.
@@ -375,7 +405,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t publisherFonts = 1;
   // Focus Reading - emphasizes the first part of words with bold
   uint8_t focusReadingEnabled = 0;
-  uint8_t readerMenuStyle = READER_MENU_LIST;
+  uint8_t autoPageTurn = AUTO_TURN_OFF;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
   // SD card font family to use for the whole UI (menus, home);
@@ -430,6 +460,8 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
   uint8_t frontlightRestoreOnWake = 1;
+  // CrossFade: brightness and warmth follow the time of day (src/crossfade/light). Off: as set by hand.
+  uint8_t frontlightSchedule = 0;
   // What the slide switch controls (boards with one): frontlight on/off or
   // night mode. The switch's position is applied at boot and on each change.
   enum SLIDE_SWITCH_ACTION : uint8_t {
@@ -468,7 +500,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   }
   // Frontlight toggle where it shipped enabled; off elsewhere, so a single
   // click has no double-click wait unless the user picks an action.
+  // CrossFade: boards that run the audio apps start with Play / pause. Only the default: a saved value is kept.
   static uint8_t defaultDoublePwrBtn() {
+    if (audio::deviceSupported()) return PWR_PLAY_PAUSE;
     return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
   }
   uint16_t getPowerButtonDuration() const {

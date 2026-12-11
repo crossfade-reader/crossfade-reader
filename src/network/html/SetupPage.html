@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!--#include file="shared/Head.html.inc" -->
+<title>Set-up - CrossFade</title>
+</head>
+<body class="web-ui">
+<div class="tx-wrap">
+<!--#include file="shared/Header.html.inc" -->
+<div class="tx-head"><h1 class="t-h1">Set-up</h1></div>
+
+<div class="tx-label"><h2 class="t-label">Podcast feeds</h2></div>
+<form class="tx-form" id="feedForm" autocomplete="off" novalidate>
+  <input class="tx-input" type="url" id="feedUrl" placeholder="Feed address" aria-label="Feed address" required>
+  <button class="btn" type="submit">Add</button>
+</form>
+<div class="tx-list" id="feeds"></div>
+
+<div class="tx-label"><h2 class="t-label">Calendars</h2></div>
+<form id="calForm" autocomplete="off" novalidate>
+  <input class="tx-input" type="text" id="calName" placeholder="Name (optional)" aria-label="Calendar name" maxlength="23" style="margin-bottom:8px">
+  <div class="tx-form">
+    <input class="tx-input" type="url" id="calUrl" placeholder="Calendar address" aria-label="Calendar address" required>
+    <button class="btn" type="submit">Add</button>
+  </div>
+</form>
+<div class="tx-list" id="calendars"></div>
+
+<div class="tx-label"><h2 class="t-label">Horoscope key</h2></div>
+<div id="keyBox"></div>
+</div>
+<!--#include file="shared/Footer.html.inc" -->
+<script>
+  // The reader never sends back an address or the key: lists carry names only, and the key is shown as "saved".
+  let state = { feeds: [], calendars: [], keySaved: false };
+
+  async function post(path, body) {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      let msg = '';
+      try { msg = (await res.json()).error; } catch (e) { msg = await res.text().catch(() => ''); }
+      throw new Error(msg || 'Not saved');
+    }
+    return res.json();
+  }
+
+  function listRows(el, items, kind, emptyText) {
+    el.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'tx-empty';
+      empty.textContent = emptyText;
+      el.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'tx-row';
+      const t = document.createElement('div');
+      t.className = 't';
+      const n = document.createElement('p');
+      n.className = 'tx-n';
+      n.textContent = item.name;
+      t.appendChild(n);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn tx-ib';
+      btn.setAttribute('aria-label', 'Remove ' + item.name);
+      btn.innerHTML = cfIcon('close');
+      btn.addEventListener('click', () => remove(kind, item));
+      row.appendChild(t);
+      row.appendChild(btn);
+      el.appendChild(row);
+    }
+  }
+
+  function renderKey() {
+    const box = document.getElementById('keyBox');
+    box.replaceChildren();
+    const show = (replacing) => {
+      box.replaceChildren();
+      const form = document.createElement('form');
+      form.className = 'tx-form';
+      form.autocomplete = 'off';
+      form.innerHTML = '<input class="tx-input" type="password" id="keyInput" placeholder="Horoscope key" aria-label="Horoscope key" autocomplete="off" required><button class="btn" type="submit">Save</button>';
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = document.getElementById('keyInput');
+        try {
+          await post('/api/setup/key', { key: input.value });
+          input.value = '';
+          state.keySaved = true;
+          showWebToast('Key saved', false);
+          renderKey();
+        } catch (err) { showWebToast(err.message, true); }
+      });
+      box.appendChild(form);
+      document.getElementById('keyInput').focus();
+    };
+    if (state.keySaved) {
+      box.innerHTML = '<div class="tx-list"><div class="tx-row"><div class="t"><p class="tx-n">Key saved</p><p class="tx-m">Stored on the reader. It is never shown here.</p></div><button class="btn btn-sm" type="button" id="replaceKey">Replace</button></div></div>';
+      document.getElementById('replaceKey').addEventListener('click', () => show(true));
+    } else {
+      show(false);
+    }
+  }
+
+  function render() {
+    listRows(document.getElementById('feeds'), state.feeds, 'feeds', 'No feeds added');
+    listRows(document.getElementById('calendars'), state.calendars, 'calendars', 'No calendars added');
+    renderKey();
+  }
+
+  async function remove(kind, item) {
+    if (!await showWebConfirm('Remove "' + item.name + '"?')) return;
+    try {
+      state = await post('/api/setup/' + kind + '/delete', { id: item.id });
+      render();
+    } catch (err) { showWebToast(err.message, true); }
+  }
+
+  document.getElementById('feedForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('feedUrl');
+    try {
+      state = await post('/api/setup/feeds', { url: input.value });
+      input.value = '';
+      render();
+    } catch (err) { showWebToast(err.message, true); }
+  });
+
+  document.getElementById('calForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = document.getElementById('calUrl');
+    const name = document.getElementById('calName');
+    try {
+      state = await post('/api/setup/calendars', { name: name.value, url: url.value });
+      url.value = '';
+      name.value = '';
+      render();
+    } catch (err) { showWebToast(err.message, true); }
+  });
+
+  async function loadSetup() {
+    try {
+      const res = await fetch('/api/setup');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      state = await res.json();
+    } catch (e) {
+      showWebToast('Could not load the set-up', true);
+    }
+    render();
+  }
+  loadSetup();
+  window.cfOnReconnect = loadSetup;  // 6p: back after the reader went away
+</script>
+</body>
+</html>

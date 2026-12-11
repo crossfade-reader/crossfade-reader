@@ -29,6 +29,8 @@ class OtaUpdater {
   size_t getTotalSize() const { return totalSize; }
 
   OtaUpdater() = default;
+  // The running firmware's number, as a release's tag is compared with it (CrossFade's own).
+  static const char* currentVersion();
   bool isUpdateNewer() const;
   const std::string& getLatestVersion() const;
   OtaUpdaterError checkForUpdate();

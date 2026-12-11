@@ -76,5 +76,5 @@ void KeyboardLayoutsActivity::buildScreen(UiScreen& screen) {
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }

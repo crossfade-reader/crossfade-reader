@@ -8,6 +8,7 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Utf8.h>
+#include <XmlParserCreate.h>
 #include <XmlParserUtils.h>
 #include <expat.h>
 
@@ -3066,7 +3067,7 @@ bool ChapterHtmlSlimParser::beginParse() {
   paragraphAlignmentBlockStyle.alignment = align;
   startNewTextBlock(paragraphAlignmentBlockStyle);
 
-  xmlParser_ = XML_ParserCreate(nullptr);
+  xmlParser_ = createXmlParser();
   if (!xmlParser_) {
     LOG_ERR("EHP", "Couldn't allocate memory for parser");
     return false;

@@ -4,6 +4,11 @@ CROSSPOINT_VERSION for development environments.
 
 Results in a version string like:  1.1.0-dev-feat-kosync-xpath-05c6cf8
 Release environments are unaffected; they set CROSSPOINT_VERSION in the ini.
+
+CrossFade has its own number ([crossfade] version in platformio.ini) beside
+CrossPoint's: CROSSFADE_VERSION gets the same treatment, 1.0.0-dev-<branch>-<sha>
+in the development environments. Release environments set it in the ini ("1.0.0").
+The simulator (picco-sim) takes both development strings, as the picco env does.
 """
 
 import configparser
@@ -63,44 +68,59 @@ def get_git_short_sha(project_dir):
     )
 
 
-def get_base_version(project_dir):
+def get_base_version(project_dir, section='crosspoint'):
     ini_path = os.path.join(project_dir, 'platformio.ini')
     if not os.path.isfile(ini_path):
         warn(f'platformio.ini not found at {ini_path}; base version will be "0.0.0"')
         return '0.0.0'
     config = configparser.ConfigParser()
     config.read(ini_path, encoding='utf-8')
-    if not config.has_option('crosspoint', 'version'):
-        warn('No [crosspoint] version in platformio.ini; base version will be "0.0.0"')
+    if not config.has_option(section, 'version'):
+        warn(f'No [{section}] version in platformio.ini; base version will be "0.0.0"')
         return '0.0.0'
-    return config.get('crosspoint', 'version')
+    return config.get(section, 'version')
+
+
+DEV_ENVS = (
+    'default', 'sticky', 'x4pro', 'x4c', 'metalio_eink4', 'papermono', 'eego_a4', 'picco', 'onepage',
+    'picco-sim',
+)
 
 
 def inject_version(env):
     # Only applies to development environments; release envs set the
     # version via build_flags in platformio.ini and are unaffected.
-    if env['PIOENV'] not in (
-        'default', 'sticky', 'x4pro', 'x4c', 'metalio_eink4', 'papermono', 'eego_a4', 'picco', 'onepage'
-    ):
+    if env['PIOENV'] not in DEV_ENVS:
         return
 
     project_dir = env['PROJECT_DIR']
-    base_version = get_base_version(project_dir)
     branch = get_git_branch(project_dir)
     short_sha = get_git_short_sha(project_dir)
-    version_string = f'{base_version}-dev-{branch}-{short_sha}'
+    base_version = get_base_version(project_dir)
+    crossfade_version = get_base_version(project_dir, 'crossfade')
+    defines = {
+        'CROSSPOINT_VERSION': f'{base_version}-dev-{branch}-{short_sha}',
+        'CROSSFADE_VERSION': f'{crossfade_version}-dev-{branch}-{short_sha}',
+    }
 
     def add_version(build_env, node):
         # Only these translation units depend on Git metadata. Keep library and
         # reader objects reusable when the branch or commit changes.
-        if b'CROSSPOINT_VERSION' not in node.srcnode().get_contents():
+        contents = node.srcnode().get_contents()
+        wanted = [
+            (name, f'\\"{value}\\"')
+            for name, value in defines.items()
+            if name.encode() in contents
+        ]
+        if not wanted:
             return node
         version_env = build_env.Clone()
-        version_env.Append(CPPDEFINES=[('CROSSPOINT_VERSION', f'\\"{version_string}\\"')])
+        version_env.Append(CPPDEFINES=wanted)
         return version_env.Object(node)
 
     env.AddBuildMiddleware(add_version)
-    print(f'CrossPoint build version: {version_string}')
+    for name, value in defines.items():
+        print(f'{name}: {value}')
 
 
 # PlatformIO/SCons entry point — Import and env are SCons builtins injected at runtime.

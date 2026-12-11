@@ -11,7 +11,8 @@ Each YAML file must contain:
   _language_name: "Native Name"     (e.g. "Español")
   _language_code: "ENUM_NAME"       (e.g. "ES")
   _order: "N"                       (e.g. "1"; historical metadata, unused)
-  _bcp47: "tag"                     (e.g. "es"; drives Language enum order)
+  _bcp47: "tag"                     (e.g. "es"; drives Language enum order and,
+                                     by its language subtag, isRtlLanguage())
   STR_KEY: "translation text"
 
 The English file is the reference. Missing keys in other languages are
@@ -44,6 +45,12 @@ I18N_NAMESPACE_CLOSE = "}  // namespace i18n_strings"
 YAML_KEY_RE = re.compile(r'^([A-Za-z_]\w*)\s*:\s*"(.*)"$', flags=re.ASCII)
 CPP_IDENTIFIER_RE = re.compile(r"^[A-Za-z_]\w*$", flags=re.ASCII)
 STR_KEY_RE = re.compile(r"\bSTR_\w+\b", flags=re.ASCII)
+# Language subtags (the part of _bcp47 before any "-") of languages written right to left.
+RTL_LANGUAGE_SUBTAGS = {"ar", "ckb", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi"}
+
+
+def is_rtl_bcp47(tag: str) -> bool:
+    return tag.replace("_", "-").split("-")[0].lower() in RTL_LANGUAGE_SUBTAGS
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +97,7 @@ def parse_yaml_file(filepath: str) -> Dict[str, str]:
         for line_num, raw_line in enumerate(f, start=1):
             line = raw_line.rstrip("\n\r")
 
-            if not line.strip():
+            if not line.strip() or line.lstrip().startswith("#"):  # blank lines and comment lines
                 continue
 
             match = YAML_KEY_RE.match(line)
@@ -550,6 +557,19 @@ def generate_keys_header(
     )
     lines.append("")
 
+    # Writing direction, from each language's _bcp47 tag
+    rtl_codes = [lang for lang, bcp47 in zip(languages, language_bcp47) if is_rtl_bcp47(bcp47)]
+    lines.append("// Languages written right to left (from _bcp47)")
+    if rtl_codes:
+        lines.append("constexpr bool isRtlLanguage(Language lang) {")
+        lines.append(
+            "  return " + " || ".join(f"lang == Language::{code}" for code in rtl_codes) + ";"
+        )
+        lines.append("}")
+    else:
+        lines.append("constexpr bool isRtlLanguage(Language) { return false; }")
+    lines.append("")
+
     # Sorted language indices for display order
     # (English first, then by _bcp47 tag alphabetically)
     english_idx = languages.index("EN")
@@ -669,7 +689,10 @@ def generate_strings_cpp(
 
     # Per-language flat string blobs and offset tables.
     # Non-English languages skip strings identical to English; their offset
-    # tables use bit 15 (0x8000) to flag "use English blob at offset & 0x7FFF".
+    # tables use bit 15 (0x8000) to flag "use English blob at (offset & 0x7FFF)".
+    # Offsets count 2-byte units: every string starts on an even byte (a string
+    # whose bytes plus terminator come out odd gets one more \0), so 15 bits
+    # reach 65,534 bytes a language. I18n::get doubles the offset.
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
@@ -687,12 +710,12 @@ def generate_strings_cpp(
             offsets: List[int] = []
             current_offset = 0
             for s in lang_strings:
-                offsets.append(current_offset)
-                current_offset += len(s.encode("utf-8")) + 1
-            if current_offset > 0x7FFF:
+                offsets.append(current_offset // 2)
+                current_offset += _padded_size(s)
+            if current_offset // 2 > 0x7FFF:
                 raise ValueError(
                     f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
+                    f"the offset limit ({BLOB_LIMIT_BYTES})"
                 )
             en_offsets = list(offsets)
             blob_strings = lang_strings
@@ -704,13 +727,13 @@ def generate_strings_cpp(
                 if s == en_s:
                     offsets.append(en_offsets[i] | 0x8000)
                 else:
-                    offsets.append(current_offset)
-                    current_offset += len(s.encode("utf-8")) + 1
+                    offsets.append(current_offset // 2)
+                    current_offset += _padded_size(s)
                     blob_strings.append(s)
-            if current_offset > 0x7FFF:
+            if current_offset // 2 > 0x7FFF:
                 raise ValueError(
                     f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    "15-bit offset limit (32767)"
+                    f"the offset limit ({BLOB_LIMIT_BYTES})"
                 )
 
         # Flat string data blob — all strings concatenated with \0 separators.
@@ -812,19 +835,30 @@ def _print_language_table(
     )
 
 
+BLOB_LIMIT_BYTES = 0x7FFF * 2
+
+
+def _padded_size(text: str) -> int:
+    """Bytes a string takes in its blob: UTF-8, the terminator, padded to even."""
+    n = len(text.encode("utf-8")) + 1
+    return n + (n & 1)
+
+
 def _append_string_data_entry(lines: List[str], text: str) -> None:
     """
     Escape *text*, append a \\0 null separator, and format as indented C++
     string literal lines for inclusion in a flat char data array blob.
     """
     segments = escape_cpp_string(text)
-    # Append the null entry separator to the last segment
+    # The null entry separator, and one more when the next string would
+    # otherwise start on an odd byte (offsets count 2-byte units).
+    end = "\\0" * (_padded_size(text) - len(text.encode("utf-8")))
     if segments and segments[-1] != "":
-        segments[-1] += "\\0"
+        segments[-1] += end
     elif segments:
-        segments[-1] = "\\0"
+        segments[-1] = end
     else:
-        segments = ["\\0"]
+        segments = [end]
     lines.extend(format_cpp_string_literal(segments))
 
 

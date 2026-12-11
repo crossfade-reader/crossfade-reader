@@ -6,6 +6,7 @@ struct Utf8TextScan {
   bool rtl = false;
   bool complexScript = false;
   bool tokenPlanes = false;
+  bool controls = false;  // a C0 control character (a line break, a tab): no font draws one
 };
 
 // Byte-level prechecks shared by bidi resolution and complex-script layout.
@@ -13,7 +14,9 @@ inline Utf8TextScan utf8ScanText(const char* text) {
   Utf8TextScan scan;
   if (text == nullptr) return scan;
   for (const auto* p = reinterpret_cast<const unsigned char*>(text); *p; ++p) {
-    if (*p >= 0xD6 && *p <= 0xDB) {
+    if (*p < 0x20 || *p == 0x7F) {
+      scan.controls = true;
+    } else if (*p >= 0xD6 && *p <= 0xDB) {
       scan.rtl = true;
     } else if (*p == 0xE0) {
       scan.complexScript = scan.complexScript || indic::startsIndic(p);

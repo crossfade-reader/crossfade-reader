@@ -4,7 +4,12 @@
 #include <HalSystem.h>
 #include <I18n.h>
 
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 #include "fontIds.h"
 
 void CrashActivity::onEnter() {
@@ -39,6 +44,18 @@ void CrashActivity::render(RenderLock&&) {
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CRASH_TITLE), nullptr,
                  false);
 
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    int cy = cf::ui::messageBlock(renderer, cf::ui::kListTop + 8, cf::ui::MessageIcon::Warning,
+                                  tr(STR_CRASH_DESCRIPTION), nullptr);
+    cy = cf::ui::sectionLabel(renderer, cy, 16, 4, tr(STR_CRASH_REASON));
+    const cf::Face nf = cf::face::note();
+    cf::paragraph(renderer, nf, cf::ui::kSide, cf::baseline(nf, cy), cf::ui::contentW(), cf::lineBox(nf) + 3,
+                  panicMessage.c_str(), 8, cf::kInk);
+    renderer.displayBuffer();
+    return;
+  }
+#endif
   int y = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
 
   auto descLines = renderer.wrappedText(UI_10_FONT_ID, tr(STR_CRASH_DESCRIPTION), contentWidth, 10);

@@ -1,0 +1,508 @@
+CFSTN	1	nyc-subway	2026-12-03	54
+S	14 St	132	40.7378	-74.0002	1 2 3	14 st
+L	1	1	Broadway - 7 Av Local	
+D	N	Van Cortlandt Park-242 St	Van Cortlandt Park-242 St · 215 St · 137 St-City College	132N	
+D	S	South Ferry		132S	
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		132N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	132S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		132N	
+D	S	New Lots Av		132S	
+S	14 St	A31	40.7409	-74.0017	A C E	14 st
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A31N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A31S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A31N	
+D	S	Euclid Av		A31S	
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College	Jamaica Center-York College · Jamaica-179 St	A31N	
+D	S	World Trade Center		A31S	
+S	14 St	D19	40.7382	-73.9962	F M	14 st
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		D19N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	D19S	
+L	M	M	Queens Blvd Local/6 Av Loca	-bdfm
+D	N	Forest Hills-71 Av		D19N	
+D	S	Middle Village-Metropolitan	Middle Village-Metropolitan Av	D19S	
+S	14 St-Union Sq	635	40.7351	-73.9904	4 5 6 L N Q R W	14 st union sq
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	635N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av · Bowling Green	635S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · Gun Hill Rd	635N	
+D	S	Bowling Green	Bowling Green · Flatbush Av-Brooklyn College	635S	
+L	6	6	Lexington Av Local	
+D	N	Pelham Bay Park	Pelham Bay Park · Parkchester · 3 Av-138 St	635N	
+D	S	Brooklyn Bridge-City Hall		635S	
+L	L	L	14 St-Canarsie Local	-l
+D	N	8 Av		L03N	
+D	S	Canarsie-Rockaway Pkwy	Canarsie-Rockaway Pkwy · Myrtle-Wyckoff Avs	L03S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd	Astoria-Ditmars Blvd · 96 St	R20N	
+D	S	Coney Island-Stillwell Av		R20S	
+L	Q	Q	Broadway Express	-nqrw
+D	N	96 St		R20N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Brighton Beach	R20S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Queens Plaza · 96 St	R20N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R20S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R20N	
+D	S	Whitehall St-South Ferry	Whitehall St-South Ferry · Bay Pkwy · 86 St	R20S	
+S	82 St-Jackson Hts	709	40.7477	-73.8837	7	82 st jackson hts
+L	7	7	Flushing Local	
+D	N	Flushing-Main St	Flushing-Main St · Mets-Willets Point	709N	
+D	S	34 St-Hudson Yards		709S	
+S	Atlantic Av	L24	40.6753	-73.9031	L	atlantic av
+L	L	L	14 St-Canarsie Local	-l
+D	N	8 Av		L24N	
+D	S	Canarsie-Rockaway Pkwy		L24S	
+S	Atlantic Av-Barclays Ctr	235	40.6842	-73.9778	2 3 4 5 B D N Q R W	atlantic av barclays ctr
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		235N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	235S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		235N	
+D	S	New Lots Av		235S	
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	235N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av	235S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · E 180 St	235N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · Crown Hts-Utica Av	235S	
+L	B	B	6 Av Express	-bdfm
+D	N	Bedford Park Blvd	Bedford Park Blvd · 145 St · Kingsbridge Rd	D24N	
+D	S	Brighton Beach		D24S	
+L	D	D	6 Av Express	-bdfm
+D	N	Norwood-205 St		R31N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Bay Pkwy	R31S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd	Astoria-Ditmars Blvd · 96 St	R31N	
+D	S	Coney Island-Stillwell Av		R31S	
+L	Q	Q	Broadway Express	-nqrw
+D	N	96 St		D24N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Brighton Beach	D24S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Whitehall St-South Ferry · Queens Plaza	R31N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R31S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R31N	
+D	S	Bay Pkwy	Bay Pkwy · 86 St	R31S	
+S	Bedford Av	L08	40.7173	-73.9569	L	bedford av
+L	L	L	14 St-Canarsie Local	-l
+D	N	8 Av		L08N	
+D	S	Canarsie-Rockaway Pkwy	Canarsie-Rockaway Pkwy · Myrtle-Wyckoff Avs	L08S	
+S	Bedford-Nostrand Avs	G33	40.6896	-73.9535	G	bedford nostrand avs
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	N	Court Sq		G33N	
+D	S	Church Av		G33S	
+S	Bedford Park Blvd	D03	40.8732	-73.8871	B D	bedford park blvd
+L	B	B	6 Av Express	-bdfm
+D	S	Brighton Beach		D03S	
+L	D	D	6 Av Express	-bdfm
+D	N	Norwood-205 St		D03N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Bay Pkwy	D03S	
+S	Bedford Park Blvd-Lehman College	405	40.8734	-73.8901	4	bedford park blvd lehman college
+L	4	4	Lexington Av Express	
+D	N	Woodlawn		405N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av · Bowling Green	405S	
+S	Bergen St	236	40.6808	-73.9751	2 3 4	bergen st
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		236N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	236S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		236N	
+D	S	New Lots Av		236S	
+L	4	4	Lexington Av Express	
+D	N	Woodlawn		236N	
+D	S	New Lots Av	New Lots Av · Crown Hts-Utica Av	236S	
+S	Bergen St	F20	40.6861	-73.9909	F G	bergen st
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		F20N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	F20S	
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	N	Court Sq		F20N	
+D	S	Church Av		F20S	
+S	Borough Hall	232	40.6928	-73.9901	2 3 4 5	borough hall
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		232N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	232S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		232N	
+D	S	New Lots Av		232S	
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	423N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av	423S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · E 180 St	423N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · Crown Hts-Utica Av	423S	
+S	Canal St	135	40.7229	-74.0063	1 2	canal st
+L	1	1	Broadway - 7 Av Local	
+D	N	Van Cortlandt Park-242 St	Van Cortlandt Park-242 St · 215 St · 137 St-City College	135N	
+D	S	South Ferry		135S	
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		135N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College	135S	
+S	Canal St	639	40.7184	-74.0002	4 6 J N Q Z	canal st
+L	4	4	Lexington Av Express	
+D	N	Woodlawn		639N	
+D	S	New Lots Av	New Lots Av · Crown Hts-Utica Av	639S	
+L	6	6	Lexington Av Local	
+D	N	Pelham Bay Park	Pelham Bay Park · Parkchester · 3 Av-138 St	639N	
+D	S	Brooklyn Bridge-City Hall		639S	
+L	J	J	Nassau St Local	-jz
+D	N	Jamaica Center-York College	Jamaica Center-York College · Broadway Junction	M20N	
+D	S	Broad St		M20S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd	Astoria-Ditmars Blvd · 96 St	Q01N	
+D	S	Coney Island-Stillwell Av		Q01S	
+L	Q	Q	Broadway Express	-nqrw
+D	N	96 St		Q01N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Brighton Beach	Q01S	
+L	Z	Z	Nassau St Express	-jz
+D	N	Jamaica Center-York College		M20N	
+D	S	Broad St		M20S	
+S	Canal St	A34	40.7208	-74.0052	A C E	canal st
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A34N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A34S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A34N	
+D	S	Euclid Av		A34S	
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College	Jamaica Center-York College · Jamaica-179 St	A34N	
+D	S	World Trade Center		A34S	
+S	Canal St	R23	40.7195	-74.0018	N R W	canal st
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R23N	
+D	S	Coney Island-Stillwell Av		R23S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Queens Plaza · 96 St	R23N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R23S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R23N	
+D	S	Whitehall St-South Ferry	Whitehall St-South Ferry · Bay Pkwy · 86 St	R23S	
+S	Carroll St	F21	40.6803	-73.9950	F G	carroll st
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		F21N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	F21S	
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	N	Court Sq		F21N	
+D	S	Church Av		F21S	
+S	Chambers St	137	40.7155	-74.0093	1 2 3	chambers st
+L	1	1	Broadway - 7 Av Local	
+D	N	Van Cortlandt Park-242 St	Van Cortlandt Park-242 St · 215 St · 137 St-City College	137N	
+D	S	South Ferry		137S	
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		137N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	137S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		137N	
+D	S	New Lots Av		137S	
+S	Chambers St	A36	40.7141	-74.0086	A C	chambers st
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A36N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A36S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A36N	
+D	S	Euclid Av		A36S	
+S	Chambers St	M21	40.7132	-74.0034	J Z	chambers st
+L	J	J	Nassau St Local	-jz
+D	N	Jamaica Center-York College	Jamaica Center-York College · Broadway Junction	M21N	
+D	S	Broad St		M21S	
+L	Z	Z	Nassau St Express	-jz
+D	N	Jamaica Center-York College		M21N	
+D	S	Broad St		M21S	
+S	Clark St	231	40.6975	-73.9931	2 3	clark st
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		231N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	231S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		231N	
+D	S	New Lots Av		231S	
+S	Court Sq	719	40.7468	-73.9445	7 G	court sq
+L	7	7	Flushing Local	
+D	N	Flushing-Main St	Flushing-Main St · Mets-Willets Point	719N	
+D	S	34 St-Hudson Yards		719S	
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	S	Church Av		G22S	
+S	Court Sq-23 St	F09	40.7478	-73.9460	E F	court sq 23 st
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College	Jamaica Center-York College · Jamaica-179 St	F09N	
+D	S	World Trade Center		F09S	
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		F09N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	F09S	
+S	Court St	R28	40.6941	-73.9918	N R W	court st
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R28N	
+D	S	Coney Island-Stillwell Av		R28S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Whitehall St-South Ferry · Queens Plaza	R28N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R28S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R28N	
+D	S	Bay Pkwy	Bay Pkwy · 86 St	R28S	
+S	DeKalb Av	L16	40.7038	-73.9184	L	dekalb av
+L	L	L	14 St-Canarsie Local	-l
+D	N	8 Av		L16N	
+D	S	Canarsie-Rockaway Pkwy	Canarsie-Rockaway Pkwy · Myrtle-Wyckoff Avs	L16S	
+S	DeKalb Av	R30	40.6906	-73.9818	B D N Q R W	dekalb av
+L	B	B	6 Av Express	-bdfm
+D	N	Bedford Park Blvd	Bedford Park Blvd · 145 St · Kingsbridge Rd	R30N	
+D	S	Brighton Beach		R30S	
+L	D	D	6 Av Express	-bdfm
+D	N	Norwood-205 St		R30N	
+D	S	Coney Island-Stillwell Av		R30S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R30N	
+D	S	Coney Island-Stillwell Av		R30S	
+L	Q	Q	Broadway Express	-nqrw
+D	N	96 St		R30N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Brighton Beach	R30S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Whitehall St-South Ferry · Queens Plaza	R30N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R30S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R30N	
+D	S	Bay Pkwy	Bay Pkwy · 86 St	R30S	
+S	Fulton St	229	40.7100	-74.0073	2 3 A C J Z	fulton st
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		229N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	229S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		229N	
+D	S	New Lots Av		229S	
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A38N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A38S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A38N	
+D	S	Euclid Av		A38S	
+L	J	J	Nassau St Local	-jz
+D	N	Jamaica Center-York College	Jamaica Center-York College · Broadway Junction	M22N	
+D	S	Broad St		M22S	
+L	Z	Z	Nassau St Express	-jz
+D	N	Jamaica Center-York College		M22N	
+D	S	Broad St		M22S	
+S	Fulton St	418	40.7104	-74.0095	4 5	fulton st
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	418N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av · Bowling Green	418S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · Gun Hill Rd	418N	
+D	S	Bowling Green	Bowling Green · Flatbush Av-Brooklyn College	418S	
+S	Fulton St	G36	40.6871	-73.9754	G	fulton st
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	N	Court Sq		G36N	
+D	S	Church Av		G36S	
+S	Grand Army Plaza	237	40.6752	-73.9710	2 3 4	grand army plaza
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		237N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	237S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		237N	
+D	S	New Lots Av		237S	
+L	4	4	Lexington Av Express	
+D	N	Woodlawn		237N	
+D	S	New Lots Av	New Lots Av · Crown Hts-Utica Av	237S	
+S	Grand Av-Newtown	G12	40.7370	-73.8772	E F M R	grand av newtown
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College		G12N	
+D	S	World Trade Center		G12S	
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		G12N	
+D	S	Coney Island-Stillwell Av		G12S	
+L	M	M	Queens Blvd Local/6 Av Loca	-bdfm
+D	N	Forest Hills-71 Av		G12N	
+D	S	Middle Village-Metropolitan	Middle Village-Metropolitan Av	G12S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av		G12N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	G12S	
+S	Grand Central-42 St	631	40.7516	-73.9764	4 5 6 7	grand central 42 st
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	631N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av · Bowling Green	631S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · Gun Hill Rd	631N	
+D	S	Bowling Green	Bowling Green · Flatbush Av-Brooklyn College	631S	
+L	6	6	Lexington Av Local	
+D	N	Pelham Bay Park	Pelham Bay Park · Parkchester · 3 Av-138 St	631N	
+D	S	Brooklyn Bridge-City Hall		631S	
+L	7	7	Flushing Local	
+D	N	Flushing-Main St	Flushing-Main St · Mets-Willets Point	723N	
+D	S	34 St-Hudson Yards		723S	
+S	Grand Central-42 St	901	40.7528	-73.9792	S	grand central 42 st
+L	GS	S	42 St Shuttle	
+D	N	Times Sq-42 St		901N	
+S	Grand St	D22	40.7183	-73.9938	B D	grand st
+L	B	B	6 Av Express	-bdfm
+D	N	Bedford Park Blvd	Bedford Park Blvd · 145 St · Kingsbridge Rd	D22N	
+D	S	Brighton Beach		D22S	
+L	D	D	6 Av Express	-bdfm
+D	N	Norwood-205 St		D22N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Bay Pkwy	D22S	
+S	Grand St	L12	40.7119	-73.9407	L	grand st
+L	L	L	14 St-Canarsie Local	-l
+D	N	8 Av		L12N	
+D	S	Canarsie-Rockaway Pkwy	Canarsie-Rockaway Pkwy · Myrtle-Wyckoff Avs	L12S	
+S	High St	A40	40.6993	-73.9905	A C	high st
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A40N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A40S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A40N	
+D	S	Euclid Av		A40S	
+S	Hoyt-Schermerhorn Sts	A42	40.6885	-73.9850	A C G	hoyt schermerhorn sts
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A42N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A42S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A42N	
+D	S	Euclid Av		A42S	
+L	G	G	Brooklyn-Queens Crosstown	-g
+D	N	Court Sq		A42N	
+D	S	Church Av		A42S	
+S	Hoyt St	233	40.6905	-73.9851	2 3	hoyt st
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		233N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	233S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		233N	
+D	S	New Lots Av		233S	
+S	Jackson Av	220	40.8165	-73.9078	2 5	jackson av
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		220N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	220S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · E 180 St	220N	
+D	S	Bowling Green	Bowling Green · Flatbush Av-Brooklyn College	220S	
+S	Jackson Hts-Roosevelt Av	G14	40.7466	-73.8913	E F M R	jackson hts roosevelt av
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College	Jamaica Center-York College · Jamaica-179 St	G14N	
+D	S	World Trade Center		G14S	
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		G14N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	G14S	
+L	M	M	Queens Blvd Local/6 Av Loca	-bdfm
+D	N	Forest Hills-71 Av		G14N	
+D	S	Middle Village-Metropolitan	Middle Village-Metropolitan Av	G14S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av		G14N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	G14S	
+S	Jamaica-179 St	F01	40.7126	-73.7838	E F	jamaica 179 st
+L	E	E	8 Av Local	-ace
+D	S	World Trade Center		F01S	
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	F01S	
+S	Jamaica Center-York College	G05	40.7021	-73.8011	E J Z	jamaica center york college
+L	E	E	8 Av Local	-ace
+D	S	World Trade Center		G05S	
+L	J	J	Nassau St Local	-jz
+D	S	Broad St		G05S	
+L	Z	Z	Nassau St Express	-jz
+D	S	Broad St		G05S	
+S	Jamaica-Van Wyck	G07	40.7026	-73.8169	E	jamaica van wyck
+L	E	E	8 Av Local	-ace
+D	N	Jamaica Center-York College		G07N	
+D	S	World Trade Center		G07S	
+S	Jay St-MetroTech	A41	40.6923	-73.9866	A C F N R W	jay st metrotech
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St	Inwood-207 St · Dyckman St · 168 St	A41N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A41S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A41N	
+D	S	Euclid Av		A41S	
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		A41N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	A41S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R29N	
+D	S	Coney Island-Stillwell Av		R29S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Whitehall St-South Ferry · Queens Plaza	R29N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R29S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R29N	
+D	S	Bay Pkwy	Bay Pkwy · 86 St	R29S	
+S	Lafayette Av	A43	40.6861	-73.9739	A C	lafayette av
+L	A	A	8 Av Express	-ace
+D	N	Inwood-207 St		A43N	
+D	S	Far Rockaway-Mott Av	Far Rockaway-Mott Av · Ozone Park-Lefferts Blvd	A43S	
+L	C	C	8 Av Local	-ace
+D	N	168 St		A43N	
+D	S	Euclid Av		A43S	
+S	Nevins St	234	40.6882	-73.9805	2 3 4 5	nevins st
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		234N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	234S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		234N	
+D	S	New Lots Av		234S	
+L	4	4	Lexington Av Express	
+D	N	Woodlawn	Woodlawn · 149 St-Hostos · Bedford Park Blvd-Lehman College	234N	
+D	S	Crown Hts-Utica Av	Crown Hts-Utica Av · New Lots Av	234S	
+L	5	5	Lexington Av Express	
+D	N	Eastchester-Dyre Av	Eastchester-Dyre Av · Nereid Av · E 180 St	234N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · Crown Hts-Utica Av	234S	
+S	Park Pl	S03	40.6748	-73.9576	S	park pl
+L	FS	S	Franklin Av Shuttle	-bdfm
+D	N	Franklin Av		S03N	
+D	S	Prospect Park		S03S	
+S	Park Place	228	40.7131	-74.0088	2 3	park place
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		228N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	228S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		228N	
+D	S	New Lots Av		228S	
+S	Times Sq-42 St	127	40.7554	-73.9870	1 2 3 7 N Q R S W	times sq 42 st
+L	1	1	Broadway - 7 Av Local	
+D	N	Van Cortlandt Park-242 St	Van Cortlandt Park-242 St · 215 St · 137 St-City College	127N	
+D	S	South Ferry		127S	
+L	2	2	7 Av Express	
+D	N	Wakefield-241 St		127N	
+D	S	Flatbush Av-Brooklyn Colleg	Flatbush Av-Brooklyn College · New Lots Av	127S	
+L	3	3	7 Av Express	
+D	N	Harlem-148 St		127N	
+D	S	New Lots Av	New Lots Av · 34 St-Penn Station	127S	
+L	7	7	Flushing Local	
+D	N	Flushing-Main St	Flushing-Main St · Mets-Willets Point	725N	
+D	S	34 St-Hudson Yards		725S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd	Astoria-Ditmars Blvd · 96 St	R16N	
+D	S	Coney Island-Stillwell Av		R16S	
+L	Q	Q	Broadway Express	-nqrw
+D	N	96 St		R16N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Brighton Beach	R16S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Queens Plaza · 96 St	R16N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R16S	
+L	GS	S	42 St Shuttle	
+D	S	Grand Central-42 St		902S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R16N	
+D	S	Whitehall St-South Ferry	Whitehall St-South Ferry · Bay Pkwy · 86 St	R16S	
+S	Union St	R32	40.6773	-73.9831	D N R W	union st
+L	D	D	6 Av Express	-bdfm
+D	N	Norwood-205 St		R32N	
+D	S	Coney Island-Stillwell Av		R32S	
+L	N	N	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R32N	
+D	S	Coney Island-Stillwell Av		R32S	
+L	R	R	Broadway Local	-nqrw
+D	N	Forest Hills-71 Av	Forest Hills-71 Av · Whitehall St-South Ferry · Queens Plaza	R32N	
+D	S	Bay Ridge-95 St	Bay Ridge-95 St · Bay Pkwy	R32S	
+L	W	W	Broadway Local	-nqrw
+D	N	Astoria-Ditmars Blvd		R32N	
+D	S	Bay Pkwy	Bay Pkwy · 86 St	R32S	
+S	Vernon Blvd-Jackson Av	721	40.7426	-73.9536	7	vernon blvd jackson av
+L	7	7	Flushing Local	
+D	N	Flushing-Main St	Flushing-Main St · Mets-Willets Point	721N	
+D	S	34 St-Hudson Yards		721S	
+S	York St	F18	40.7014	-73.9868	F	york st
+L	F	F	Queens Blvd Express/6 Av Lo	-bdfm
+D	N	Jamaica-179 St		F18N	
+D	S	Coney Island-Stillwell Av	Coney Island-Stillwell Av · Kings Hwy · Church Av	F18S	

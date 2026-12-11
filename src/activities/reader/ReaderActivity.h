@@ -1,5 +1,7 @@
 #pragma once
 
+#include <I18n.h>
+
 #include <atomic>
 #include <memory>
 #include <string>
@@ -52,6 +54,10 @@ class ReaderActivity : public Activity {
   virtual bool skipPages(int amount) { return pageTurn(amount > 0); }
   // A Bluetooth remote asks for the reader menu (true) or a new clipping (false).
   virtual bool remoteShortcut(bool /*readerMenu*/) { return false; }
+#if CROSSFADE_AUDIO
+  // A book button of the CrossFade swipe-down panel (cf::home::CfQuickPanelActivity::QuickAction).
+  virtual void quickPanelAction(int /*action*/) {}
+#endif
   virtual bool isAtEndOfBook() const = 0;
   virtual void onReturnFromEndOfBook() {}
 
@@ -78,6 +84,7 @@ class ReaderActivity : public Activity {
                                                 std::string path, bool allowFastInitialRefresh);
 
   void onEnter() override;
+  const char* backTitle() const override { return tr(STR_BOOK); }
   void onExit() override;
   void prepareForSleep() override;
   void loop() override;

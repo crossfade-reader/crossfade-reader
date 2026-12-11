@@ -6,6 +6,7 @@
 #include <JPEGDEC.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -366,8 +367,28 @@ int jpegDrawCallback(JPEGDRAW* pDraw) {
 
 }  // namespace
 
+namespace {
+// The JPEG's size into out, refused past the decoders' limits (ImageToFramebufferDecoder). 6p: a progressive JPEG is
+// decoded at 1/8 (JPEGDEC reads its DC values only), so its pixel budget is counted on that grid, not the full size
+// (a 3000 x 3000 progressive cover is 375 x 375 to decode); each side must still fit the stored dimensions.
+bool jpegDimensions(JPEGDEC& jpeg, ImageDimensions& out) {
+  const int width = jpeg.getWidth();
+  const int height = jpeg.getHeight();
+  if (jpeg.getJPEGType() != JPEG_MODE_PROGRESSIVE || width > INT16_MAX || height > INT16_MAX) {
+    return ImageToFramebufferDecoder::validateAndStoreDimensions(width, height, out, "JPEG");
+  }
+  if (!ImageToFramebufferDecoder::validateAndStoreDimensions((width + 7) / 8, (height + 7) / 8, out, "JPEG")) {
+    return false;
+  }
+  out.width = static_cast<int16_t>(width);
+  out.height = static_cast<int16_t>(height);
+  return true;
+}
+}  // namespace
+
 bool JpegToFramebufferConverter::getDimensionsStatic(const std::string& imagePath, ImageDimensions& out) {
-  size_t freeHeap = ESP.getFreeHeap();
+  // 5i: the heap a decoder of this size comes from (PSRAM where it is routed), not internal RAM
+  size_t freeHeap = psram::bulkHeap().freeBytes;
   if (freeHeap < MIN_FREE_HEAP_FOR_JPEG) {
     LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_JPEG);
     return false;
@@ -386,10 +407,8 @@ bool JpegToFramebufferConverter::getDimensionsStatic(const std::string& imagePat
     return false;
   }
 
-  const int width = jpeg->getWidth();
-  const int height = jpeg->getHeight();
-  if (!validateAndStoreDimensions(width, height, out, "JPEG")) return false;
-  LOG_DBG("JPG", "Image dimensions: %dx%d", width, height);
+  if (!jpegDimensions(*jpeg, out)) return false;
+  LOG_DBG("JPG", "Image dimensions: %dx%d", jpeg->getWidth(), jpeg->getHeight());
 
   return true;
 }
@@ -405,7 +424,8 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   cacheWritten = false;
   LOG_DBG("JPG", "Decoding JPEG: %s", imagePath.c_str());
 
-  size_t freeHeap = ESP.getFreeHeap();
+  // 5i: the heap a decoder of this size comes from (PSRAM where it is routed), not internal RAM
+  size_t freeHeap = psram::bulkHeap().freeBytes;
   if (freeHeap < MIN_FREE_HEAP_FOR_JPEG) {
     LOG_ERR("JPG", "Not enough heap for JPEG decoder (%u free, need %u)", freeHeap, MIN_FREE_HEAP_FOR_JPEG);
     return false;
@@ -431,7 +451,7 @@ bool JpegToFramebufferConverter::decodeToFramebuffer(const std::string& imagePat
   }
 
   ImageDimensions sourceDimensions;
-  if (!validateAndStoreDimensions(jpeg->getWidth(), jpeg->getHeight(), sourceDimensions, "JPEG")) return false;
+  if (!jpegDimensions(*jpeg, sourceDimensions)) return false;
   const int srcWidth = sourceDimensions.width;
   const int srcHeight = sourceDimensions.height;
   const float cropX = std::clamp(config.sourceCropX, 0.0f, 0.99f);

@@ -190,7 +190,7 @@ async function loadPlugins(mount, beforeLoad, onDiscovered) {
       }
       const note = document.createElement('p');
       note.textContent = p.hasPluginJs === false ? 'No browser settings for this plugin.' :
-        'This plugin appears on the File Manager page.';
+        'This plugin appears on the Files page.';
       container.appendChild(note);
     } else {
       if (managementPage) {
@@ -211,7 +211,6 @@ async function loadPlugins(mount, beforeLoad, onDiscovered) {
       const h = document.createElement('h2');
       h.textContent = p.title || p.name;
       const msg = document.createElement('p');
-      msg.style.color = '#c0392b';
       msg.textContent = 'Failed to load plugin.';
       container.replaceChildren(h, msg);
     };

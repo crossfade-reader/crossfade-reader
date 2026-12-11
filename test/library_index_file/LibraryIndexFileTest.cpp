@@ -42,6 +42,7 @@ TEST(LibraryIndexFile, ReadsEveryStoredOrderInBothDirections) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 3;
   library::layoutSections(header, 0, 0);
 
@@ -75,6 +76,7 @@ TEST(LibraryIndexFile, ResolvesRecentRowsByIdentity) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 3;
   // One 8-byte path hash blob per record.
   library::layoutSections(header, 0, 3 * sizeof(uint64_t));
@@ -118,6 +120,7 @@ TEST(LibraryIndexFile, RejectsInvalidPermutationOrdinal) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 1;
   library::layoutSections(header, 0, 0);
   std::vector<uint8_t> bytes(header.selfSize, 0);
@@ -136,6 +139,7 @@ TEST(LibraryIndexFile, ReadsPathHashAndEveryPublicBlobField) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 1;
   const uint8_t folder[] = {6, '/', 'b', 'o', 'o', 'k', 's'};
   constexpr uint64_t PATH_HASH = 0x0123456789ABCDEFULL;
@@ -182,6 +186,7 @@ TEST(LibraryIndexFile, RejectsTruncatedAndOverflowingPathHashes) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 1;
   library::layoutSections(header, 0, sizeof(uint64_t) - 1);
   std::vector<uint8_t> bytes(header.selfSize, 0);
@@ -205,6 +210,7 @@ TEST(LibraryIndexFile, RejectsFolderRecordBeyondFolderBlob) {
   std::memcpy(header.magic, library::CLIX_MAGIC, sizeof(header.magic));
   header.formatVersion = library::CLIX_FORMAT_VERSION;
   header.foldVersion = library::CLIX_FOLD_VERSION;
+  header.filterVersion = library::CLIX_FILTER_VERSION;
   header.bookCount = 1;
   const uint8_t folder[] = {5, '/'};
   const auto blob = makeBlob(1, {'x', 0, 0, 0});

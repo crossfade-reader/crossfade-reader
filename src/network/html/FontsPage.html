@@ -1,47 +1,19 @@
 <!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Fonts - CrossPoint Reader</title>
-    <style>
-      h3 { margin: 0 0 8px 0; }
-      .family-info { flex: 1; }
-      .family-meta { color: var(--label-color); font-size: 0.9em; }
-      .font-upload-form {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        flex-wrap: wrap;
-      }
-      .font-upload-form input[type="file"] { flex: 1; min-width: 200px; }
-    </style>
-  <link rel="stylesheet" href="/assets/web.css" />
-  <link rel="icon" type="image/svg+xml" href="/assets/crosspoint-icon.svg" />
-  </head>
-  <body class="web-ui">
-    <!--#include file="shared/Header.html.inc" -->
-<main class="page-content">
-
-
-    <div class="card">
-      <h2>Installed Fonts</h2>
-      <div id="families"><p class="empty-state">Loading...</p></div>
-    </div>
-
-    <div class="card">
-      <h2>Upload Font</h2>
-      <p class="family-meta" style="margin: 0 0 12px;">Choose the folder that contains one font family. The picker selects folders, not single files.</p>
-      <form class="font-upload-form" id="uploadForm">
-        <input type="file" id="fontFiles" webkitdirectory directory multiple required />
-        <button type="submit" class="btn btn-primary">Upload</button>
-      </form>
-      <p id="pickedInfo" class="family-meta" style="margin: 8px 0 0;"></p>
-    </div>
-
-    </main>
+<html lang="en">
+<head>
+<!--#include file="shared/Head.html.inc" -->
+<title>Fonts - CrossFade</title>
+</head>
+<body class="web-ui">
+<div class="tx-wrap">
+<!--#include file="shared/Header.html.inc" -->
+<div class="tx-head"><h1 class="t-h1">Fonts</h1><button class="btn btn-sm" type="button" onclick="document.getElementById('fontFiles').click()"><svg class="tx-ico" width="18" height="18"><use href="/assets/icons.svg#plus"></use></svg>Add font</button></div>
+<input type="file" id="fontFiles" webkitdirectory directory multiple hidden>
+<div class="tx-label"><h2 class="t-label">Installed</h2></div>
+<div class="tx-list" id="families"><div class="tx-empty">&hellip;</div></div>
+</div>
 <!--#include file="shared/Footer.html.inc" -->
-  <script>
+<script>
     function formatSize(bytes) {
       if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
       if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB';
@@ -72,52 +44,64 @@
         // execute script via innerHTML / inline onclick interpolation.
         el.replaceChildren();
         if (!data.families || data.families.length === 0) {
-          const p = document.createElement('p');
-          p.className = 'empty-state';
-          p.textContent = 'No fonts installed';
-          el.appendChild(p);
+          const empty = document.createElement('div');
+          empty.className = 'tx-empty';
+          empty.textContent = 'No fonts installed';
+          el.appendChild(empty);
           return;
         }
+        // Rows are built with DOM APIs and textContent so on-device family names (which can contain arbitrary
+        // characters) cannot break markup or run script.
         for (const f of data.families) {
           const row = document.createElement('div');
-          row.className = 'family';
-
+          row.className = 'tx-row';
           const info = document.createElement('div');
-          info.className = 'family-info';
-          const h3 = document.createElement('h3');
-          h3.textContent = f.name;
-          info.appendChild(h3);
-          const meta = document.createElement('span');
-          meta.className = 'family-meta';
+          info.className = 't';
+          const name = document.createElement('p');
+          name.className = 'tx-n';
+          name.textContent = f.name;
+          info.appendChild(name);
+          const meta = document.createElement('p');
+          meta.className = 'tx-m';
           // Vector families report size 0 (rendered at any size).
           const sizes = (f.sizes || []).filter(s => s > 0);
-          const sizeText = sizes.length ? sizes.join(', ') + 'pt' : 'scalable';
-          const filesSizes = (f.files || []).map(fi => formatSize(fi.size)).join(' + ');
-          meta.textContent = sizeText + ' · ' + filesSizes;
+          const sizeText = sizes.length ? sizes.join(', ') + ' pt' : 'Scalable';
+          const total = (f.files || []).reduce((n, fi) => n + fi.size, 0);
+          const count = (f.files || []).length;
+          meta.textContent = sizeText + (count > 1 ? ' · ' + count + ' files' : '') + ' · ' + formatSize(total);
           info.appendChild(meta);
-
+          const acts = document.createElement('div');
+          acts.className = 'tx-acts';
           const btn = document.createElement('button');
-          btn.className = 'btn btn-danger';
-          btn.textContent = 'Delete';
+          btn.className = 'btn tx-ib';
+          btn.type = 'button';
+          btn.setAttribute('aria-label', 'Delete ' + f.name);
+          btn.innerHTML = cfIcon('trash');
           // Capture name in the closure rather than interpolating into onclick.
           const familyName = f.name;
           btn.addEventListener('click', () => deleteFamily(familyName));
-
+          acts.appendChild(btn);
           row.appendChild(info);
-          row.appendChild(btn);
+          row.appendChild(acts);
           el.appendChild(row);
         }
       } catch (e) {
         el.replaceChildren();
-        const p = document.createElement('p');
-        p.className = 'empty-state';
-        p.textContent = 'Failed to load font list';
-        el.appendChild(p);
+        const err = document.createElement('div');
+        err.className = 'tx-err';
+        err.innerHTML = '<div class="t"><p class="tx-n">Could not load the fonts</p></div>';
+        const retry = document.createElement('button');
+        retry.className = 'btn btn-sm';
+        retry.type = 'button';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', loadFonts);
+        err.appendChild(retry);
+        el.appendChild(err);
       }
     }
 
     async function deleteFamily(name) {
-      if (!await showWebConfirm('Delete font family "' + name + '"?')) return;
+      if (!await showWebConfirm('Delete the font family "' + name + '"?')) return;
       try {
         const res = await fetch('/api/fonts/delete', {
           method: 'POST',
@@ -154,36 +138,33 @@
       return Array.from(fileList).filter(f => fontExtRe().test(f.name));
     }
 
-    document.getElementById('fontFiles').addEventListener('change', function() {
-      const info = document.getElementById('pickedInfo');
+    // The picker takes one folder with one font family in it. The upload starts after a confirmation that names it.
+    document.getElementById('fontFiles').addEventListener('change', async function() {
       const files = supportedFontFilesOnly(this.files);
       if (files.length === 0) {
-        info.textContent = 'No ' + supportedExts() + ' files found in the selected folder.';
+        showWebToast('No ' + supportedExts() + ' files in that folder.', true);
+        this.value = '';
         return;
       }
-      const family = sanitizeFamily(familyFromFilename(files[0].name));
-      info.textContent = files.length + ' file' + (files.length === 1 ? '' : 's') +
-        ' → family "' + family + '"';
-    });
-
-    document.getElementById('uploadForm').addEventListener('submit', async function(e) {
-      e.preventDefault();
-      const files = supportedFontFilesOnly(document.getElementById('fontFiles').files);
-      if (files.length === 0) {
-        showWebToast('No ' + supportedExts() + ' files selected.', true);
-        return;
-      }
-
       // A directory picker may include files from multiple family subfolders.
-      // Reject that up front — otherwise files[0]'s family is silently reused
+      // Reject that up front: otherwise files[0]'s family is silently reused
       // for every upload, corrupting the install layout.
       const families = [...new Set(files.map(f => sanitizeFamily(familyFromFilename(f.name))))];
       if (families.length !== 1) {
-        showWebToast('Please select files from a single font family.', true);
+        showWebToast('Please choose a folder with one font family.', true);
+        this.value = '';
         return;
       }
       const family = families[0];
+      if (!await showWebConfirm('Add ' + files.length + (files.length === 1 ? ' file' : ' files') + ' as the family "' + family + '"?')) {
+        this.value = '';
+        return;
+      }
+      await uploadFamily(files, family);
+      this.value = '';
+    });
 
+    async function uploadFamily(files, family) {
       let uploaded = 0;
       for (const file of files) {
         // Re-shown (and its auto-hide timer reset) on every file, so the
@@ -208,13 +189,12 @@
         }
         uploaded++;
       }
-
-      showWebToast('Uploaded ' + uploaded + ' file' + (uploaded === 1 ? '' : 's') +
-        ' to family "' + family + '".', false);
+      showWebToast('Added ' + uploaded + (uploaded === 1 ? ' file' : ' files') + ' to "' + family + '".', false);
       await loadFonts();
-    });
+    }
 
     loadFonts();
+    window.cfOnReconnect = loadFonts;  // 6p
   </script>
-  </body>
+</body>
 </html>

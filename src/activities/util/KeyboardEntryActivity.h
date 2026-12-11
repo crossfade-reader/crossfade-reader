@@ -27,6 +27,9 @@ class KeyboardEntryActivity : public Activity {
         maxLength(maxLength),
         inputType(inputType) {}
 
+  // A small label over the field in the CrossFade look ("PASSWORD" under a network's name).
+  void setFieldLabel(std::string label) { fieldLabel = std::move(label); }
+
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -135,6 +138,22 @@ class KeyboardEntryActivity : public Activity {
   static size_t utf8Next(const std::string& s, size_t pos);
 
   freeink::ui::Rect keyboardRect() const;
+
+  // The CrossFade look: the page header, an optional label, a framed one-line field with the caret (a password
+  // masked, with a show / hide eye in it), the CrossFade keyboard (CfKeyboard.h); no tips.
+  struct CfField {
+    int x, y, w, h;    // the frame
+    int textX, textW;  // the text's box inside it
+    int offset;        // how far a long text is scrolled to keep the caret in view (left to right only)
+    bool rtl;          // set right to left (it holds a right-to-left letter): kept to the right edge
+    int eyeX;          // the eye's box (passwords), 0 when none
+  };
+  CfField cfField() const;
+  std::string cfDisplay(size_t upTo) const;
+  void renderCf();
+  bool cfCursorFromPoint(int x, int y, size_t& position) const;
+  bool cfEyeTapped(int x, int y) const;
+  std::string fieldLabel;
 
   static constexpr uint16_t LONG_PRESS_MS = 500;
   static constexpr uint16_t DEL_LONG_PRESS_MS = 1500;

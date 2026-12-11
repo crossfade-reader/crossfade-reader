@@ -19,6 +19,15 @@
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
+#if CROSSFADE_AUDIO
+#include "crossfade/home/CfAppSetupActivity.h"
+#include "crossfade/home/CfHomeIndexActivity.h"
+#include "crossfade/home/CfHomeTilesActivity.h"
+#endif
 #include "CrossPointSettings.h"
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
@@ -41,6 +50,12 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
+#if CROSSFADE_AUDIO
+#include "audio/AudioDevice.h"
+#include "crossfade/cosmos/CosmosSettingsActivity.h"
+#include "crossfade/settings/CfDeviceInfoActivity.h"
+#include "crossfade/ui/CfTheme.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -54,6 +69,13 @@ bool showOnDevice(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
+#if CROSSFADE_AUDIO
+  // CrossFade: the Tiles sleep screen's layout, under Tiles only.
+  if (setting.valuePtr == &CrossPointSettings::sleepTilesLayout &&
+      SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TILES) {
+    return false;
+  }
+#endif
   if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
       SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES &&
       !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
@@ -109,6 +131,11 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
 
 // Device-only action rows added per section, beyond the shared list.
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+
+// The reader's font family and size rows (SettingsList.h).
+bool isReaderFontSetting(const SettingInfo& setting) {
+  return setting.key && (std::strcmp(setting.key, "fontFamily") == 0 || std::strcmp(setting.key, "fontSize") == 0);
+}
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -173,6 +200,8 @@ void SettingsActivity::rebuildSettings() {
     }
     const bool isUiTheme = setting.nameId == StrId::STR_UI_THEME;
     settings.push_back(std::move(setting));
+    // UI Font follows UI Theme, and is left out with it where the look is CrossFade's alone (isHiddenOnDevice()
+    // drops the theme row before this loop sees it).
     if (isUiTheme) addAction(SettingsSection::Display, StrId::STR_UI_FONT, SettingAction::UiFont);
   }
 
@@ -206,17 +235,33 @@ void SettingsActivity::rebuildSettings() {
   // asset isn't published yet just report no update available. The Picco's
   // stock layout has one app slot (partitions_picco.csv), so it cannot update
   // itself either way.
+#if !defined(CF_SINGLE_APP_SLOT) || !CF_SINGLE_APP_SLOT
+  // (CF_SINGLE_APP_SLOT: the CrossFade layout for the other 16 MB boards also has one app slot.)
   if (!BoardConfig::isPicco()) {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
+#endif
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
+#if CROSSFADE_AUDIO
+  // What the apps and the Home widgets need set up (city, calendars, star sign, transit stops).
+  if (audio::deviceSupported()) addAction(SettingsSection::Display, StrId::STR_CF_APP_SETUP, SettingAction::AppSetup);
+#endif
+#if CROSSFADE_AUDIO
+  if (cf::active()) cf::settings::arrange(section, settings, all);
+#endif
   rebuildRowItems();
 }
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                    const SettingsSection section, const ControlsGroup controlsGroup)
     : UiListActivity("Settings", renderer, mappedInput), section(section), controlsGroup(controlsGroup) {}
+
+namespace {
+SettingAction g_openOnEnter = SettingAction::None;
+}
+
+void SettingsActivity::openOnEnter(const SettingAction action) { g_openOnEnter = action; }
 
 void SettingsActivity::onEnter() {
   UiListActivity::onEnter();
@@ -226,7 +271,18 @@ void SettingsActivity::onEnter() {
   quickResumeTimeoutAutoEnabled = false;
   syncQuickResumeTimeoutForSleepScreen(/*sleepScreenChanged=*/true, /*quickResumeTimeoutChanged=*/false);
 
+  loadReaderFontForSample();
   rebuildSettings();
+
+  if (g_openOnEnter != SettingAction::None) {
+    const SettingAction action = g_openOnEnter;
+    for (size_t i = 0; i < settings.size(); i++) {
+      if (settings[i].type != SettingType::ACTION || settings[i].action != action) continue;
+      g_openOnEnter = SettingAction::None;
+      activateIndex(static_cast<int>(i));
+      break;
+    }
+  }
 }
 
 // Rebuilds rowValues_/rowItems_ (label + actionValue) for settings.
@@ -283,8 +339,40 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
   resetUi();
 }
 
+// CrossFade: the Reader page's sample is drawn in the reader's own font (CfSettingsView.cpp readerPreview()). The
+// render task only draws with it; loading it is done here, on the main task, under the render lock: ensureLoaded()
+// frees the resident SD font before it loads the next one, which the render task may be reading (see
+// TextSettingsActivity::applyFamily()). It runs on entering the Reader page and after its font or size changes, and
+// does nothing when the font loaded is already the one chosen (the usual case: it is loaded at start-up). A
+// built-in family unloads the card's font, as entering a book would.
+void SettingsActivity::loadReaderFontForSample() {
+#if CROSSFADE_AUDIO
+  if (!cf::active() || section != SettingsSection::Reader) return;
+  RenderLock lock;
+  sdFontSystem.ensureLoaded(renderer, /*retryUnavailable=*/false);
+#endif
+}
+
 bool SettingsActivity::handleCustomInput() {
-  return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
+#if CROSSFADE_AUDIO
+  if (cf::active() && !optionPopup.isActive()) {
+    const auto act = cfView_.input(mappedInput, settings);
+    switch (act.kind) {
+      case cf::settings::SectionView::Action::Activate:
+        activateIndex(act.row);
+        return true;
+      case cf::settings::SectionView::Action::Repaint:
+        requestUpdate();
+        return true;
+      case cf::settings::SectionView::Action::Consumed:
+        return true;
+      case cf::settings::SectionView::Action::None:
+        break;
+    }
+  }
+#endif
+  return false;
 }
 
 void SettingsActivity::toggleSelectedSetting() {
@@ -331,9 +419,11 @@ void SettingsActivity::toggleSelectedSetting() {
     const uint8_t cur = setting.valueGetter();
     if (totalValues > 2) {
       const auto valueSetter = setting.valueSetter;
-      auto onSelect = [this, valueSetter, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
+      const bool readerFont = isReaderFontSetting(setting);
+      auto onSelect = [this, valueSetter, sleepScreenChanged, quickResumeTimeoutChanged, readerFont](int idx) {
         valueSetter(idx);
         syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
+        if (readerFont) loadReaderFontForSample();
         SETTINGS.saveToFile();
         rebuildSettings();
       };
@@ -348,6 +438,7 @@ void SettingsActivity::toggleSelectedSetting() {
       return;
     }
     setting.valueSetter((cur + 1) % totalValues);
+    if (isReaderFontSetting(setting)) loadReaderFontForSample();
   } else if (setting.type == SettingType::VALUE && setting.valuePtr != nullptr) {
     const int8_t currentValue = SETTINGS.*(setting.valuePtr);
     if (currentValue + setting.valueRange.step > setting.valueRange.max) {
@@ -357,6 +448,23 @@ void SettingsActivity::toggleSelectedSetting() {
     }
   } else if (setting.type == SettingType::ACTION) {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
+#if CROSSFADE_AUDIO
+    // CrossFade 6o: these rows lead to Wi-Fi. Leaving a screen that used it restarts the device: back to this section.
+    switch (setting.action) {
+      case SettingAction::Network:
+        net::wifiPage(net::WifiPage::WifiSettings);
+        [[fallthrough]];
+      case SettingAction::ClockSettings:
+      case SettingAction::KOReaderSync:
+      case SettingAction::OPDSBrowser:
+      case SettingAction::CheckForUpdates:
+      case SettingAction::DownloadFonts:
+        net::wifiPageOrigin(net::Screen::Settings, static_cast<uint8_t>(section));
+        break;
+      default:
+        break;
+    }
+#endif
 
     switch (setting.action) {
       case SettingAction::ControlsPower:
@@ -405,6 +513,13 @@ void SettingsActivity::toggleSelectedSetting() {
       case SettingAction::CustomiseStatusBar:
         startActivityForResult(std::make_unique<StatusBarSettingsActivity>(renderer, mappedInput), resultHandler);
         break;
+#if CROSSFADE_AUDIO
+      case SettingAction::HomeTiles:
+        if (auto activity = makeUniqueNoThrow<cf::home::CfHomeTilesActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), resultHandler);
+        }
+        break;
+#endif
       case SettingAction::ClockSettings:
         if (auto activity = makeUniqueNoThrow<ClockSettingsActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), resultHandler);
@@ -558,11 +673,40 @@ void SettingsActivity::toggleSelectedSetting() {
         }
         break;
       case SettingAction::About:
+#if CROSSFADE_AUDIO
+        // The About card's Device info, in the CrossFade look.
+        if (cf::active()) {
+          if (auto activity = makeUniqueNoThrow<cf::settings::CfDeviceInfoActivity>(renderer, mappedInput)) {
+            startActivityForResult(std::move(activity), nullptr);
+          } else {
+            LOG_ERR("SETTINGS", "OOM: CfDeviceInfoActivity");
+          }
+          break;
+        }
+#endif
         if (auto activity = makeUniqueNoThrow<AboutActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), nullptr);
         } else {
           LOG_ERR("SETTINGS", "OOM: AboutActivity");
         }
+        break;
+      case SettingAction::AppSetup:
+#if CROSSFADE_AUDIO
+        if (auto activity = makeUniqueNoThrow<cf::home::CfAppSetupActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        } else {
+          LOG_ERR("SETTINGS", "OOM: CfAppSetupActivity");
+        }
+#endif
+        break;
+      case SettingAction::HomeIndex:
+#if CROSSFADE_AUDIO
+        if (auto activity = makeUniqueNoThrow<cf::home::CfHomeIndexActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+        } else {
+          LOG_ERR("SETTINGS", "OOM: CfHomeIndexActivity");
+        }
+#endif
         break;
       case SettingAction::None:
         // Do nothing
@@ -685,6 +829,12 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
       rowItems_[i].value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
     }
   }
+#if CROSSFADE_AUDIO
+  if (cf::active()) {
+    cfView_.draw(renderer, section, settings, rowValues_);
+    return;
+  }
+#endif
 
   fui::ListProps props;
   props.items = rowItems_.data();
@@ -700,7 +850,16 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
   screen.list(props);
 }
 
+#if CROSSFADE_AUDIO
+void SettingsActivity::drawChrome() {
+  if (!cf::active()) UiListActivity::drawChrome();
+}
+#endif
+
 void SettingsActivity::drawFooter() {
+#if CROSSFADE_AUDIO
+  if (cf::active()) return;
+#endif
   const int selected = nav.selected;
   const bool picker =
       selected >= 0 && selected < static_cast<int>(settings.size()) &&

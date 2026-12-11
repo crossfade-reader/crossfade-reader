@@ -1,0 +1,225 @@
+{
+  "platform_list": [
+    {
+      "platform_id": 1,
+      "route_list": [
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Yuen Long",
+          "dest_ch": "元朗",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "-",
+          "time_ch": "-",
+          "special": 0,
+          "route_no": "615",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "A",
+          "dest_en": "Tin Yat",
+          "dest_ch": "天逸",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "7 mins",
+          "time_ch": "7 分鐘",
+          "special": 0,
+          "route_no": "751",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "A",
+          "dest_en": "Yuen Long",
+          "dest_ch": "元朗",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "12 mins",
+          "time_ch": "12 分鐘",
+          "special": 0,
+          "route_no": "610",
+          "stop": 0
+        },
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Yuen Long",
+          "dest_ch": "元朗",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "13 mins",
+          "time_ch": "13 分鐘",
+          "special": 0,
+          "route_no": "614",
+          "stop": 0
+        },
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Yuen Long",
+          "dest_ch": "元朗",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "19 mins",
+          "time_ch": "19 分鐘",
+          "special": 0,
+          "route_no": "615",
+          "stop": 0
+        }
+      ]
+    },
+    {
+      "platform_id": 2,
+      "route_list": [
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "Arriving",
+          "time_ch": "即將抵達",
+          "special": 0,
+          "route_no": "614",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "A",
+          "dest_en": "Yau Oi",
+          "dest_ch": "友愛",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "7 mins",
+          "time_ch": "7 分鐘",
+          "special": 0,
+          "route_no": "751",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "A",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "8 mins",
+          "time_ch": "8 分鐘",
+          "special": 0,
+          "route_no": "610",
+          "stop": 0
+        },
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "16 mins",
+          "time_ch": "16 分鐘",
+          "special": 0,
+          "route_no": "615",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "A",
+          "dest_en": "Yau Oi",
+          "dest_ch": "友愛",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "17 mins",
+          "time_ch": "17 分鐘",
+          "special": 0,
+          "route_no": "751",
+          "stop": 0
+        },
+        {
+          "train_length": 1,
+          "arrival_departure": "A",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "18 mins",
+          "time_ch": "18 分鐘",
+          "special": 0,
+          "route_no": "614",
+          "stop": 0
+        }
+      ]
+    },
+    {
+      "platform_id": 3
+    },
+    {
+      "platform_id": 5,
+      "route_list": [
+        {
+          "train_length": 2,
+          "arrival_departure": "D",
+          "dest_en": "Sam Shing",
+          "dest_ch": "三聖",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "10 mins",
+          "time_ch": "10 分鐘",
+          "special": 0,
+          "route_no": "505",
+          "stop": 0
+        },
+        {
+          "train_length": 2,
+          "arrival_departure": "D",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "11 mins",
+          "time_ch": "11 分鐘",
+          "special": 0,
+          "route_no": "614P",
+          "stop": 0
+        }
+      ]
+    },
+    {
+      "platform_id": 6,
+      "route_list": [
+        {
+          "train_length": 2,
+          "arrival_departure": "D",
+          "dest_en": "Tuen Mun Ferry Pier",
+          "dest_ch": "屯門碼頭",
+          "additionalInfo1": "",
+          "routeRemarkEng2": "",
+          "routeRemarkChi2": "",
+          "time_en": "8 mins",
+          "time_ch": "8 分鐘",
+          "special": 0,
+          "route_no": "615P",
+          "stop": 0
+        }
+      ]
+    }
+  ],
+  "status": 1,
+  "system_time": "2026-12-04 12:43:35"
+}

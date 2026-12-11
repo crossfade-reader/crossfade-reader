@@ -1,3 +1,8 @@
+#include "network/WifiStart.h"
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "network/NetSession.h"
+#endif
 #include "FontDownloadActivity.h"
 
 #include <ArduinoJson.h>
@@ -8,6 +13,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
 #include <strings.h>
 
@@ -70,11 +76,29 @@ void FontDownloadActivity::onBackButton() {
   requestUpdate();
 }
 
+namespace {
+// ArduinoJson allocator that prefers external RAM and falls back to the ordinary heap (no PSRAM, or it is full).
+struct ExternalRamAllocator final : ArduinoJson::Allocator {
+  void* allocate(size_t n) override {
+    void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : malloc(n);
+  }
+  void deallocate(void* p) override { free(p); }
+  void* reallocate(void* p, size_t n) override {
+    void* q = heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return q ? q : realloc(p, n);
+  }
+};
+}  // namespace
+
 // --- Lifecycle ---
 
 void FontDownloadActivity::onEnter() {
   UiListActivity::onEnter();
-  WiFi.mode(WIFI_STA);
+#if CROSSFADE_AUDIO
+  net::wifiPage(net::WifiPage::FontDownload);  // CrossFade 6o: where a restart for Wi-Fi comes back to
+#endif
+  if (net::wifiMayStart()) WiFi.mode(WIFI_STA);  // refused: the Wi-Fi page below says so
   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
                          [this](const ActivityResult& result) { onWifiSelectionComplete(!result.isCancelled); });
 }
@@ -201,7 +225,10 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     return false;
   }
 
-  JsonDocument doc;
+  // CrossFade 6o-3: the list's DOM lives in external RAM. In internal RAM it took what Wi-Fi had left (about 53 KB
+  // on the Picco), and the radio's next small allocation aborted the firmware (phy_track_pll_init, ESP_ERR_NO_MEM).
+  static ExternalRamAllocator manifestAllocator;
+  JsonDocument doc(&manifestAllocator);
   DeserializationError err;
   {
     // "styles" is the only key the catalog never reads. Dropping it keeps the
@@ -801,7 +828,7 @@ void FontDownloadActivity::buildScreen(UiScreen& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the status and the row edge
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
 }
 
 void FontDownloadActivity::rebuildRowItems() {

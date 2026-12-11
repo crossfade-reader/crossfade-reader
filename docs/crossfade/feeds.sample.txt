@@ -1,0 +1,10 @@
+# CrossFade Podcasts: subscriptions.
+# Copy this file to the SD card as /podcasts/feeds.txt (one RSS address per line; lines starting with # are notes),
+# then open Podcasts and tap Update (it uses Wi-Fi). Shows can also be added in the app: Shows > Add feed.
+# Wi-Fi file transfer can upload this file while the card has none, and never shows, sends back or replaces it.
+
+# The Daily (The New York Times; hosted on Simplecast)
+https://feeds.simplecast.com/54nAGcIl
+
+# IMO with Michelle Obama and Craig Robinson (Higher Ground; hosted on ART19)
+https://rss.art19.com/hga-imo

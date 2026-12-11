@@ -1,3 +1,7 @@
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "audio/AudioPlayer.h"
+#endif
 #include "MappedInputManager.h"
 
 #include <BoardConfig.h>
@@ -85,6 +89,12 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
           break;
         case CrossPointSettings::PWR_FRONTLIGHT:
           homeAction = HomeButtonAction::ToggleFrontlight;
+          break;
+        case CrossPointSettings::PWR_PLAY_PAUSE:
+#if CROSSFADE_AUDIO
+          // Pause or resume whatever the player holds; nothing loaded, nothing happens.
+          if (audio::Player::get().active()) audio::Player::get().togglePause();
+#endif
           break;
       }
     }
@@ -393,13 +403,13 @@ MappedInputManager::SwipeDir MappedInputManager::wasSwipe(int* startX, int* star
 // Edge classification (which swipe counts as an edge gesture) lives in the
 // SDK; only the MEANING of each edge — back, menu, home, light panel, and the
 // home-key remap — is decided here.
-bool MappedInputManager::wasEdgeSwipe(const freeink::ui::ScreenEdge edge) const {
+bool MappedInputManager::wasEdgeSwipe(const freeink::ui::ScreenEdge edge, const float edgeFrac) const {
   int sx = 0;
   int sy = 0;
   int ex = 0;
   int ey = 0;
   if (!decodeSwipe(sx, sy, ex, ey)) return false;
-  const bool hit = fui::edgeSwipe(edge, sx, sy, ex, ey, renderer.getScreenWidth(), renderer.getScreenHeight());
+  const bool hit = fui::edgeSwipe(edge, sx, sy, ex, ey, renderer.getScreenWidth(), renderer.getScreenHeight(), edgeFrac);
   if (hit) rememberTouchHeldTime();
   return hit;
 }
@@ -422,7 +432,7 @@ bool MappedInputManager::wasBackGesture() const {
   // Back = left-to-right swipe starting near the left edge. Edge-anchored so that
   // mid-screen horizontal swipes stay available to activities that consume
   // SwipeDir::Left/Right (e.g. percent selection, image viewer).
-  return wasEdgeSwipe(fui::ScreenEdge::Left);
+  return wasEdgeSwipe(fui::ScreenEdge::Left, narrowBackEdge ? 0.06f : -1.0f);
 }
 
 bool MappedInputManager::wasTopEdgeDownSwipe() const { return wasEdgeSwipe(fui::ScreenEdge::Top); }

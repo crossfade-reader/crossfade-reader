@@ -35,6 +35,22 @@ enum Color : uint8_t { Clear = 0x00, White = 0x01, LightGray = 0x05, DarkGray = 
 class GfxRenderer {
  public:
   enum RenderMode { BW, GRAYSCALE_LSB, GRAYSCALE_MSB };
+
+  // A screen that draws some pixels in the panel's own greys keeps them in an overlay: the frame holds those
+  // pixels black, and after the frame is shown the overlay lightens them (CrossFade: crossfade/ui/CfGfx.cpp).
+  class GreyOverlay {
+   public:
+    virtual ~GreyOverlay() = default;
+    // clearScreen() was called: forget the grey pixels of the last frame.
+    virtual void cleared() = 0;
+    // The frame is about to be shown. True: the overlay showed it itself, greys included, in one pass (the
+    // panel's absolute grey mode); the normal display call and shown() are then skipped.
+    virtual bool show(const GfxRenderer& renderer, uint8_t* fb, size_t n) = 0;
+    // The frame has been shown (blocking). fb is the frame buffer, n its size.
+    virtual void shown(const GfxRenderer& renderer, uint8_t* fb, size_t n) = 0;
+    // Grey pixels are waiting: the frame must be shown with the blocking call.
+    virtual bool pending() const = 0;
+  };
   enum class DitherMode { Replace, PreserveInk };
 
   // Logical screen orientation from the perspective of callers
@@ -51,6 +67,7 @@ class GfxRenderer {
   HalDisplay& display;
   RenderMode renderMode;
   mutable bool absoluteGrayPlanes = false;
+  GreyOverlay* greyOverlay_ = nullptr;
   bool ditherImagesInBw = false;
   Orientation orientation;
   bool fadingFix;
@@ -506,6 +523,10 @@ class GfxRenderer {
     GfxRenderer& renderer_;
     bool active_ = false;
   };
+
+  void setGreyOverlay(GreyOverlay* overlay) { greyOverlay_ = overlay; }
+  // Where logical pixel (x, y) lives in the frame buffer. False when it is off the panel.
+  bool panelBit(int x, int y, uint32_t& byteIndex, uint8_t& mask) const;
 
   // Low level functions
   uint8_t* getFrameBuffer() const;

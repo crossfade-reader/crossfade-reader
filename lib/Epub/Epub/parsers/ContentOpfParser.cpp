@@ -3,6 +3,7 @@
 #include <FsHelpers.h>
 #include <Logging.h>
 #include <Serialization.h>
+#include <XmlParserCreate.h>
 #include <XmlParserUtils.h>
 
 #include <cctype>
@@ -112,7 +113,7 @@ std::optional<float> parseFiniteFloat(const std::string& value) {
 }  // namespace
 
 bool ContentOpfParser::setup() {
-  parser = XML_ParserCreate(nullptr);
+  parser = createXmlParser();
   if (!parser) {
     LOG_DBG("COF", "Couldn't allocate memory for parser");
     return false;

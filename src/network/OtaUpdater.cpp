@@ -17,13 +17,35 @@
 
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
+#include "audio/AudioConfig.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/about/CfVersion.h"
+#endif
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+// CrossFade's own releases. An image built from this fork never asks CrossPoint's: CrossPoint's firmware would
+// replace CrossFade on the device.
+constexpr char kCrossFadeLatestReleaseUrl[] =
+    "https://api.github.com/repos/crossfade-reader/crossfade-reader/releases/latest";
+// The release asset for this board: crossfade-<version>-<board>.bin.
+constexpr char kCrossFadeAssetPrefix[] = "crossfade-";
+
+// The number a release's tag is compared with: CrossFade's own where the build has one (CrossFade's releases are
+// tagged with it), else CrossPoint's.
+#ifdef CROSSFADE_VERSION
+constexpr const char* kRunningVersion = CROSSFADE_VERSION;
+#else
+constexpr const char* kRunningVersion = CROSSPOINT_VERSION;
+#endif
+
+// "v1.2.3" and "1.2.3" name the same release (the release workflow drops the "v" from its asset names).
+const char* versionOfTag(const char* tag) { return (tag[0] == 'v' || tag[0] == 'V') ? tag + 1 : tag; }
 }  // namespace
 
+const char* OtaUpdater::currentVersion() { return kRunningVersion; }
+
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
-  LOG_DBG("OTA", "Checking for update (current: %s)", CROSSPOINT_VERSION);
+  LOG_DBG("OTA", "Checking for update (current: %s)", kRunningVersion);
 
   // Stream the ~32KB release JSON straight into the parser as it arrives.
   // Buffering the whole body in a std::string would add a growing allocation
@@ -38,7 +60,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   ReleaseJsonParser& releaseParser = *releaseParserPtr;
   releaseParser.setFirmwareAssetName("");
-  // Each board updates from crosspoint-<version>-<device>.bin. The combined
+  // Each board updates from crossfade-<version>-<device>.bin. The combined
   // C3 image uses x3-x4; other asset suffixes match their firmware board tag.
   const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
   char assetSuffix[20] = "-x3-x4";
@@ -48,13 +70,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   char assetName[48] = {};
   bool assetNameSet = false;
-  const bool ok = HttpDownloader::fetchUrl(latestReleaseUrl, [&](const uint8_t* data, size_t len) {
+#if CROSSFADE_AUDIO
+  const HttpDownloader::AgentOverride agent(cf::about::userAgent());  // CrossFade's own releases
+#endif
+  const bool ok = HttpDownloader::fetchUrl(kCrossFadeLatestReleaseUrl, [&](const uint8_t* data, size_t len) {
     size_t offset = 0;
     while (!assetNameSet && offset < len) {
       releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
       offset++;
       if (releaseParser.foundTag()) {
-        snprintf(assetName, sizeof(assetName), "crosspoint-%s%s.bin", releaseParser.getTagName(), assetSuffix);
+        snprintf(assetName, sizeof(assetName), "%s%s%s.bin", kCrossFadeAssetPrefix,
+                 versionOfTag(releaseParser.getTagName()), assetSuffix);
         releaseParser.setFirmwareAssetName(assetName);
         assetNameSet = true;
       }
@@ -63,6 +89,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     return true;
   });
   if (!ok) {
+    // GitHub answers 404 while a repository has no release (or is not public): nothing to offer.
+    if (HttpDownloader::lastStatus() == 404) {
+      LOG_INF("OTA", "No release published");
+      return NO_UPDATE;
+    }
     LOG_ERR("OTA", "Release check fetch failed");
     return HTTP_ERROR;
   }
@@ -80,7 +111,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     return NO_UPDATE;
   }
 
-  latestVersion = releaseParser.getTagName();
+  latestVersion = versionOfTag(releaseParser.getTagName());
   otaUrl = releaseParser.getFirmwareUrl();
   otaSize = releaseParser.getFirmwareSize();
   totalSize = otaSize;
@@ -92,17 +123,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
 }
 
 bool OtaUpdater::isUpdateNewer() const {
-  if (!updateAvailable || latestVersion.empty() || latestVersion == CROSSPOINT_VERSION) {
+  if (!updateAvailable || latestVersion.empty() || latestVersion == kRunningVersion) {
     return false;
   }
 
-  int currentMajor, currentMinor, currentPatch;
-  int latestMajor, latestMinor, latestPatch;
+  int currentMajor = 0, currentMinor = 0, currentPatch = 0;
+  int latestMajor = 0, latestMinor = 0, latestPatch = 0;
 
-  const auto currentVersion = CROSSPOINT_VERSION;
+  const auto currentVersion = kRunningVersion;
 
-  // semantic version check (only match on 3 segments)
-  sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
+  // semantic version check (only match on 3 segments); a tag that is not three numbers is never newer
+  if (sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch) != 3) return false;
   sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
 
   /*
@@ -174,6 +205,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   // the inactive OTA slot, but esp_ota_abort() below means it never becomes
   // the boot target.
   board_tag::Scanner tagScanner;
+#if CROSSFADE_AUDIO
+  const HttpDownloader::AgentOverride agent(cf::about::userAgent());
+#endif
   const bool fetchOk = HttpDownloader::fetchUrl(otaUrl, [&](const uint8_t* data, size_t len) {
     if (hdrLen < sizeof(hdr)) {
       const size_t take = std::min(len, sizeof(hdr) - hdrLen);

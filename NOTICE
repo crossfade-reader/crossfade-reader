@@ -1,0 +1,109 @@
+CrossFade
+A fork of CrossPoint Reader (https://github.com/crosspoint-reader/crosspoint-reader) that adds audio.
+CrossPoint's own notices are in LICENSE and in licenses/; this file lists what the audio code adds.
+Everything below is built only with CROSSFADE_AUDIO (platformio.ini, [crossfade_audio]).
+
+Audio decoding and processing, in lib/AudioCore/src/vendor/. The exact versions and the local changes
+are in lib/AudioCore/README.md; each component's licence text is beside its code. One component, Espressif's
+esp_audio_codec, is not in the repository and is fetched when the firmware is built: see its entry.
+
+- minimp3 by lieff, CC0 1.0 Universal
+  https://github.com/lieff/minimp3, commit 142823796ab8efa55e1bf11406028f3be77ecceb (minimp3.h only)
+  Licence: lib/AudioCore/src/vendor/minimp3/LICENSE
+
+- esp_audio_codec by Espressif Systems (Shanghai) CO., LTD, release 2.6.2: the AAC decoder of a build with
+  -DCROSSFADE_AAC=1 (the Picco builds, platformio.ini [crossfade_audio]).
+  https://github.com/espressif/esp-adf-libs, directory esp_audio_codec,
+  commit f9110cbb471b4017b0faf9bd48fcac84c61ecb6d
+  "Espressif Modified MIT" licence: for use with Espressif Systems products only; redistribution for use
+  with other products is prohibited.
+  This component is NOT in this repository. It is a prebuilt binary library: the build fetches the release
+  archive from the ESP Component Registry, checks its SHA-256 and links lib/esp32s3/libesp_audio_codec.a
+  (lib/AudioCore/aac_switch.py). Only its AAC decoder is called and linked.
+  The AAC decoder inside it is, by Espressif's notice, Copyright (c) 2005-2008 The Android Open Source
+  Project, Apache License 2.0.
+  Licence and notices: licenses/Espressif-Modified-MIT.txt
+  A build with -DCROSSFADE_AAC=0 contains none of it.
+
+- dr_flac by David Reid, public domain (Unlicense) or MIT No Attribution
+  https://github.com/mackron/dr_libs, commit 7f032b984ae5dd3ab8a58721375aca9200f91965 (dr_flac.h, v0.13.5)
+  Licence: lib/AudioCore/src/vendor/dr_flac/LICENSE
+
+- Sonic by Bill Cox, Apache License 2.0
+  https://github.com/waywardgeek/sonic, commit b93885dcb70aae50c6f76b0fe4e0868f029a077e (sonic.c, sonic.h)
+  Licence: lib/AudioCore/src/vendor/sonic/LICENSE
+
+USB audio output:
+
+- lib/EspIdfUsbHost: the usb component (USB Host Library) of ESP-IDF v5.5.5, commit b774170ff46,
+  Copyright 2015-2026 Espressif Systems (Shanghai) CO LTD, Apache License 2.0.
+  The files in lib/EspIdfUsbHost/src/idf are copied unchanged and compiled with a larger control
+  transfer limit (lib/EspIdfUsbHost/src/usb_host_rebuild.h).
+  Licence: lib/EspIdfUsbHost/LICENSE
+
+- lib/UsbHostUac: Espressif usb_host_uac 1.5.0 (USB Audio Class host driver, from the ESP Component
+  Registry), Copyright Espressif Systems (Shanghai) CO LTD, Apache License 2.0, with USB Audio Class
+  2.0 playback and other changes added; the changes are marked "CrossInk:" in the source.
+  Licence: lib/UsbHostUac/LICENSE
+
+Bluetooth LE Audio output (built only with CROSSFADE_AUDIO_LE as well):
+
+- lib/liblc3: Google liblc3 (LC3 codec), tag v1.1.3, commit 96a3af0beb5487aca3b98a4b992a539a1f6d80d1,
+  Copyright 2022 Google LLC, Apache License 2.0 (https://github.com/google/liblc3).
+  src/ and include/ are copied unchanged; the firmware uses the encoder only (the host tests also decode).
+  Licence: lib/liblc3/LICENSE
+
+App host:
+
+- The drawing interface in src/apps/AppCanvas.h and AppCanvas.cpp follows the PluginRenderer of SUMI
+  by psychoplath9450 (https://github.com/psychoplath9450/SUMI, version 0.6.4), Copyright (c) 2025-2026
+  SUMI Contributors, MIT License. Licence: licenses/SUMI-MIT.txt
+
+- The To-do list (src/apps/todo), the Pomodoro timer (src/apps/pomodoro) and the Calculator (src/apps/tools) are
+  adapted from SUMI's plugins TodoList.h, PomodoroApp.h and ToolSuite.h (SUMI 0.6.4, same authors and licence),
+  by way of WriteInk's ports of them; the files that come from them keep SUMI's notice in their headers.
+  The line reader (src/apps/AppLineReader.h) and the seven-segment digits (src/apps/AppSegments.h) come from
+  WriteInk's app framework, which is built on SUMI's plugin helpers.
+  SUMI Contributors, MIT License (the licence text is the one in LICENSE).
+
+Games (Checkers, Chess, Solitaire, Crossword, Word Search; src/apps/{checkers,chess,solitaire,crossword,wordsearch},
+src/apps/GameKit.h). Built only with CROSSFADE_AUDIO, like the app host. They come from the WriteInk firmware
+(a CrossInk fork, MIT), whose apps were ported from SUMI:
+
+- Checkers, Chess and Solitaire adapt SUMI's src/plugins/Checkers.h, ChessGame.h and Solitaire.h by
+  psychoplath9450 (https://github.com/psychoplath9450/SUMI, version 0.6.4), Copyright (c) 2025-2026 SUMI
+  Contributors, MIT License. The licence text is in licenses/borrowed-code.txt. The rules files (CheckersRules.h,
+  ChessEngine.h/.cpp, Klondike.h) keep their SUMI headers; the screens (CheckersApp.h, ChessApp.h,
+  SolitaireApp.h) are rewritten for touch and the CrossFade look.
+- The chess pieces (src/apps/chess/ChessPieces.h, made by scripts/generate_chess_pieces.py) are bitmaps
+  rendered from the chess glyphs of Noto Sans Symbols 2, Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/symbols), SIL Open Font License 1.1. The bitmaps are a derived work of the
+  font under that licence; the font itself is not in this repository. Solitaire's cards, suits and the
+  Checkers pieces are drawn by code (no artwork files).
+- Crossword and Word Search are WriteInk's own (no third-party code). The crossword bank
+  (src/apps/crossword/puzzles.txt, built by scripts/crossword_bank.py from scripts/crossword/fills.json and
+  clues.tsv) has clues written for CrossInk, under this repository's licence; the word list used to make the
+  grids is not shipped (see src/apps/crossword/README.md). Word Search's word lists
+  (src/apps/wordsearch/WordSearchThemes.h) are written for WriteInk.
+
+Wi-Fi transfer pages (src/network/html):
+
+- Hanken Grotesk, Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk),
+  SIL Open Font License 1.1. src/network/html/assets/HankenGrotesk-Latin.ttf is the variable font limited to
+  weights 400 to 800 and to Latin letters, digits and common punctuation (made with fontTools). The licence text is
+  in licenses/fonts.txt.
+
+Home widgets data (lib/Cosmos, src/crossfade/cosmos; ported from WriteInk's Cosmos home theme):
+
+- lib/Cosmos/third_party/astronomy: Astronomy Engine for C/C++ by Don Cross, MIT License,
+  Copyright (c) 2019-2025 Don Cross (https://github.com/cosinekitty/astronomy). astronomy.c and astronomy.h as
+  WriteInk vendored them (the upstream release was not recorded there), with one marked change: lunar eclipse
+  searches skip the durations when ASTRONOMY_ENGINE_NO_ECLIPSE_DURATIONS is defined ("CrossInk patch").
+  Licence: lib/Cosmos/third_party/astronomy/LICENSE
+- lib/Cosmos/CosmosPluto.h: Pluto by the 43-term series of J. Meeus, Astronomical Algorithms (ch. 37), with
+  coefficients WriteInk fitted to Swiss Ephemeris output (its scripts/cosmos_pluto_fit.py): numbers, no code.
+- src/crossfade/cosmos/CosmosStations.cpp: NYC subway parent stop IDs from MTA's GTFS static stops.txt and TfL
+  NaPTAN StopPoint IDs: identifiers and station names, no code.
+- Data at run time, no key: Open-Meteo (forecast, geocoding, air quality; CC BY 4.0 data), api.zippopotam.us,
+  TfL Unified API ("Powered by TfL Open Data"), MTA GTFS-realtime feeds. The personal reading uses FreeAstroAPI
+  with the user's own key.

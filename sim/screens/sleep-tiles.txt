@@ -1,0 +1,4 @@
+# The tiles sleep screen (made-up content): the day, the clock, the book read last and four tiles.
+wait 1000
+sleephub tiles
+shot @OUT@

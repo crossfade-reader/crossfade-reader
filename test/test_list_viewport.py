@@ -27,6 +27,7 @@ struct UiListActivity {
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return count; }
   void syncListViewport(UiScreen&, fui::ListProps&, int = 0);
+  bool cfSyncList(fui::ListProps&, int) { return false; }  // the stock look
 };
 """ + method + r"""
 int main() {

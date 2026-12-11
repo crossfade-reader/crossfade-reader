@@ -1,0 +1,4 @@
+# Home -> Settings
+wait 2500
+tap 100 682
+shot @OUT@

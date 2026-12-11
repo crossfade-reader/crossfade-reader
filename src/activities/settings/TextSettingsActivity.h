@@ -115,4 +115,7 @@ class TextSettingsActivity final : public UiTabListActivity {
   ThemeMetrics metrics_ = {};
   int afterHeader = 0;
   int previewHeight = 0;
+  // The CrossFade look: the page header, the framed sample (the Reader page's) and the segmented tabs.
+  void cfGeometry();
+  bool cfChrome();
 };

@@ -23,6 +23,7 @@ class Element {
     this.focusCalls = [];
   }
   appendChild(child) { this.children.push(child); return child; }
+  insertAdjacentHTML() {}
   addEventListener(type, callback) { this.listeners[type] = callback; }
   scrollIntoView(options) { this.scrollCalls.push(options); }
   focus(options) { this.focusCalls.push(options); }
@@ -75,7 +76,7 @@ test('settings page lists all installed plugins and provides anchors before scri
       assert.equal(cards.children[0].id, 'plugin-pluginhub');
       assert.equal(pending.length, 0);
       assert.match(cards.children[1].textContent, /Native/);
-      assert.match(cards.children[2].textContent, /File Manager page/);
+      assert.match(cards.children[2].textContent, /Files page/);
     }
   });
   assert.equal(discovered, true);
@@ -123,24 +124,28 @@ async function runPluginsPage(plugins) {
   });
   const picker = new Element('div');
   picker.hidden = true;
-  const select = new Element('select');
+  const heading = new Element('h2');
   const emptyState = new Element('div');
   emptyState.hidden = true;
+  const note = new Element('p');
   const message = new Element('p');
   const elements = {
     'plugin-container': host,
     'plugin-picker': picker,
-    'plugin-select': select,
+    'plugin-heading': heading,
+    'plugin-note': note,
     'empty-state': emptyState
   };
   let onDiscovered;
   const document = {
+    cookie: 'cpPlugins=1',
     getElementById: id => elements[id] || host.children.find(child => child.id === id) || null,
     querySelector: selector => selector === '#empty-state p' ? message : null,
     createElement: tag => new Element(tag)
   };
   const context = {
     document,
+    cfIcon: () => '',
     loadPlugins: async (mount, beforeLoad, callback) => {
       assert.equal(mount, 'settings');
       assert.equal(beforeLoad, null);
@@ -152,7 +157,7 @@ async function runPluginsPage(plugins) {
   vm.createContext(context);
   vm.runInContext(script, context, { filename: 'PluginsPage.html' });
   await new Promise(resolve => setImmediate(resolve));
-  return {host, picker, select, emptyState, onDiscovered};
+  return {host, picker, emptyState, note, onDiscovered};
 }
 
 test('plugin list handler preserves the 64 KiB manifest read limit', () => {
@@ -165,17 +170,18 @@ test('plugin list handler preserves the 64 KiB manifest read limit', () => {
   assert.match(handler, /Storage\.readFileToString\("WEB", e\.dir \+ "\/" \+ filename, maxBytes, raw\)/);
 });
 
-test('Plugins page dropdown navigates to every discovered plugin card', async () => {
-  const {host, picker, select, onDiscovered} = await runPluginsPage(installed.slice());
+test('Plugins page list navigates to every discovered plugin card', async () => {
+  const {host, picker, onDiscovered} = await runPluginsPage(installed.slice());
   assert.equal(typeof onDiscovered, 'function');
   assert.equal(picker.hidden, false);
-  assert.equal(select.children.length, host.children.length);
+  assert.equal(picker.children.length, host.children.length);
   for (let i = 0; i < host.children.length; i++) {
     const card = host.children[i];
-    const option = select.children[i];
-    assert.equal(option.value, card.id);
-    select.value = option.value;
-    select.listeners.change();
+    const row = picker.children[i];
+    assert.equal(row.href, '#' + card.id);
+    let prevented = false;
+    row.listeners.click({preventDefault() { prevented = true; }});
+    assert.equal(prevented, true);
     assert.equal(card.scrollCalls.length, 1);
     assert.equal(card.scrollCalls[0].behavior, 'smooth');
     assert.equal(card.scrollCalls[0].block, 'start');
@@ -185,9 +191,16 @@ test('Plugins page dropdown navigates to every discovered plugin card', async ()
   }
 });
 
-test('Plugins page hides jump picker when discovery returns no plugins', async () => {
-  const {picker, select, emptyState} = await runPluginsPage([]);
+test('Plugins page hides the list when discovery returns no plugins', async () => {
+  const {picker, emptyState} = await runPluginsPage([]);
   assert.equal(picker.hidden, true);
-  assert.equal(select.children.length, 0);
+  assert.equal(picker.children.length, 0);
   assert.equal(emptyState.hidden, false);
+});
+
+test('Plugins page shows its experimental note only while plugins are on', async () => {
+  const html = fs.readFileSync(path.join(root, 'src/network/html/PluginsPage.html'), 'utf8');
+  assert.match(html, /From CrossPoint\. Experimental on CrossFade\./);
+  const {note} = await runPluginsPage(installed.slice());
+  assert.equal(note.hidden, false);
 });

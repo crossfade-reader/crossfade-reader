@@ -14,7 +14,12 @@
 #include "activities/ActivityManager.h"
 #include "activities/browser/OpdsBookBrowserActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "audio/AudioConfig.h"
 #include "components/UITheme.h"
+#include "crossfade/ui/CfTheme.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/ui/CfList.h"
+#endif
 #include "util/OpdsFilename.h"
 
 namespace fui = freeink::ui;
@@ -86,7 +91,8 @@ void OpdsServerListActivity::rebuildRowItems() {
     rowItems_.push_back(item);
   }
   fui::ListItem addServer;
-  addServer.label = tr(STR_ADD_SERVER);
+  // The CrossFade look's empty page says "No catalogs yet" over an "Add a catalog" row.
+  addServer.label = cfLook() && serverCount == 0 ? tr(STR_CF_RS_ADD_CATALOG) : tr(STR_ADD_SERVER);
   addServer.actionValue = static_cast<int16_t>(serverCount);
   rowItems_.push_back(addServer);
 
@@ -226,13 +232,32 @@ void OpdsServerListActivity::buildScreen(UiScreen& screen) {
     rowItems_[serverCount + 2].subtitle = I18N.get(opdsFormatLabel(SETTINGS.opdsFilenameFormat));
   }
 
+#if CROSSFADE_AUDIO
+  if (cfLook() && OPDS_STORE.getServers().empty()) {
+    cf::ui::messageBlock(renderer, cf::ui::kListTop + 6, cf::ui::MessageIcon::Book, tr(STR_CF_RS_NO_CATALOGS), nullptr);
+  }
+#endif
   fui::ListProps props;
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   syncListViewport(screen, props);
-  screen.list(props);
+  drawList(screen, props);
+}
+
+int OpdsServerListActivity::cfListTop() const {
+#if CROSSFADE_AUDIO
+  // Under the empty page's message when there is no catalog yet.
+  if (OPDS_STORE.getServers().empty()) {
+    return cf::ui::kListTop + 6 + 28 + 16 + cf::lineBox(cf::face::rowLabel()) + 2 + 14;
+  }
+#endif
+  return UiListActivity::cfListTop();
+}
+
+bool OpdsServerListActivity::cfRowOpens(const int index) const {
+  return index <= static_cast<int>(OPDS_STORE.getServers().size());  // the catalogs and "Add"
 }
 
 void OpdsServerListActivity::render(RenderLock&& lock) {

@@ -59,6 +59,8 @@ struct BuildStats {
 };
 
 // Walk `rootPath`, write `/.crosspoint/library.idx`, and report what happened.
+// Only /books and its subfolders are listed, whatever the root ("/" walks the
+// card root's entries to reach /books, keeping the folder's own spelling).
 // The previous index, including its monotonic "recently added" counter, is read
 // internally so callers cannot accidentally split one rebuild state across two
 // file opens.
@@ -76,8 +78,9 @@ const char* libraryIndexPath();
 bool markLibraryIndexDirty();
 bool isLibraryIndexDirty();
 
-// Whether `path` (a full path or a bare name) passes the walk's name filter: a
-// book extension, and no hidden or system folder or file name.
+// Whether `path` (a full path; a bare name is a file in the root) passes the
+// walk's name filter: inside /books (any case), a book extension, and no hidden
+// or system folder or file name.
 bool isLibraryBookFile(std::string_view path);
 
 }  // namespace library

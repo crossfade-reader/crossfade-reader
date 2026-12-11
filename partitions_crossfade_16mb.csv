@@ -1,0 +1,11 @@
+# CrossFade layout for 16 MB boards other than the Picco (X4 Pro, Metalio EINK4, PaperMono, Sticky, EEGO A4): one
+# large app slot, as on the Picco. The CrossFade image (about 9.6 MB with audio, earbuds and the new screens) does not
+# fit two slots in 16 MB, so there is no second slot and the reader cannot update itself: updates are installed over
+# USB (CF_SINGLE_APP_SLOT hides the two update rows in Settings). nvs and otadata sit where stock CrossPoint has
+# them. A board moves to this layout with a full flash (bootloader, this table, boot_app0 and the app).
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+otadata,  data, ota,     0xe000,   0x2000,
+app0,     app,  ota_0,   0x10000,  0xC00000,
+spiffs,   data, spiffs,  0xC10000, 0x3E0000,
+coredump, data, coredump,0xFF0000, 0x10000,

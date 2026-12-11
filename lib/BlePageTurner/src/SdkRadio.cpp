@@ -39,7 +39,16 @@ Peer peerOf(const char* addr, const char* name) { return Peer{addr, name}; }
 }  // namespace
 
 bool compiledIn() { return true; }
+#if CROSSFADE_AUDIO_LE
+}  // namespace bleturner::port
+// CrossFade: one NimBLE stack, two users. True while the Bluetooth earbud link (src/leaudio) holds or wants the
+// radio: the page turner's stack does not start then.
+extern "C" bool crossfadeLeRadioClaimed(void);
+namespace bleturner::port {
+bool begin() { return !crossfadeLeRadioClaimed() && hid().begin("FreeInk"); }
+#else
 bool begin() { return hid().begin("FreeInk"); }
+#endif
 bool end(const uint32_t timeoutMs) { return hid().end(timeoutMs); }
 bool running() { return hid().isRunning(); }
 bool stopping() { return hid().isStopping(); }

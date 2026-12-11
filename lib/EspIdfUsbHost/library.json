@@ -1,0 +1,12 @@
+{
+  "name": "EspIdfUsbHost",
+  "version": "5.5.5",
+  "description": "ESP-IDF 5.5.5's usb component (USB Host Library), rebuilt for CrossFade audio with CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048 in place of the prebuilt SDK's 256. src/idf is copied unchanged from ESP-IDF v5.5.5 (commit b774170ff46); Apache-2.0, see LICENSE. CrossInk files are marked 'CrossInk:'.",
+  "build": {
+    "libArchive": false,
+    "srcFilter": [
+      "+<*.c>",
+      "-<idf/>"
+    ]
+  }
+}

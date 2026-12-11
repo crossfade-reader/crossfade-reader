@@ -18,6 +18,7 @@ class RecentBooksStore : public PersistableStore<RecentBooksStore> {
 
  private:
   std::vector<RecentBook> recentBooks;
+  bool unsaved = false;  // addBook's last save failed: the next addBook writes even when nothing changed
 
   RecentBooksStore() = default;
   ~RecentBooksStore() = default;

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!--#include file="shared/Head.html.inc" -->
+<title>CrossFade</title>
+</head>
+<body class="web-ui">
+<form class="tx-lock" id="lockForm" autocomplete="off">
+  <svg viewBox="0 0 64 64" width="88" height="88"><g fill="none" stroke-width="8"><path d="M8 12C11.4 12 14.64 13.52 17.77 15.97" stroke="#111"/><path d="M17.48 15.74C20.16 17.79 22.77 20.51 25.34 23.56" stroke="#383838"/><path d="M25.07 23.24C27.4 25.98 29.7 28.99 32 32" stroke="#5c5c5c"/><path d="M31.72 31.64C34.03 34.65 36.33 37.67 38.66 40.44" stroke="#808080"/><path d="M38.38 40.1C40.95 43.18 43.55 45.94 46.23 48.03" stroke="#a6a6a6"/><path d="M45.94 47.8C49.17 50.38 52.5 52 56 52" stroke="#ccc"/><path d="M8 52C25.44 52 38.56 12 56 12" stroke="#fff" stroke-width="13"/><path d="M8 52C25.44 52 38.56 12 56 12" stroke="#111"/></g></svg>
+  <span class="wm" style="font-size:40px">Cross<span class="f2">F</span><span class="f3">a</span><span class="f4">d</span><span class="f5">e</span></span>
+  <h1 class="t-label" style="margin-top:32px">Code shown on your reader</h1>
+  <div class="tx-codes" id="codes" role="group" aria-label="Six-digit code">
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+    <input id="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" aria-label="Six-digit code" autofocus>
+  </div>
+  <p class="tx-m" id="msg" role="alert"></p>
+  <button class="btn btn-primary" type="submit" id="go">Unlock</button>
+</form>
+<script>
+  const input = document.getElementById('code');
+  const boxes = document.querySelectorAll('#codes span');
+  const msg = document.getElementById('msg');
+  function paint() {
+    const v = input.value;
+    boxes.forEach((b, i) => { b.textContent = v[i] || ''; b.className = i === v.length ? 'is-now' : ''; });
+  }
+  input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 6); paint(); if (input.value.length === 6) document.getElementById('lockForm').requestSubmit(); });
+  input.addEventListener('focus', paint);
+  paint();
+  document.getElementById('lockForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (input.value.length !== 6) { msg.textContent = 'Enter the six digits.'; return; }
+    const go = document.getElementById('go');
+    go.disabled = true;
+    try {
+      const res = await fetch('/api/unlock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: input.value }) });
+      if (res.ok) {
+        const next = new URLSearchParams(location.search).get('next') || '/';
+        location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/';
+        return;
+      }
+      let data = {};
+      try { data = await res.json(); } catch (err) {}
+      msg.textContent = res.status === 429 ? 'Too many tries. Wait ' + (data.retryAfter || 30) + ' seconds.' : 'That code is not right.';
+    } catch (err) {
+      msg.textContent = 'Could not reach the reader.';
+    }
+    input.value = '';
+    paint();
+    go.disabled = false;
+    input.focus();
+  });
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Print.h>
+#include <XmlParserCreate.h>
 #include <XmlParserUtils.h>
 
 #include <climits>
@@ -11,7 +12,7 @@ class EncryptionManifestProbe : public Print {
   ~EncryptionManifestProbe() override { destroyXmlParser(parser); }
 
   bool setup() {
-    parser = XML_ParserCreate(nullptr);
+    parser = createXmlParser();
     if (!parser) return false;
     XML_SetUserData(parser, this);
     XML_SetStartElementHandler(parser, onStartElement);
