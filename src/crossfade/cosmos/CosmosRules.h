@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "CosmosData.h"
 #include "CosmosModel.h"
 
 namespace cf::cosmos::rules {
@@ -41,6 +42,25 @@ bool stopStale(const Settings& s, const Cache& c, int stop, const Clock& clock);
 // Today's reading is missing (another day, other birth details), and today's tries are not used up. Needs a clock
 // (the reading is per local day): false without one.
 bool readingDue(const Settings& s, const ReadingCache& r, bool haveKey, const Clock& clock);
+
+// Today's reading is missing (another day, other birth details), whatever today's tries: what the Horoscope page's
+// own Update asks for (rc4: a tap tries whenever today's reading is not here; the limit above keeps the automatic
+// refreshes from asking again and again). Needs a clock: false without one.
+bool readingMissing(const Settings& s, const ReadingCache& r, bool haveKey, const Clock& clock);
+
+// What a refresh that asks for `what` (CosmosData.h kFetch*: a page's own part alone, or all for Home and the
+// automatic refresh) fetches now. calendarsSetUp: the calendars have an address to fetch (calendar::configured()).
+// The reading: a page's Update for it alone (what == kFetchReading) whenever today's is missing, anything else only
+// while today's tries last (readingDue()).
+struct Wanted {
+  bool weather = false;
+  bool stop[kStops] = {false, false};
+  bool reading = false;
+  bool calendar = false;
+  bool any() const { return weather || stop[0] || stop[1] || reading || calendar; }
+};
+Wanted wanted(const Settings& s, const ReadingCache& r, bool haveKey, const Clock& clock, uint8_t what,
+              bool calendarsSetUp);
 
 // Home should refresh now: something above is due, and no attempt in the last kRetrySeconds (the saved attempt time
 // spans restarts; without a clock, this boot's attempt counts instead, once per kStaleSeconds of uptime).

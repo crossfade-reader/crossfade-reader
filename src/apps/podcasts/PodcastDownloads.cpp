@@ -90,7 +90,7 @@ void load() {
     return;
   }
   g_list.afterStartUp();
-  logList("read");
+  logList("read (paused until Download now)");
 }
 
 uint32_t version() { return g_version; }

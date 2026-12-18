@@ -1,0 +1,15 @@
+# The CrossFade layout for the six 16 MB readers other than the Picco (build 7b2; Sticky, X4 Pro, Metalio EINK4,
+# PaperMono, EEGO A4, LilyGo T5 S3): partitions_crossfade_16mb.csv with a factory slot for the card installer
+# (card-installer/), so these readers update by way of the SD card as the Picco does. nvs, otadata, spiffs and
+# coredump stay where they are; only the app slot moves (0x10000 -> 0x90000) and shrinks by 512 KB, to 11.5 MB (the
+# image is about 10 MB). The installer (about 410 KB) gets 512 KB. A reader moves to this layout with one full USB
+# flash: bootloader at 0x0, this table at 0x8000, boot_app0.bin at 0xe000 (selects app0), the installer at 0x10000 and
+# the app at 0x90000 (the env's firmware.factory.bin, written from address 0; its 0xFF fill wipes nvs, as 1.0.0's
+# full image did).
+# Name,    Type, SubType, Offset,   Size,     Flags
+nvs,       data, nvs,     0x9000,   0x5000,
+otadata,   data, ota,     0xe000,   0x2000,
+installer, app,  factory, 0x10000,  0x80000,
+app0,      app,  ota_0,   0x90000,  0xB80000,
+spiffs,    data, spiffs,  0xC10000, 0x3E0000,
+coredump,  data, coredump,0xFF0000, 0x10000,

@@ -99,5 +99,8 @@ class Lc3Encoder final : public LeFrameEncoder {
 
 // The encoder the output uses on the earbuds route (AudioOutputLe.cpp).
 Lc3Encoder& leDefaultLc3();
+// 6t-7 (AudioOutputLe.cpp): while Wi-Fi joins beside the earbud stream, both lanes encode on core 1 and the encoder
+// task feeds the FIFO too, so nothing in the sound path waits for core 0.
+void leWifiJoinMode(bool on);
 
 }  // namespace audio

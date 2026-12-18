@@ -78,7 +78,7 @@ done
 # clock the tests move by hand and an SD card in memory. Its tests live in test/audio_engine and run in the
 # same binary.
 ENGINE="$ROOT/test/audio_engine"
-ENGINE_FLAGS="-std=gnu++2a -O1 -g -Wall -Wextra $SAN -DSIMULATOR -DCROSSFADE_AUDIO=1 -DCROSSFADE_AAC_HOST_TEST=1 -DCROSSFADE_AUDIO_LE=$LE -I$ENGINE/stubs -I$ENGINE -I$ROOT/src -I$ROOT/src/audio -I$LIB -I$LC3/include -I$SHIM -I$HERE -I$EXPAT"
+ENGINE_FLAGS="-std=gnu++2a -O1 -g -Wall -Wextra $SAN -DSIMULATOR -DCROSSFADE_AUDIO=1 -DCROSSFADE_AAC_HOST_TEST=1 -DCROSSFADE_AUDIO_LE=$LE -I$ENGINE/stubs -I$ENGINE -I$ROOT/src -I$ROOT/src/audio -I$LIB -I$ROOT/lib/Memory -I$LC3/include -I$SHIM -I$HERE -I$EXPAT"
 if [ "$LE" = 1 ]; then
   LE_SOURCES="$ROOT/src/audio/AudioOutputLe.cpp $ROOT/src/audio/LeAudioStream.cpp $ROOT/src/audio/LeNullLink.cpp $ROOT/src/audio/LeLc3.cpp"
 else
@@ -90,7 +90,7 @@ engine_dirty() {  # obj: true when any header it may include is newer
 for f in "$ROOT"/src/audio/AudioEngine.cpp "$ROOT"/src/audio/AudioOutput.cpp "$ROOT"/src/audio/AudioPlayer.cpp \
          "$ROOT"/src/audio/AudioLog.cpp "$ROOT"/src/audio/AudioSettings.cpp "$ROOT"/src/audio/BookLibrary.cpp \
          "$ROOT"/src/audio/MusicLibrary.cpp "$ROOT"/src/audio/PodcastFeed.cpp "$ROOT"/src/audio/PodcastLibrary.cpp \
-         "$ROOT"/src/audio/RecentAudio.cpp $LE_SOURCES \
+         "$ROOT"/src/audio/RecentAudio.cpp "$ROOT"/src/audio/AdtsStreamDecoder.cpp $LE_SOURCES \
          "$ROOT"/src/apps/AppStorage.cpp "$ENGINE"/HostStorage.cpp; do
   obj="$BUILD/e${LE}_$(basename "$f" .cpp).o"
   if [ ! -f "$obj" ] || [ "$f" -nt "$obj" ] || engine_dirty "$obj"; then

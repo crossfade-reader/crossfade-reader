@@ -44,9 +44,10 @@ inline void configTzTime(const char* tz, const char*, const char* = nullptr, con
 #include "HardwareSerial.h"
 #include "Print.h"
 #include "WString.h"
+#include "esp_heap_caps.h"
 
 struct ESPMock {
-  uint32_t getFreeHeap() { return 6u << 20; }
+  uint32_t getFreeHeap() { return static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)); }
   void restart() {}
   uint32_t getHeapSize() { return 8u << 20; }
   uint32_t getMinFreeHeap() { return 5u << 20; }

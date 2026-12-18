@@ -168,7 +168,11 @@ bool readFlac(AudioFile& f, TrackInfo& t, Chapter*, int, int&) {
               copyTrunc(t.albumArtist, sizeof(t.albumArtist), v);
             else if (ieq(kv, "ALBUM"))
               copyTrunc(t.album, sizeof(t.album), v);
-            else if (ieq(kv, "GENRE"))
+            else if (ieq(kv, "NARRATOR") || ieq(kv, "READER"))
+              copyTrunc(t.narrator, sizeof(t.narrator), v);
+            else if (ieq(kv, "COMPOSER")) {
+              if (!t.narrator[0]) copyTrunc(t.narrator, sizeof(t.narrator), v);
+            } else if (ieq(kv, "GENRE"))
               copyTrunc(t.genre, sizeof(t.genre), v);
             else if (ieq(kv, "DATE") || ieq(kv, "YEAR")) {
               if (!t.year || ieq(kv, "DATE")) t.year = parseYear(v);

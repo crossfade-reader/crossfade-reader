@@ -1,5 +1,6 @@
 #include "CfLibraryActivity.h"
 
+#include "CfFindBooks.h"
 #include "network/NetSession.h"
 
 #if CROSSFADE_AUDIO
@@ -379,11 +380,20 @@ void CfLibraryActivity::loadPage() {
   // The page is read under the render lock: a frame is never drawn from half a page.
   RenderLock lock(*this);
   layout();
-  count_ = entryCount();
+  shownCount_ = entryCount();
+  count_ = shownCount_;
+  // 7a-16: the search's row to Project Gutenberg after its matches (frame 2d); in the covers, on a row of its own.
+  int findEntry = -1;
+  if (findRowShown()) {
+    const int cols = grid_ ? gridLayout_.cols : 1;
+    findEntry = (shownCount_ + cols - 1) / cols * cols;
+    count_ = findEntry + 1;
+  }
   first_ = clampPage(first_, count_, perPage_);
+  findSlot_ = findEntry >= first_ && findEntry < first_ + perPage_ ? findEntry - first_ : -1;
   title_ = query_.empty() ? std::string(tr(STR_LIBRARY)) : "\xE2\x80\x9C" + query_ + "\xE2\x80\x9D";
   shown_ = Shown{tab_, isDescending(order_), !query_.empty(), first_};
-  if (count_ > 0) {
+  if (shownCount_ > 0) {
     empty_ = Empty::None;
   } else if (filterFailed_) {
     empty_ = Empty::SearchFailed;
@@ -399,7 +409,7 @@ void CfLibraryActivity::loadPage() {
   if (!allCovers_) loading_ = Loading{};
   quietSinceMs_ = millis();
   int n = 0;
-  for (int e = first_; e < count_ && n < perPage_; ++e) {
+  for (int e = first_; e < shownCount_ && n < perPage_; ++e) {
     Item& item = items_[n];
     item.cover.release();
     item.percent = -1;
@@ -683,11 +693,69 @@ void CfLibraryActivity::openSearch() {
     LOG_ERR("CFLIB", "OOM: search keyboard");
     return;
   }
+  if (FindBooksActivity::available()) {
+    // 7a-16 (frames 2b, 2c): under the field, "Find books", or "Search Project Gutenberg for “…”" from the first
+    // letter, with a 2 px rule under it. Done still searches the Library.
+    KeyboardEntryActivity::FieldRow row;
+    row.height = [](void*, const GfxRenderer& r, const std::string& text, const int w) {
+      return FindBooksActivity::rowHeight(r, text.c_str(), w);
+    };
+    row.draw = [](void*, const GfxRenderer& r, const int x, const int y, const int w, const std::string& text) {
+      const int h = FindBooksActivity::rowHeight(r, text.c_str(), w);
+      FindBooksActivity::drawRow(r, x, y, w, h, text.c_str());
+      r.fillRect(x, y + h - 2, w, 2, true);
+    };
+    keyboard->setFieldRow(row);
+  }
   startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
     if (!result.isCancelled) {
-      query_ = std::get<KeyboardResult>(result.data).text;
+      const KeyboardResult& typed = std::get<KeyboardResult>(result.data);
+      if (typed.row) {
+        // The row: Find's results for what was typed (the Library's own search is left as it was).
+        afterChange(true);
+        openFind(typed.text);
+        return;
+      }
+      query_ = typed.text;
       applyFilter();
       first_ = 0;
+    }
+    afterChange(true);
+  });
+}
+
+bool CfLibraryActivity::findRowShown() const {
+  return !query_.empty() && !filterFailed_ && filteredCount_ > 0 && FindBooksActivity::available();
+}
+
+void CfLibraryActivity::openFind(const std::string& text) {
+  auto find = makeUniqueNoThrow<FindBooksActivity>(renderer, mappedInput, text.empty() ? nullptr : text.c_str());
+  if (!find) {
+    LOG_ERR("CFLIB", "OOM: Find");
+    return;
+  }
+  LOG_INF("CFLIB", "Find opened%s", text.empty() ? "" : " for the search's text");
+  startActivityForResult(std::move(find), [this](const ActivityResult&) {
+    // A book came: the index again (as on opening), on Recent's first page where it is now on top (frame 6b).
+    const bool came = ::library::isLibraryIndexDirty();
+    {
+      RenderLock lock(*this);
+      if (came) {
+        GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+        index_.close();
+        ::library::BuildStats stats;
+        const unsigned long t0 = millis();
+        if (!::library::buildLibraryIndex("/", stats, SETTINGS.libraryUseMetadata != 0)) {
+          LOG_ERR("CFLIB", "index build failed");
+        }
+        openIndex();
+        LOG_INF("CFLIB", "index built again after Find: %u books, %lu ms",
+                static_cast<unsigned>(index_.bookCount()), millis() - t0);
+        first_ = 0;
+      }
+      if (RECENT_BOOKS.pruneMissing()) RECENT_BOOKS.saveToFile();
+      resolvePins();
+      applyFilter();
     }
     afterChange(true);
   });
@@ -757,6 +825,9 @@ void CfLibraryActivity::promptDelete(const std::string& path, const std::string&
 }
 
 void CfLibraryActivity::loop() {
+#if CROSSFADE_AUDIO
+  net::returnPoint(net::Screen::Library);  // 7a-21: a quiet restart comes back here, at the place it was left
+#endif
   // 6i: any touch ends cover making for this page (and a Refresh pass), then does what it always does.
   if (anyInput()) {
     quietSinceMs_ = millis();
@@ -830,6 +901,12 @@ void CfLibraryActivity::loop() {
         index_.close();
         activityManager.goToFileBrowser();
         return;
+      case HitFind:
+        openFind(std::string());
+        return;
+      case HitFindRow:
+        openFind(query_);
+        return;
       default:
         return;
     }
@@ -892,8 +969,20 @@ void CfLibraryActivity::render(RenderLock&&) {
 
 void CfLibraryActivity::drawHeader() {
   const int viewX = buttonX(2);
+  // 7a-16 (frames 1a, 1b): "Find" left of the view button, as Update sits in Podcasts; it costs no book a page.
+  const bool find = FindBooksActivity::available();
+  const Face ff = face::bodyStrong();
+  const int findW = find ? textWidth(renderer, ff, tr(STR_LIBFIND_FIND)) + 28 : 0;
+  const int findX = viewX - kButtonGap - findW;
   ui::pageHeader(renderer, ui::kBackTop, shown_.searching ? tr(STR_LIBRARY) : tr(STR_CF_HOME), title_.c_str(),
-                 viewX - kButtonGap - ui::kSide);
+                 (find ? findX : viewX) - kButtonGap - ui::kSide);
+  if (find) {
+    const int x = ui::mx(findX, findW);
+    frame(renderer, x, kButtonY, findW, kButton, 2);
+    textCenter(renderer, ff, x + findW / 2, baseline(ff, kButtonY + (kButton - lineBox(ff)) / 2), tr(STR_LIBFIND_FIND),
+               kInk, findW - 8);
+    hits_.add(x, kButtonY, findW, kButton, HitFind);
+  }
   struct Button {
     int x;
     Hit hit;
@@ -975,8 +1064,14 @@ void CfLibraryActivity::drawList() {
       snprintf(pct, sizeof(pct), "%d%%", item.percent);
       ui::textTo(renderer, pf, ui::contentRight(), baseline(pf, top), pct, kInk);
     }
-    if (i + 1 < itemCount_) hairline(renderer, ui::kSide, y + h - 1, ui::contentW());
+    if (i + 1 < itemCount_ || findSlot_ == i + 1) hairline(renderer, ui::kSide, y + h - 1, ui::contentW());
     hits_.add(ui::kSide, y, ui::contentW(), h, HitItem, i);
+  }
+  if (findSlot_ >= 0) {
+    // 7a-16 (frame 2d): the last row under the search's own matches.
+    const int y = kListTop + findSlot_ * list_.rowH;
+    FindBooksActivity::drawRow(renderer, ui::kSide, y, ui::contentW(), list_.rowH, query_.c_str());
+    hits_.add(ui::kSide, y, ui::contentW(), list_.rowH, HitFindRow);
   }
 }
 
@@ -994,6 +1089,13 @@ void CfLibraryActivity::drawGrid() {
     if (item.percent >= 0) meter(renderer, cellX, textTop + std::max(1, n) * lineBox(f) + 4, g.cellW, item.percent);
     hits_.add(cellX, y, g.cellW, g.pitch - 12, HitItem, i);
   }
+  if (findSlot_ >= 0) {
+    // 7a-16: in the covers, the search's row to Project Gutenberg on a row of its own after the matches.
+    const int y = kListTop + 8 + findSlot_ / g.cols * g.pitch;
+    const int h = std::min(g.pitch - 12, FindBooksActivity::rowHeight(renderer, query_.c_str(), ui::contentW()) + 16);
+    FindBooksActivity::drawRow(renderer, ui::kSide, y, ui::contentW(), h, query_.c_str());
+    hits_.add(ui::kSide, y, ui::contentW(), h, HitFindRow);
+  }
 }
 
 void CfLibraryActivity::drawEmpty() {
@@ -1005,11 +1107,29 @@ void CfLibraryActivity::drawEmpty() {
   const Face f = face::homeTitle();
   const int firstBase = kEmptyIconY + kEmptyIcon + 40;
   const int n = drawLines(renderer, f, ui::kSide, firstBase, ui::contentW(), message, 3);
+  const int ruleY = firstBase + (n - 1) * lineBox(f) + 20;
+  const bool find = FindBooksActivity::available();
+  if (empty_ == Empty::NoMatches && find) {
+    // 7a-16 (frame 2e): no match in the Library: the row is the way on.
+    renderer.fillRect(ui::kSide, ruleY, ui::contentW(), 1, true);
+    const int y = ruleY + 14;
+    char sub[120];
+    snprintf(sub, sizeof(sub), tr(STR_LIBFIND_FOR_FORMAT), query_.c_str());
+    const int h = std::max(kEmptyRowH, ui::listRowHeight(renderer, tr(STR_LIBFIND_SEARCH_GUTENBERG), sub, true));
+    ui::listRow(renderer, y, h, tr(STR_LIBFIND_SEARCH_GUTENBERG), sub, true, false);
+    hits_.add(ui::kSide, y, ui::contentW(), h, HitFindRow);
+    return;
+  }
   if (empty_ != Empty::NoBooks) return;
   // Where books come from.
-  const int ruleY = firstBase + (n - 1) * lineBox(f) + 20;
   renderer.fillRect(ui::kSide, ruleY, ui::contentW(), 1, true);
   int y = ruleY + 14;
+  if (find) {
+    // 7a-16 (frame 1f).
+    ui::listRow(renderer, y, kEmptyRowH, tr(STR_LIBFIND_FIND_BOOKS), tr(STR_LIBFIND_PROJECT_GUTENBERG), true, true);
+    hits_.add(ui::kSide, y, ui::contentW(), kEmptyRowH, HitFind);
+    y += kEmptyRowH;
+  }
   ui::listRow(renderer, y, kEmptyRowH, tr(STR_FILE_TRANSFER), tr(STR_CF_FILE_TRANSFER_NOTE), true, true);
   hits_.add(ui::kSide, y, ui::contentW(), kEmptyRowH, HitTransfer);
   y += kEmptyRowH;
@@ -1032,7 +1152,8 @@ void CfLibraryActivity::drawLoading() {
   const int base = ui::screenH() - kCountFromBottom;  // drawCount()'s
   const int y = base - baseline(f, 0) - 8;            // the line box 8 px under the box's top, as before
   char count[40];
-  countLabel(count, sizeof(count), shown_.first, perPage_, count_);
+  countLabel(count, sizeof(count), shown_.first, perPage_, shownCount_);
+  if (shown_.first >= shownCount_) count[0] = 0;
   const int countW = count[0] ? textWidth(renderer, face::bodyMedium(), count) + 12 : 0;
   int x = (ui::screenW() - w) / 2;
   if (x + w > ui::contentRight() - countW) x = ui::kSide;
@@ -1043,8 +1164,9 @@ void CfLibraryActivity::drawLoading() {
 
 void CfLibraryActivity::drawCount() {
   char count[40];
-  countLabel(count, sizeof(count), shown_.first, perPage_, count_);
-  if (!count[0]) return;
+  countLabel(count, sizeof(count), shown_.first, perPage_, shownCount_);
+  // A page that holds only the search's Find row (7a-16) has no books to count.
+  if (!count[0] || shown_.first >= shownCount_) return;
   // At the bottom right in either direction, as the mock-ups keep it.
   textRight(renderer, face::bodyMedium(), ui::contentRight(), ui::screenH() - kCountFromBottom, count);
 }

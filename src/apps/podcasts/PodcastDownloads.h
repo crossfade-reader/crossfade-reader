@@ -24,7 +24,7 @@ namespace apps::podcasts::downloads {
 constexpr const char* kFile = "/podcasts/downloads.bin";
 
 // Read from the card the first time (once per start-up): whatever a session was doing when the device went down is
-// paused (DownloadList afterStartUp()).
+// paused (DownloadList afterStartUp(); 7a-20: nothing goes on by itself, it waits for Download now).
 void load();
 // After the index is (re)built: entries whose episode has left it, or that are on the card already, are dropped.
 void reconcile();

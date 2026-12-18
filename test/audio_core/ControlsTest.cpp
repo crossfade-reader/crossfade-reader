@@ -466,6 +466,20 @@ TEST(CoverGate, AStepWaitsForTheRingThenIsPutOffNotForced) {
   EXPECT_LT(waited, 1000u);
 }
 
+// 7a-6: a station plays from memory its reader task fills. The player says Playing while it connects and the ring is
+// empty; a cover (a logo at a size Home asks for) went into 6 s waits that could only run out, again and again.
+TEST(CoverGate, AStationPlaysFromMemorySoCoversDoNotWaitForTheRing) {
+  const uint32_t cap = 1536000;
+  EXPECT_FALSE(CoverGate::guards(true, true));
+  EXPECT_EQ(CoverGate::decide(CoverGate::guards(true, true), 0, cap, 0), CoverGate::Decision::Go);
+  EXPECT_TRUE(CoverGate::open(CoverGate::guards(true, true), 0, cap));
+  // Sound from the card is guarded as before; paused or stopped, nothing is.
+  EXPECT_TRUE(CoverGate::guards(true, false));
+  EXPECT_EQ(CoverGate::decide(CoverGate::guards(true, false), 0, cap, 0), CoverGate::Decision::Wait);
+  EXPECT_FALSE(CoverGate::guards(false, false));
+  EXPECT_FALSE(CoverGate::guards(false, true));
+}
+
 TEST(SleepHints, ShownOnTheFirstThreeSleepsThenNeverAgain) {
   uint8_t stored = 0;  // a settings file from before c.9.10.2 has 0 here
   int shown = 0;

@@ -115,6 +115,29 @@ int spreadKeep(const int* widths, const int n, const int strong, const int w, co
   return kept;
 }
 
+int dayRowsShown(const int* minH, const int available, const int space) {
+  if (!minH || available <= 0) return 0;
+  const auto need = [minH](const int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) t += minH[i];
+    return t;
+  };
+  for (const int n : {10, 7}) {
+    const int k = std::min(n, available);
+    if (need(k) <= space) return k;
+  }
+  int k = 0;
+  int used = 0;
+  while (k < available && used + minH[k] <= space) used += minH[k++];
+  return k;
+}
+
+int wordsChoice(const int wholeW, const int fallbackW, const int room) {
+  if (wholeW <= room) return 0;
+  if (fallbackW > 0 && fallbackW <= room) return 1;
+  return 2;
+}
+
 }  // namespace cf::home::wxpages
 
 #endif  // CROSSFADE_AUDIO || CF_HOST_TEST

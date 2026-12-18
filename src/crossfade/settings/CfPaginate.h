@@ -4,8 +4,10 @@
 //
 // Rows are grouped in sections; a section's label sits above its first row and is drawn again above the first row
 // of a screen that continues the section. A label never ends a screen without its row. When everything fits above
-// `bottomAlone` there is one screen; otherwise every screen ends at `bottomPaged` (the "1 of 2" footer takes the
-// rest).
+// `bottomAlone` there is one screen; otherwise every screen ends by `bottomPaged` (the "1 of 2" footer takes the
+// rest), filled as far as it goes, or with `even` (the Settings section pages, 7b2) even: no more screens than
+// filling takes, each ending at a section break (or where filling would end it, inside a section too long for a
+// screen), the deepest one as shallow as that allows. A full screen and a stub of one section become two half ones.
 
 namespace cf::settings {
 
@@ -21,6 +23,6 @@ struct PageRow {
 // first row is not left alone at a screen's foot, nor its last alone at the next screen's head: the break moves up
 // (a section too short to split moves to the next screen whole), as long as the screen keeps a row.
 int paginate(const PageRow* rows, int count, int firstTop, int laterTop, int bottomAlone, int bottomPaged, int* starts,
-             int maxScreens, int keep = 1);
+             int maxScreens, int keep = 1, bool even = false);
 
 }  // namespace cf::settings

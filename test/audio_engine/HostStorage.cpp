@@ -143,3 +143,17 @@ bool HalStorage::get(const std::string& path, std::vector<uint8_t>& out) {
   out = it->second->bytes;
   return true;
 }
+
+bool HalStorage::removeDir(const char* path) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!dirs_.count(path)) return false;
+  if (!change()) return false;
+  const std::string prefix = std::string(path) + "/";
+  for (auto it = files_.begin(); it != files_.end();) {
+    it = it->first.compare(0, prefix.size(), prefix) == 0 ? files_.erase(it) : std::next(it);
+  }
+  for (auto it = dirs_.begin(); it != dirs_.end();) {
+    it = (*it == path || it->compare(0, prefix.size(), prefix) == 0) ? dirs_.erase(it) : std::next(it);
+  }
+  return true;
+}

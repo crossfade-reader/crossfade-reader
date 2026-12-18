@@ -27,7 +27,11 @@
 #include "audio/AudioPlayer.h"
 #include "audio/CoverArt.h"
 #include "audio/MusicLibrary.h"
+#include "radio/RadioService.h"
 #include "util/BackgroundService.h"
+#if CF_RADIO
+#include "radio/RadioDevice.h"
+#endif
 
 namespace cf::recent {
 
@@ -48,12 +52,31 @@ struct AlbumRec {
   Cover cover;
 };
 
+// 7a-5: radio stations, with the same two rules as music. A station chosen from a list to look around in (Popular,
+// a genre, a country) is the radio's Shuffle Songs: one entry, which shows the latest such station. A station looked
+// for by name or kept as a favourite is an album: an entry of its own. In a file of their own (the whole station is
+// kept: resume() needs its address).
+constexpr const char* kRadioPath = "/.crosspoint/crossfade/radio-recent.bin";
+constexpr uint32_t kRadioMagic = 0x32524643;  // "CFR2"
+constexpr int kMaxStations = 6;  // the keys: kRadioKeyStart and kRadioBrowseKey (RecentItems.h)
+
+struct RadioRec {
+  char key[96];
+  radio::Station station;
+  Cover cover;
+};
+
 // PSRAM: the list (7 KB) and the two large lookups the tick needs (a NowPlaying is about 1 KB, an IndexTrack 700 B).
 struct State {
   AlbumRec recs[kMaxAlbums];
   int count = 0;
   bool loaded = false;
   bool dirty = false;
+  RadioRec radio[kMaxStations];
+  int radioCount = 0;
+  bool radioLoaded = false;
+  bool radioDirty = false;
+  char seenStation[96] = {};  // the key of the station start already recorded
   uint32_t seenVersion = 0;
   uint32_t seenStart = 0;  // audio::Player::songStarts() of the start already recorded
   audio::NowPlaying np;
@@ -98,8 +121,64 @@ void save(State& s) {
   s.dirty = false;
 }
 
-// Shuffle Songs' one entry.
-constexpr char kShuffleKey[] = "\x01shuffle-songs";
+void loadRadio(State& s) {
+  if (s.radioLoaded) return;
+  s.radioLoaded = true;
+  HalFile f;
+  if (!Storage.exists(kRadioPath) || !Storage.openFileForRead("CFREC", kRadioPath, f)) return;
+  uint32_t header[3] = {0, 0, 0};
+  if (f.read(header, sizeof(header)) == sizeof(header) && header[0] == kRadioMagic && header[1] <= kMaxStations &&
+      header[2] == sizeof(RadioRec)) {
+    const int n = static_cast<int>(header[1]);
+    if (f.read(s.radio, sizeof(RadioRec) * n) == static_cast<int>(sizeof(RadioRec) * n)) s.radioCount = n;
+  }
+  f.close();
+}
+
+void saveRadio(State& s) {
+  if (!s.radioDirty) return;
+  Storage.mkdir(kDir);
+  HalFile f;
+  if (!Storage.openFileForWrite("CFREC", kRadioPath, f)) return;
+  const uint32_t header[3] = {kRadioMagic, static_cast<uint32_t>(s.radioCount), static_cast<uint32_t>(sizeof(RadioRec))};
+  f.write(header, sizeof(header));
+  f.write(s.radio, sizeof(RadioRec) * s.radioCount);
+  f.close();
+  s.radioDirty = false;
+}
+
+void radioKey(const radio::Station& st, const bool browsed, char* out, const size_t cap) {
+  if (browsed) {
+    snprintf(out, cap, "%s", kRadioBrowseKey);
+  } else {
+    snprintf(out, cap, "%s:%.80s", kRadioKeyStart, st.id[0] ? st.id : st.url);
+  }
+}
+
+// A station is on: put it first (the browsed entry is replaced by it).
+void rememberRadio(State& s, const radio::Station& st, const bool browsed) {
+  char key[96];
+  radioKey(st, browsed, key, sizeof(key));
+  int existing = -1;
+  for (int i = 0; i < s.radioCount; ++i) {
+    if (strcmp(s.radio[i].key, key) == 0) existing = i;
+  }
+  const int last = existing >= 0 ? existing : (s.radioCount < kMaxStations ? s.radioCount++ : kMaxStations - 1);
+  memmove(&s.radio[1], &s.radio[0], sizeof(RadioRec) * last);
+  RadioRec& rec = s.radio[0];
+  memset(&rec, 0, sizeof(rec));
+  snprintf(rec.key, sizeof(rec.key), "%s", key);
+  rec.station = st;
+  const audio::NowPlaying& np = s.np;
+  snprintf(rec.cover.path, sizeof(rec.cover.path), "%s", np.cover.path);
+  rec.cover.offset = np.cover.offset;
+  rec.cover.length = np.cover.length;
+  rec.cover.type = static_cast<uint8_t>(np.cover.type);
+  s.radioDirty = true;
+  ledger().touch(key);
+  LOG_INF("CFREC", "radio: %s is in recently played (%s entry, %d stations kept)", st.name,
+          browsed ? "the browsed" : "its own", s.radioCount);
+}
 
 // An album was started (or, shuffled: the shuffle moved on to this song): put it first.
 void remember(State& s, const bool shuffled) {
@@ -165,9 +244,38 @@ void tick() {
       s->seenStart = start;
     }
   }
+  // 7a-5: the radio is looked at on every tick, not only when the player says something changed: a station
+  // becomes "live" a moment after it was started, without a change of its own (the first build with radio entries
+  // looked once, too early, and Home never showed a station).
+  if (player.playing() && player.source() == audio::Source::Radio) {
+    s = get();
+    if (!s) return;
+    player.snapshot(s->np);
+  }
+  if (s) {
+    // A station that is heard (not one that never answered). Its logo may come a moment after its sound: the
+    // entry is written again when the picture changes.
+    if (s->np.source == audio::Source::Radio && s->np.radioLive && radio::Service::available()) {
+      radio::Service& svc = radio::Service::get();
+      if (const radio::Station* st = svc.current()) {
+        char key[96];
+        radioKey(*st, svc.browsed(), key, sizeof(key));
+        loadRadio(*s);
+        const bool first = strcmp(key, s->seenStation) != 0 ||
+                           (svc.browsed() && (s->radioCount == 0 || strcmp(s->radio[0].station.url, st->url) != 0));
+        const bool newPicture = !first && s->radioCount > 0 && strcmp(s->radio[0].key, key) == 0 &&
+                                strcmp(s->radio[0].cover.path, s->np.cover.path) != 0;
+        if (first || newPicture) rememberRadio(*s, *st, svc.browsed());
+        snprintf(s->seenStation, sizeof(s->seenStation), "%s", key);
+      }
+    } else if (s->np.source != audio::Source::Radio) {
+      s->seenStation[0] = '\0';
+    }
+  }
   // Card writes wait until the audio ring has room for them (the cover maker's rule).
-  if (s && (s->dirty || ledger().dirty()) && audio::cover::cardWorkAllowed()) {
+  if (s && (s->dirty || s->radioDirty || ledger().dirty()) && audio::cover::cardWorkAllowed()) {
     save(*s);
+    saveRadio(*s);
     saveLedger();
   }
 }
@@ -175,6 +283,7 @@ void tick() {
 void shutdown() {
   if (!state) return;
   save(*state);
+  saveRadio(*state);
   saveLedger();
 }
 
@@ -187,18 +296,54 @@ class MusicProvider final : public AudioProvider {
     State* s = get();
     if (!s) return 0;
     load(*s);
+    const bool radioToo = radio::Service::available();
+    if (radioToo) loadRadio(*s);
+    // Albums and stations together, the latest used first (with the stations after the albums, a Home that took
+    // four from here never showed a station once four albums were played, 7a-5). Home now asks for all of them and
+    // keeps one of each kind of entry (RecentMerge.h: pickAudio).
+    int ia = 0;
+    int ir = 0;
     int n = 0;
-    for (int i = 0; i < s->count && n < max; ++i) {
-      const AlbumRec& rec = s->recs[i];
+    while (n < max) {
+      const bool haveAlbum = ia < s->count;
+      const bool haveStation = radioToo && ir < s->radioCount;
+      if (!haveAlbum && !haveStation) break;
+      const uint32_t albumStamp = haveAlbum ? ledger().stampOf(s->recs[ia].key) : 0;
+      const uint32_t stationStamp = haveStation ? ledger().stampOf(s->radio[ir].key) : 0;
       Item& item = out[n++];
       item = Item{};
       item.kind = Kind::Album;
-      snprintf(item.key, sizeof(item.key), "%s", rec.key);
-      snprintf(item.title, sizeof(item.title), "%s", rec.album);
-      snprintf(item.subtitle, sizeof(item.subtitle), "%s", rec.artist);
-      snprintf(item.resumeRef, sizeof(item.resumeRef), "%s", rec.track);
-      item.cover = rec.cover;
-      item.stamp = ledger().stampOf(rec.key);
+      if (haveStation && (!haveAlbum || stationStamp > albumStamp)) {
+        RadioRec& rec = s->radio[ir++];
+        snprintf(item.key, sizeof(item.key), "%s", rec.key);
+        snprintf(item.title, sizeof(item.title), "%s", rec.station.name);
+        // The grey line says what the entry is: "Radio · Jazz · France".
+        char line[80];
+        radio::stationLine(rec.station, line, sizeof(line));
+        snprintf(item.subtitle, sizeof(item.subtitle), line[0] ? "%s \xC2\xB7 %s" : "%s", "Radio", line);
+#if CF_RADIO
+        // 7a-13: a station kept without a logo may have one on the card since (fetched ahead of time, or on a
+        // later play): the entry takes it, and keeps it.
+        audio::CoverRef ref;
+        if (!rec.cover.path[0] && radio::device::logoRef(rec.station, ref)) {
+          snprintf(rec.cover.path, sizeof(rec.cover.path), "%s", ref.path);
+          rec.cover.offset = ref.offset;
+          rec.cover.length = ref.length;
+          rec.cover.type = static_cast<uint8_t>(ref.type);
+          s->radioDirty = true;
+        }
+#endif
+        item.cover = rec.cover;
+        item.stamp = stationStamp;
+      } else {
+        const AlbumRec& rec = s->recs[ia++];
+        snprintf(item.key, sizeof(item.key), "%s", rec.key);
+        snprintf(item.title, sizeof(item.title), "%s", rec.album);
+        snprintf(item.subtitle, sizeof(item.subtitle), "%s", rec.artist);
+        snprintf(item.resumeRef, sizeof(item.resumeRef), "%s", rec.track);
+        item.cover = rec.cover;
+        item.stamp = albumStamp;
+      }
     }
     return n;
   }
@@ -207,6 +352,26 @@ class MusicProvider final : public AudioProvider {
     audio::Player& player = audio::Player::get();
     State* s = get();
     if (!s) return false;
+    if (strncmp(item.key, kRadioKeyStart, sizeof(kRadioKeyStart) - 1) == 0) {
+      if (!radio::Service::available()) return false;
+      loadRadio(*s);
+      for (int i = 0; i < s->radioCount; ++i) {
+        if (strcmp(s->radio[i].key, item.key) != 0) continue;
+        radio::Service& svc = radio::Service::get();
+        const radio::Station st = s->radio[i].station;
+        const radio::Station* on = svc.current();
+        player.snapshot(s->np);
+        if (player.active() && s->np.source == audio::Source::Radio && on && strcmp(on->url, st.url) == 0) {
+          if (!player.playing()) player.resume();  // the station loaded now: carry on
+        } else {
+          // Forward and Back step through the favourites from it.
+          svc.play(st, nullptr, strcmp(item.key, kRadioBrowseKey) == 0);
+        }
+        ledger().touch(item.key);
+        return true;
+      }
+      return false;
+    }
     // The album loaded now: carry on.
     if (player.active()) {
       player.snapshot(s->np);
@@ -226,7 +391,7 @@ class MusicProvider final : public AudioProvider {
     if (id < 0 || !lib.track(static_cast<uint32_t>(id), s->track)) return false;
     if (strcmp(item.key, kShuffleKey) == 0) {
       // Shuffle Songs again, from the song it had reached.
-      std::vector<uint32_t> all(lib.index().trackCount());
+      audio::SongIds all(lib.index().trackCount());
       for (size_t i = 0; i < all.size(); ++i) all[i] = static_cast<uint32_t>(i);
       if (all.empty()) return false;
       player.playSongs(all, static_cast<int>(id), true, true);
@@ -238,7 +403,7 @@ class MusicProvider final : public AudioProvider {
     auto* scratch = static_cast<uint32_t*>(heap_caps_malloc(sizeof(uint32_t) * kMaxAlbumTracks, MALLOC_CAP_SPIRAM));
     if (!scratch) return false;
     const int n = lib.index().albumTracks(s->track.albumIdx, scratch, static_cast<int>(kMaxAlbumTracks));
-    std::vector<uint32_t> ids(scratch, scratch + (n > 0 ? n : 0));
+    audio::SongIds ids(scratch, scratch + (n > 0 ? n : 0));
     free(scratch);
     if (n <= 0) return false;
     int start = 0;
@@ -262,5 +427,13 @@ const bool registered = [] {
 }  // namespace
 
 }  // namespace cf::recent
+
+// 7a-13: the stations in recently played, the latest first (RadioService.h: their logos are fetched ahead of time).
+void radio::recentStations(StationList& out) {
+  cf::recent::State* s = cf::recent::get();
+  if (!s) return;
+  cf::recent::loadRadio(*s);
+  for (int i = 0; i < s->radioCount; ++i) out.add(s->radio[i].station);
+}
 
 #endif  // CROSSFADE_AUDIO

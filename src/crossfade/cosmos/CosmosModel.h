@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace cf::cosmos {
 
@@ -69,7 +70,10 @@ struct Settings {
 };
 
 // cache.bin: the last answers, each with its fetch time. Plain data: saved as bytes behind a header.
-struct Cache {
+// F: the forecast's layout. Cache is this build's; CacheFiveDays is cache.bin's layout before 7b3 (its forecast held
+// five days), read once and widened (CosmosStore.cpp, cache::fromFiveDays()).
+template <class F>
+struct CacheOf {
   // The place the location last resolved to.
   char placeQuery[40] = {};
   char placeName[32] = {};
@@ -81,7 +85,7 @@ struct Cache {
   bool hasWeather = false;
   char weatherUnits = 'F';  // the units the forecast is in
   int32_t utcOffset = 0;    // the place's, from the forecast
-  ::cosmos::weather::Forecast forecast;
+  F forecast;
 
   int64_t airAt = 0;
   bool hasAir = false;
@@ -95,6 +99,37 @@ struct Cache {
 
   int64_t attemptAt = 0;  // UTC of the last refresh attempt (0: unknown)
 };
+using Cache = CacheOf<::cosmos::weather::Forecast>;
+using CacheFiveDays = CacheOf<::cosmos::weather::ForecastOf<5>>;
+
+namespace cache {
+// A cache.bin from before 7b3 in this build's layout: every part as it was, its five days the first five (the others
+// absent until the next update).
+inline void fromFiveDays(const CacheFiveDays& in, Cache& out) {
+  // Field by field (no whole-struct temporary on the stack: the cache is a few KB).
+  memcpy(out.placeQuery, in.placeQuery, sizeof(out.placeQuery));
+  memcpy(out.placeName, in.placeName, sizeof(out.placeName));
+  out.latitude = in.latitude;
+  out.longitude = in.longitude;
+  out.hasPlace = in.hasPlace;
+  out.weatherAt = in.weatherAt;
+  out.hasWeather = in.hasWeather;
+  out.weatherUnits = in.weatherUnits;
+  out.utcOffset = in.utcOffset;
+  ::cosmos::weather::widen(in.forecast, out.forecast);
+  out.airAt = in.airAt;
+  out.hasAir = in.hasAir;
+  out.air = in.air;
+  for (int i = 0; i < kStops; ++i) {
+    out.stopAt[i] = in.stopAt[i];
+    out.hasStop[i] = in.hasStop[i];
+    memcpy(out.stopFor[i], in.stopFor[i], sizeof(out.stopFor[i]));
+    out.arrivals[i] = in.arrivals[i];
+    out.opposite[i] = in.opposite[i];
+  }
+  out.attemptAt = in.attemptAt;
+}
+}  // namespace cache
 
 // reading.bin: the day's personal reading and the birth details it is for.
 struct ReadingCache {

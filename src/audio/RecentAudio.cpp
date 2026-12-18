@@ -256,7 +256,7 @@ bool resume(const Item& item) {
       IndexAlbum al;
       for (uint32_t a = 0; a < idx.albumCount() && !started; a++) {
         if (!idx.getAlbum(a, al) || strcmp(al.name, item.title) != 0) continue;
-        std::vector<uint32_t> ids(al.trackCount);
+        SongIds ids(al.trackCount);
         ids.resize(static_cast<size_t>(std::max(0, idx.albumTracks(a, ids.data(), static_cast<int>(al.trackCount)))));
         for (size_t k = 0; k < ids.size(); k++) {
           if (!lib.track(ids[k], *t) || strcmp(t->path, item.path) != 0) continue;

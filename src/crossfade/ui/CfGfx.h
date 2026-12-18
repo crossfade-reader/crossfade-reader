@@ -48,6 +48,10 @@ constexpr uint8_t kPaper = 0;
 // 2 pixel pattern above has three, at a grain half as coarse again. For large shapes only (the Home words).
 constexpr uint8_t kNinthsBase = 32;
 constexpr uint8_t ninths(const int n) { return static_cast<uint8_t>(kNinthsBase + (n < 1 ? 1 : n > 8 ? 8 : n)); }
+// 7a-23: a third scale, in eighths: the plain 4x4 pattern at 2n sixteenths, eighths(1) .. eighths(8), every level drawn
+// as it is (the scale above snaps to the 2 pixel steps). The owner's pattern "F" for the Home words (Fade theme).
+constexpr uint8_t kEighthsBase = 48;
+constexpr uint8_t eighths(const int n) { return static_cast<uint8_t>(kEighthsBase + (n < 1 ? 1 : n > 8 ? 8 : n)); }
 
 // Whether the dither inks the pixel at a level (the ninths scale included): the pattern itself, for pictures that
 // are drawn pixel by pixel.

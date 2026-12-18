@@ -29,8 +29,8 @@ body:
     id: version
     attributes:
       label: Affected Version
-      description: The CrossFade version shown under Settings > About (for example 1.0.0).
-      placeholder: Ex. 1.0.0
+      description: The CrossFade version shown under Settings > System > Device info (for example 1.0.1).
+      placeholder: Ex. 1.0.1
     validations:
       required: true
 

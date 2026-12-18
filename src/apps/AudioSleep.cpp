@@ -33,6 +33,7 @@
 #include "audioui/AudioUi.h"
 #include "audioui/SleepScreen.h"
 #include "crossfade/sleephub/SleepHubMode.h"
+#include "radio/RadioDevice.h"
 
 // The firmware's renderer and input, defined in main.cpp.
 extern GfxRenderer renderer;
@@ -187,8 +188,13 @@ void leave() {
 }  // namespace
 
 // Not with Wi-Fi on: the Wi-Fi screens restart the device as they close (to give its memory back), which the swap to
-// the sleep screen would set off; that sleep stays the full one, as before.
-bool wanted() { return audio::deviceSupported() && audio::Player::get().playing() && WiFi.getMode() == WIFI_MODE_NULL; }
+// the sleep screen would set off; that sleep stays the full one, as before. A station that plays on the radio's own
+// Wi-Fi is the exception: no Wi-Fi screen is open, and the stream needs it.
+bool wanted() {
+  const audio::Player& player = audio::Player::get();
+  if (!audio::deviceSupported() || !player.playing()) return false;
+  return WiFi.getMode() == WIFI_MODE_NULL || (player.source() == audio::Source::Radio && radio::device::holdsWifi());
+}
 
 bool fromTimeout() { return g.fromTimeout; }
 

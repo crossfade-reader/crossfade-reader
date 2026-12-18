@@ -28,6 +28,7 @@ constexpr int kFootPad = 32;  // under the foot line's text
 
 bool isBook(const audio::NowPlaying& np) { return np.source == audio::Source::Book; }
 bool isPodcast(const audio::NowPlaying& np) { return np.source == audio::Source::Podcast; }
+bool isRadio(const audio::NowPlaying& np) { return np.source == audio::Source::Radio; }
 
 // A dotted rule (the mock-ups' grey line, 1-bit).
 void dotted(AppCanvas& d, const int x, const int y, const int w, const bool ink) {
@@ -95,8 +96,9 @@ bool drawSleepScreen(GfxRenderer& r, const audio::NowPlaying& np, const bool dar
     const char* now = tr(STR_AUDIO_NOW_PLAYING_LABEL);
     labelText(d, flip ? sw - kMargin - labelWidth(d, now) : kMargin, kTopY + (28 - lh) / 2, now, ink);
   }
-  if (isBook(np) || isPodcast(np)) {
-    const char* kind = isBook(np) ? tr(STR_AUDIO_KIND_AUDIOBOOK) : tr(STR_AUDIO_KIND_PODCAST);
+  if (isBook(np) || isPodcast(np) || isRadio(np)) {
+    // Radio: the word its own screens use (they are not translated yet).
+    const char* kind = isBook(np) ? tr(STR_AUDIO_KIND_AUDIOBOOK) : isPodcast(np) ? tr(STR_AUDIO_KIND_PODCAST) : "Radio";
     labelText(d, flip ? kMargin : sw - kMargin - labelWidth(d, kind), kTopY + (28 - lh) / 2, kind, ink);
   } else if (np.source == audio::Source::Music) {
     // The signs from the end edge inwards, each drawn where its left-to-right box mirrors to (the signs themselves
@@ -128,6 +130,7 @@ bool drawSleepScreen(GfxRenderer& r, const audio::NowPlaying& np, const bool dar
     } else {
       const audio::blankart::Kind kind = isBook(np)      ? audio::blankart::Kind::Audiobook
                                          : isPodcast(np) ? audio::blankart::Kind::Podcast
+                                         : isRadio(np)   ? audio::blankart::Kind::Radio
                                                          : audio::blankart::Kind::Music;
       d.fillRect(coverX, kCoverY, kSleepCover, kSleepCover, false);
       dither(d, coverX, kCoverY, kSleepCover, kSleepCover, 2);
@@ -156,8 +159,24 @@ bool drawSleepScreen(GfxRenderer& r, const audio::NowPlaying& np, const bool dar
 
   // The title, large and left-aligned (two lines when long), then the detail lines while they fit above the foot.
   // A title set right to left keeps to the right edge (its lines too), in a face with its letters.
+  // Radio: what the station says is on ("Artist - Title", cut at the first " - " as its player screen does) is the
+  // title, its artist the line under it, then the station; a song with no artist: the song, the station, its genre and
+  // country; nothing said (or only the station's own name): the station, then its genre and country.
+  char song[sizeof(np.artist)];
+  const char* songTitle = "";
+  const char* songArtist = "";
+  if (isRadio(np)) {
+    snprintf(song, sizeof(song), "%s", np.artist);
+    songTitle = song;
+    if (char* dash = strstr(song, " - ")) {
+      *dash = '\0';
+      songArtist = song;
+      songTitle = dash + 3;
+    }
+    if (!songArtist[0] && strcmp(songTitle, np.title) == 0) songTitle = "";
+  }
   int y = kCoverY + kSleepCover + 22;
-  const char* title = np.title[0] ? np.title : tr(STR_MUSIC_NOW_PLAYING);
+  const char* title = songTitle[0] ? songTitle : np.title[0] ? np.title : tr(STR_MUSIC_NOW_PLAYING);
   const Face tf = headlineFor(title);
   d.setFace(tf.id, tf.style);
   const bool rtlTitle = cf::rtlText(title);
@@ -183,6 +202,8 @@ bool drawSleepScreen(GfxRenderer& r, const audio::NowPlaying& np, const bool dar
     }
   } else if (isPodcast(np)) {
     snprintf(line, sizeof(line), "%s", np.artist);
+  } else if (isRadio(np)) {
+    snprintf(line, sizeof(line), "%s", songTitle[0] && !songArtist[0] ? np.title : songArtist);
   } else {
     snprintf(line, sizeof(line), "%s", np.artist);
   }
@@ -193,7 +214,10 @@ bool drawSleepScreen(GfxRenderer& r, const audio::NowPlaying& np, const bool dar
   // Author; album (music); date (podcasts: 6p, in the UI language's form, cf::dates).
   char date[32] = {};
   if (isPodcast(np)) cf::dates::utcDate(np.published, date, sizeof(date), true);
-  const char* detail = isBook(np) ? np.artist : date[0] ? date : np.album;
+  const char* detail = isBook(np)                                     ? np.artist
+                       : date[0]                                      ? date
+                       : isRadio(np) && songTitle[0] && songArtist[0] ? np.title
+                                                                      : np.album;
   if (detail[0] && y + lineHeight(d, second) <= bottom) textOwn(d, second, kMargin, textW, y, detail, ink);
   return art;
 }

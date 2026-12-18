@@ -32,6 +32,14 @@ struct Show {
   char artwork[512] = {};  // <itunes:image href>, else <image><url>
 };
 
+// rc3: an episode a show already has (its saved list), as an update matches the feed's items against it.
+struct Known {
+  uint32_t id = 0;         // Episode::id: the <guid>'s hash, else the audio address's
+  int64_t published = 0;   // as saved
+  uint32_t titleKey = 0;   // titleKey(title)
+};
+uint32_t titleKey(const char* title);
+
 // "Tue, 1 Dec 2026 10:45:00 +0000" (RFC 822 / 2822: the day name and seconds are optional, the zone may be
 // +hhmm, -hhmm, GMT, UT, Z or a US zone name). False when it cannot be read.
 bool parseRfc822(const char* s, int64_t& unixSeconds);
@@ -64,6 +72,32 @@ class FeedParser {
   // All of them, in the episodes' order (for PodcastLibrary::storeFeed); nullptr when there was no memory.
   const char (*descriptions() const)[kDescriptionBytes] { return desc_; }
   int itemsSeen() const { return itemsSeen_; }
+
+  // rc3, an update reads only what is new. known: the show's saved episodes (count 0: a show never fetched). The
+  // feed's first kOrderItems items decide its order: each dated and none newer than the one before it is newest
+  // first. Then the parser stops (stopped(); feed() returns false) at the first item the show already has, or once
+  // `capacity` episodes are kept, and keeps only the items before that one. An item the show has is one with the same
+  // date and the same id (its <guid>, else its audio address) or the same title: a known episode whose date was
+  // edited (republished, guid kept) is not a stop; it is kept, as a new one is, and the next known one stops. A feed
+  // whose first items are undated, or older first, is read whole as before (orderJudged() says which).
+  static constexpr int kOrderItems = 3;
+  void readNewOnly(const Known* known, int count);
+  bool stopped() const { return stopped_; }
+  enum class Order : uint8_t { Unknown, NewestFirst, Undated, OlderFirst };
+  Order orderJudged() const { return order_; }
+  // Why it stopped: at a known episode, or with `capacity` kept. For the log.
+  bool stoppedAtKnown() const { return stopped_ && stopAtSeq_ > 0; }
+  // Kept episodes the show did not have (by id).
+  int newCount() const;
+  // 7a-14, Podcasts' Find: the show's own description as plain text (the channel's <itunes:summary>, else its
+  // <description>, else its <itunes:subtitle>), written to out (kDescriptionBytes) as it is read. Not kept unless
+  // asked for: an update has no use for it.
+  void keepShowDescription(char* out) {
+    showDesc_ = out;
+    if (out) out[0] = '\0';
+  }
+  // The first episode has begun: what the feed says of the show before its episodes has been read.
+  bool episodesBegun() const { return itemDepth_ >= 0 || itemsSeen_ > 0; }
   int itemsUnplayable() const { return unplayable_; }
   bool sawRss() const { return sawRss_; }
   const char* error() const { return error_; }
@@ -96,6 +130,9 @@ class FeedParser {
   void text(const char* s, int len);
   void itemDone();
   void keep(const Episode& e, uint32_t seq);
+  bool isKnown(const Episode& e) const;
+  void judgeOrder(int64_t published);
+  void stopNow(uint32_t fromSeq);
   static bool isDescription(Field f) { return f == Field::Subtitle || f == Field::Description || f == Field::Summary; }
 
   void* parser_ = nullptr;  // XML_Parser
@@ -115,6 +152,8 @@ class FeedParser {
   char readDesc_[kDescriptionBytes] = {};
   PlainText readPlain_{readDesc_, sizeof(readDesc_)};
   Field field_ = Field::None;
+  char* showDesc_ = nullptr;  // keepShowDescription()
+  Field showDescFrom_ = Field::None;
   int depth_ = 0;
   int itemDepth_ = -1;   // depth of the open <item>, -1 outside one
   int imageDepth_ = -1;  // depth of the channel's open <image>
@@ -125,6 +164,16 @@ class FeedParser {
   int itemsSeen_ = 0;
   int unplayable_ = 0;
   const char* error_ = "";
+  // readNewOnly()
+  const Known* known_ = nullptr;
+  int knownCount_ = 0;
+  bool newOnly_ = false;
+  bool stopped_ = false;
+  Order order_ = Order::Unknown;
+  int orderSeen_ = 0;
+  int64_t orderLast_ = 0;
+  uint32_t firstKnownSeq_ = 0;  // the first known item's place (itemsSeen_), 0: none yet
+  uint32_t stopAtSeq_ = 0;
 };
 
 }  // namespace audio::podcast

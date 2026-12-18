@@ -3,8 +3,11 @@
 #include <BidiUtils.h>
 #include <HalGPIO.h>
 #include <I18n.h>
+#include <PsramAlloc.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "HapticFeedback.h"
@@ -30,6 +33,25 @@ constexpr int BUTTON_KEY_HEIGHT = 42;
 constexpr int BUTTON_KEYBOARD_HINT_GAP = 4;
 
 int keyboardGap(const ThemeMetrics& metrics) { return std::max(metrics.keyboardKeySpacing, KEYBOARD_MIN_GAP); }
+
+// A key as the timing log names it: its character, or what it does.
+void keyName(const int16_t value, char* out, const size_t size) {
+  if (value > 32 && value < 127) {
+    snprintf(out, size, "'%c'", static_cast<char>(value));
+    return;
+  }
+  const char* word = value == fui::QWERTY_KEY_SPACE       ? "space"
+                     : value == fui::QWERTY_KEY_BACKSPACE ? "delete"
+                     : value == fui::QWERTY_KEY_SHIFT     ? "shift"
+                     : value == fui::QWERTY_KEY_MODE      ? "mode"
+                     : value == fui::QWERTY_KEY_LANG      ? "language"
+                                                          : nullptr;
+  if (word) {
+    snprintf(out, size, "%s", word);
+  } else {
+    snprintf(out, size, "%d", static_cast<int>(value));
+  }
+}
 
 int keyboardKeysHeight(const ThemeMetrics& metrics, const int rows, const bool hasTouch) {
   const int keyHeight = hasTouch ? metrics.keyboardKeyHeight : BUTTON_KEY_HEIGHT;
@@ -137,6 +159,58 @@ const fui::KeyboardLayout URL_SNIPPET_LAYOUT{URL_SNIP_ROWS, 4};
 
 }  // namespace
 
+// PSRAM first (the header says why). free() takes a block from either heap, as the toolchain's operator delete does.
+void* KeyboardEntryActivity::operator new(const std::size_t bytes) {
+  void* p = psram::alloc(bytes);
+  if (!p) std::abort();  // what the toolchain's operator new does in this build (no exceptions)
+  return p;
+}
+void* KeyboardEntryActivity::operator new(const std::size_t bytes, const std::nothrow_t&) noexcept {
+  return psram::alloc(bytes);
+}
+void KeyboardEntryActivity::operator delete(void* p) noexcept { std::free(p); }
+void KeyboardEntryActivity::operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+
+namespace {
+// CMD:KBD MODE: the feedback chosen from the console until restart; -1 lets the panel decide.
+std::atomic<int> feedbackOverride{-1};
+}  // namespace
+
+void KeyboardEntryActivity::setFeedbackOverride(const KeyFeedback mode) {
+  feedbackOverride.store(static_cast<int>(mode));
+  LOG_INF("KBD", "Feedback mode %s until restart, from the keyboard's next full frame", feedbackName(mode));
+}
+
+const char* KeyboardEntryActivity::feedbackName(const KeyFeedback mode) {
+  switch (mode) {
+    case KeyFeedback::Area:
+      return "area";
+    case KeyFeedback::One:
+      return "one";
+    case KeyFeedback::Stock:
+      return "stock";
+  }
+  return "?";
+}
+
+KeyboardEntryActivity::KeyFeedback KeyboardEntryActivity::resolveFeedback() const {
+  // The other themes draw their keys with fui::keyboard(), which has no single-key redraw; a button-only reader has
+  // no finger to show.
+  if (!cf::active() || !mappedInput.hasTouch()) return KeyFeedback::One;
+  const int chosen = feedbackOverride.load();
+  const KeyFeedback mode = chosen < 0 ? KeyFeedback::Area : static_cast<KeyFeedback>(chosen);
+  // No small-area refresh on this panel or in this state (another reader, night mode, the fading fix): a full refresh
+  // at finger-down would be the slow stock keyboard, so one full refresh per key at lift, as before.
+  if (mode == KeyFeedback::Area && !renderer.canDisplayRegion()) return KeyFeedback::One;
+  return mode;
+}
+
+int16_t KeyboardEntryActivity::keyAt(const int x, const int y) const {
+  fui::Interaction hit;
+  if (!interactions.hitPublished(static_cast<int16_t>(x), static_cast<int16_t>(y), ACTION_KEY, hit)) return NO_KEY;
+  return hit.value;
+}
+
 void KeyboardEntryActivity::onEnter() {
   Activity::onEnter();
   cursorPos = text.length();
@@ -165,10 +239,36 @@ void KeyboardEntryActivity::onEnter() {
   touchRouter.holdMs = TOUCH_LONG_PRESS_MS;
   touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS;
   interactionsReady = false;
+  presses.clear();
+  flashValue = NO_KEY;
+  flashOnScreen = false;
+  feedback = KeyFeedback::One;  // settled by the first frame (fullFrameShown)
+  feedbackLogged = false;
+  fingerKey = NO_KEY;
+  glass = KeyGlass{};
+  frameOnGlass = false;
+  frameVisit = 0;
+  regionsSinceFull = 0;
+  regionsSinceFullSeen = 0;
+  regionsArea = GlassRect{};
+  fullWanted = false;
+  cleanWanted = false;
+  glassWorkLeft = false;
+  glassAsks = 0;
+  timingCount = 0;
+  lastTouchMs = millis();
   requestUpdate();
 }
 
-void KeyboardEntryActivity::onExit() { Activity::onExit(); }
+void KeyboardEntryActivity::onExit() {
+  // The area feedback kept the panel's power up between its small refreshes: let it go with the keyboard (onExit runs
+  // under the render lock).
+  if (panelHeld) {
+    renderer.releaseRegionPower();
+    panelHeld = false;
+  }
+  Activity::onExit();
+}
 
 const fui::KeyboardLayout& KeyboardEntryActivity::currentLayout() const {
   if (symbols) return fui::builtinKeyboardLayout(layoutId, shifted, true);
@@ -233,17 +333,36 @@ void KeyboardEntryActivity::moveSelectionCol(const int delta) {
 }
 
 bool KeyboardEntryActivity::syncSelectionToValue(const int16_t value) {
+  int r = 0;
+  int c = 0;
+  if (!findKey(value, r, c)) return false;
+  selRow = r;
+  selCol = c;
+  return true;
+}
+
+bool KeyboardEntryActivity::findKey(const int16_t value, int& row, int& col) const {
   const fui::KeyboardLayout& layout = currentLayout();
   for (int r = 0; r < layout.rowCount; r++) {
     for (int c = 0; c < layout.rows[r].count; c++) {
       if (layout.rows[r].keys[c].value == value) {
-        selRow = r;
-        selCol = c;
+        row = r;
+        col = c;
         return true;
       }
     }
   }
   return false;
+}
+
+int16_t KeyboardEntryActivity::flashKeyFor(const int16_t value, const int row, const int col) const {
+  int r = 0;
+  int c = 0;
+  if (findKey(value, r, c)) return value;
+  // The press changed the layer (Shift lets go after a capital): the key in its place on the layer now shown.
+  const fui::KeyboardLayout& layout = currentLayout();
+  if (row < 0 || row >= layout.rowCount || col < 0 || col >= layout.rows[row].count) return NO_KEY;
+  return layout.rows[row].keys[col].value;
 }
 
 size_t KeyboardEntryActivity::utf8Prev(const std::string& s, size_t pos) {
@@ -354,21 +473,290 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
   }
 }
 
-bool KeyboardEntryActivity::clearAllOrAltOnSelected() {
-  const fui::KeyboardKey* key = selectedKey();
-  if (!key) return false;
-  if (key->value == fui::QWERTY_KEY_BACKSPACE) {
+bool KeyboardEntryActivity::clearAllOrAlt(const int16_t value) {
+  if (value == fui::QWERTY_KEY_BACKSPACE) {
     text.clear();
     cursorPos = 0;
     return true;
   }
   // Explicit alts and the letter case-flip, same as touch long-press.
-  const char* alt = fui::keyboardAltOutputFor(currentLayout(), key->value);
+  const char* alt = fui::keyboardAltOutputFor(currentLayout(), value);
   if (alt) {
     insertUtf8(alt);
     return true;
   }
   return false;
+}
+
+bool KeyboardEntryActivity::altOrClearFor(const int16_t value) const {
+  return value == fui::QWERTY_KEY_BACKSPACE || fui::keyboardAltOutputFor(currentLayout(), value) != nullptr;
+}
+
+void KeyboardEntryActivity::queuePress(const PressKind kind, const int16_t value, const uint32_t position,
+                                       const bool touch) {
+  Press press;
+  press.kind = kind;
+  press.value = value;
+  press.position = position;
+  press.touch = touch;
+  press.atMs = millis();
+  lastTouchMs = press.atMs;
+  if (!presses.push(press)) {
+    LOG_ERR("KBD", "Press dropped: %u waiting", static_cast<unsigned>(presses.size()));
+  }
+  applyPresses();
+}
+
+void KeyboardEntryActivity::applyPresses() {
+  if (presses.empty()) return;
+  // The render task holds the lock while it draws and through the panel's refresh: then the presses wait, and the
+  // first loop pass after the refresh applies them all for one frame.
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
+  const KeyFeedback mode = feedback.load();
+  const bool areaMode = mode == KeyFeedback::Area;
+  const bool stockMode = mode == KeyFeedback::Stock;
+  bool repaint = repaintAfterPresses;  // a full frame
+  repaintAfterPresses = false;
+  bool glassChanged = false;  // Area: work for the next small-area refresh
+  Press press;
+  while (presses.pop(press)) {
+    bool changed = false;
+    // Where the key sits on the layer the press was made on (flashKeyFor).
+    int keyRow = -1;
+    int keyCol = -1;
+    findKey(press.value, keyRow, keyCol);
+    switch (press.kind) {
+      case PressKind::Down:
+        // The key shows pressed while the finger stays: by itself in a small-area refresh (Area), or in a full frame
+        // (Stock). One shows it only with its letter.
+        if (mode == KeyFeedback::One) continue;
+        glass.fingerDown(press.value);
+        addTiming(press.value, press.atMs);
+        if (stockMode) repaint = true;
+        glassChanged = true;
+        continue;
+      case PressKind::Lift:
+        if (glass.held() == NO_KEY) continue;
+        // Gone without typing (slid off), or the lift after a long-press that typed already: the key goes back.
+        for (size_t i = timingCount; i-- > 0;)
+          if (timings[i].value == glass.held() && timings[i].liftMs == 0) {
+            if (timings[i].downMs) {
+              char name[12];
+              keyName(timings[i].value, name, sizeof(name));
+              LOG_DBG("KBD", "Key %s %s: let go without typing, %u ms after it went down", name, feedbackName(mode),
+                      static_cast<unsigned>(press.atMs - timings[i].downMs));
+            }
+            dropTiming(i);
+            break;
+          }
+        glass.fingerUp();
+        if (stockMode) repaint = true;
+        glassChanged = true;
+        continue;
+      case PressKind::Key:
+      case PressKind::Hold: {
+        const bool hold = press.kind == PressKind::Hold;
+        if (press.touch) syncSelectionToValue(press.value);
+        if (press.value == fui::QWERTY_KEY_ENTER) {
+          // Done takes the text typed so far; a press after it has no screen left to land on.
+          presses.clear();
+          activateValue(press.value, hold);
+          return;
+        }
+        // The layer before the press: a press that changes it (Shift, 123, the language, the URL panel, Shift letting
+        // go after a capital) redraws every key, which is a full frame.
+        const bool wasShifted = shifted;
+        const bool wasSymbols = symbols;
+        const bool wasUrlPanel = urlPanel;
+        const fui::KeyboardLayoutId wasLayout = layoutId;
+        changed = activateValue(press.value, hold);
+        if (changed && press.touch) haptic_feedback::touchAction(hold);
+        if (mode == KeyFeedback::One) break;
+        // A tap ends the touch; a long-press leaves the finger down until it lifts (Lift).
+        if (press.touch && !hold) glass.fingerUp();
+        KeyTiming* timing = openTiming(press.value);
+        // A tap types the key under its down point, so its Down's timing has its value; any open one otherwise.
+        if (!timing && press.touch && !hold) timing = openTiming(NO_KEY);
+        if (!changed) {
+          if (timing && !hold) dropTiming(static_cast<size_t>(timing - timings));
+          if (stockMode) repaint = true;
+          glassChanged = true;
+          continue;
+        }
+        if (!timing) timing = &addTiming(press.value, 0);
+        timing->value = press.value;
+        timing->liftMs = press.atMs;
+        timing->hold = hold;
+        const bool layerChanged = shifted != wasShifted || symbols != wasSymbols || urlPanel != wasUrlPanel ||
+                                  layoutId != wasLayout;
+        if (stockMode || layerChanged) {
+          repaint = true;
+        } else {
+          glass.textChanged();
+        }
+        glassChanged = true;
+        continue;
+      }
+      case PressKind::ButtonHold:
+        changed = clearAllOrAlt(press.value);
+        if (changed && mode != KeyFeedback::One) {
+          addTiming(press.value, 0).liftMs = press.atMs;
+          if (stockMode) repaint = true;
+          glass.textChanged();
+          glassChanged = true;
+          continue;
+        }
+        break;
+      case PressKind::Cursor:
+        cursorPos = std::min(static_cast<size_t>(press.position), text.length());
+        // The masked text field maps taps per byte; snap back to a boundary so
+        // the cursor never lands inside a multi-byte character.
+        while (cursorPos > 0 && cursorPos < text.length() && (static_cast<uint8_t>(text[cursorPos]) & 0xC0) == 0x80) {
+          cursorPos--;
+        }
+        repaint = true;
+        continue;  // not a key: nothing to show pressed
+    }
+    if (!changed) continue;
+    // One: the key typed shows inverted in the frame that shows its letter.
+    flashValue = flashKeyFor(press.value, keyRow, keyCol);
+    addTiming(press.value, 0).liftMs = press.atMs;
+    repaint = true;
+  }
+  if (repaint) {
+    requestUpdate();
+  } else if (areaMode && glassChanged) {
+    requestGlassPass();
+  }
+}
+
+void KeyboardEntryActivity::requestUpdate(const bool immediate) {
+  // Any repaint asked for this way is a full frame (opening, a layer change, the caret, the eye, a key put back in
+  // One); the area feedback's own small refreshes come through requestGlassPass().
+  fullWanted = true;
+  // A frame started while presses wait would show the screen without them and hold up the frame that shows them:
+  // the repaint comes when they are applied (applyPresses), in the same frame.
+  if (!presses.empty()) {
+    repaintAfterPresses = true;
+    return;
+  }
+  Activity::requestUpdate(immediate);
+}
+
+void KeyboardEntryActivity::requestGlassPass() {
+  glassAsks.fetch_add(1);
+  Activity::requestUpdate();
+}
+
+int16_t KeyboardEntryActivity::takeFrameFlash() {
+  const int16_t flash = flashValue;
+  flashValue = NO_KEY;
+  return flash;
+}
+
+void KeyboardEntryActivity::showFrame(const int16_t flash, const int16_t pressed, const uint32_t drawStartMs) {
+  const uint32_t drawEndMs = millis();
+  renderer.displayBuffer();
+  const uint32_t shownMs = millis();
+  flashShownAtMs = shownMs;
+  flashOnScreen = flash != NO_KEY;
+  if (pressed != NO_KEY && pressed != flash) timingKeyShown(pressed, shownMs, false, 0);
+  timingLettersShown(shownMs, false, 0, drawEndMs - drawStartMs, shownMs - drawEndMs);
+  fullFrameShown(pressed);
+}
+
+void KeyboardEntryActivity::fullFrameShown(const int16_t pressed) {
+  glass.frameShown(pressed);
+  frameOnGlass = true;
+  frameVisit = activityManager.visit();
+  regionsSinceFull = 0;
+  regionsSinceFullSeen = 0;
+  regionsArea = GlassRect{};
+  // Settled after the frame: the panel's state is this keyboard's black-and-white frame now, whatever screen was
+  // before it (a page with greys, a book).
+  const KeyFeedback before = feedback.load();
+  const KeyFeedback now = resolveFeedback();
+  feedback = now;
+  if (!feedbackLogged || now != before) {
+    LOG_DBG("KBD", "Feedback: %s", feedbackName(now));
+    feedbackLogged = true;
+  }
+  if (now != KeyFeedback::Area) return;
+  // A redraw (the opening frame, the clean) powers the panel off after it, so the first key would wait about 90 ms for
+  // the power to come up: bring it up now. It stays up while the keyboard is on screen (onExit lets it go).
+  renderer.prepareRegion();
+  panelHeld = true;
+  // A key went down while this frame was drawn or shown: its own small refresh next.
+  if (glass.pending()) glassWorkLeft = true;
+}
+
+KeyboardEntryActivity::KeyTiming* KeyboardEntryActivity::openTiming(const int16_t value) {
+  for (size_t i = timingCount; i-- > 0;)
+    if (timings[i].liftMs == 0 && (value == NO_KEY || timings[i].value == value)) return &timings[i];
+  return nullptr;
+}
+
+KeyboardEntryActivity::KeyTiming& KeyboardEntryActivity::addTiming(const int16_t value, const uint32_t downMs) {
+  if (timingCount == TIMING_SLOTS) dropTiming(0);  // the oldest goes unlogged (eight keys waiting for their letters)
+  KeyTiming& t = timings[timingCount++];
+  t = KeyTiming{};
+  t.value = value;
+  t.downMs = downMs;
+  return t;
+}
+
+void KeyboardEntryActivity::dropTiming(const size_t i) {
+  if (i >= timingCount) return;
+  for (size_t j = i + 1; j < timingCount; ++j) timings[j - 1] = timings[j];
+  --timingCount;
+}
+
+void KeyboardEntryActivity::timingKeyShown(const int16_t value, const uint32_t atMs, const bool region,
+                                           const uint32_t bytes) {
+  for (size_t i = timingCount; i-- > 0;) {
+    KeyTiming& t = timings[i];
+    if (t.value != value || t.downMs == 0 || t.keyShownMs != 0) continue;
+    t.keyShownMs = atMs;
+    t.keyByRegion = region;
+    t.keyBytes = bytes;
+    return;
+  }
+}
+
+void KeyboardEntryActivity::timingLettersShown(const uint32_t atMs, const bool region, const uint32_t bytes,
+                                               const uint32_t drawMs, const uint32_t displayMs) {
+  for (size_t i = 0; i < timingCount;) {
+    const KeyTiming& t = timings[i];
+    if (t.liftMs == 0) {
+      ++i;
+      continue;
+    }
+    // One line per key: what showed the key under the finger and how soon, then what showed what it typed.
+    char name[12];
+    keyName(t.value, name, sizeof(name));
+    char down[48];
+    if (t.downMs == 0) {
+      snprintf(down, sizeof(down), "no finger-down");
+    } else if (t.keyShownMs == 0) {
+      snprintf(down, sizeof(down), "down->key none (lifted first)");
+    } else if (t.keyByRegion) {
+      snprintf(down, sizeof(down), "down->key %u ms (region %u B)", static_cast<unsigned>(t.keyShownMs - t.downMs),
+               static_cast<unsigned>(t.keyBytes));
+    } else {
+      snprintf(down, sizeof(down), "down->key %u ms (full)", static_cast<unsigned>(t.keyShownMs - t.downMs));
+    }
+    if (region) {
+      LOG_DBG("KBD", "Key %s %s: %s, %s->letter %u ms (region %u B: draw %u ms, panel %u ms)", name,
+              feedbackName(feedback.load()), down, t.hold ? "hold" : "lift", static_cast<unsigned>(atMs - t.liftMs),
+              static_cast<unsigned>(bytes), static_cast<unsigned>(drawMs), static_cast<unsigned>(displayMs));
+    } else {
+      LOG_DBG("KBD", "Key %s %s: %s, %s->letter %u ms (full: draw %u ms, display %u ms)", name,
+              feedbackName(feedback.load()), down, t.hold ? "hold" : "lift", static_cast<unsigned>(atMs - t.liftMs),
+              static_cast<unsigned>(drawMs), static_cast<unsigned>(displayMs));
+    }
+    dropTiming(i);
+  }
 }
 
 std::string KeyboardEntryActivity::displayTextForCurrentState() const {
@@ -545,6 +933,51 @@ void KeyboardEntryActivity::loop() {
   int tx = 0;
   int ty = 0;
 
+  // Presses made while the last frame was drawn or refreshed: all of them, in order, for the next frame.
+  applyPresses();
+  {
+    int hx = 0;
+    int hy = 0;
+    const bool inputDown = mappedInput.isScreenTouchHeld(hx, hy) || confirmHeld;
+    // One: the key shown pressed goes back once typing pauses (keyFlashRestoreDue).
+    if (keyFlashRestoreDue(flashOnScreen, flashShownAtMs, millis(), KEY_FLASH_MS, inputDown, !presses.empty())) {
+      flashOnScreen = false;
+      requestUpdate();
+    }
+    // Area: the refresh that just ended left work for the next one (a key down meanwhile, letters, a key to put
+    // back). Asked for once the presses waiting are in, so it carries them too.
+    if (presses.empty() && glassWorkLeft.exchange(false)) requestGlassPass();
+    // Area: ghost hygiene once typing pauses (glassCleanDue).
+    if (inputDown) lastTouchMs = millis();
+    if (feedback.load() == KeyFeedback::Area && !cleanWanted.load() &&
+        glassCleanDue(regionsSinceFullSeen.load(), KEY_REGIONS_BEFORE_CLEAN, millis(), lastTouchMs, KEY_CLEAN_PAUSE_MS,
+                      inputDown || fingerKey != NO_KEY,
+                      !presses.empty() || glassWorkLeft.load() || glassAsks.load() > 0)) {
+      cleanWanted = true;
+      requestGlassPass();
+    }
+  }
+
+  if (fieldRow.draw) {
+    // 7a-16: the row under the field ends the keyboard with what is typed (before the field's caret, whose tap area
+    // reaches a few pixels under the field).
+    if (mappedInput.wasScreenTapped(tx, ty) && fieldRowHit(tx, ty)) {
+      haptic_feedback::touchAction();
+      setResult(KeyboardResult{text, true});
+      finish();
+      return;
+    }
+    // A letter shown by a small refresh left the row as it was: a full frame once typing pauses.
+    const uint32_t sig = fieldRowSig(text);
+    int hx = 0;
+    int hy = 0;
+    if (sig != fieldRowShown.load() && sig != fieldRowAsked && presses.empty() && !glassWorkLeft.load() &&
+        fingerKey == NO_KEY && !mappedInput.isScreenTouchHeld(hx, hy) && millis() - lastTouchMs >= kFieldRowPauseMs) {
+      fieldRowAsked = sig;
+      requestUpdate();
+    }
+  }
+
   size_t touchedCursorPos = 0;
   if (mappedInput.wasScreenTapped(tx, ty) && cfEyeTapped(tx, ty)) {
     // The CrossFade field's eye: show or hide the password.
@@ -556,12 +989,8 @@ void KeyboardEntryActivity::loop() {
   }
   if (mappedInput.wasScreenTapped(tx, ty) && cursorPositionFromPoint(tx, ty, touchedCursorPos)) {
     haptic_feedback::touchAction();
-    cursorPos = std::min(touchedCursorPos, text.length());
-    // The masked text field maps taps per byte; snap back to a boundary so
-    // the cursor never lands inside a multi-byte character.
-    while (cursorPos > 0 && cursorPos < text.length() && (static_cast<uint8_t>(text[cursorPos]) & 0xC0) == 0x80) {
-      cursorPos--;
-    }
+    // Through the presses, so a letter still waiting for its frame goes where the caret was when it was typed.
+    queuePress(PressKind::Cursor, 0, static_cast<uint32_t>(touchedCursorPos));
     cursorMode = false;
     togglePos = false;
     hintVisible = false;
@@ -571,6 +1000,17 @@ void KeyboardEntryActivity::loop() {
   }
 
   if (!cursorMode && interactionsReady) {
+    // Area and Stock: the key under a finger the moment it comes down, from the undelayed down point (a tap types
+    // the key under its down point, so this is the key the lift will type). One shows nothing until the lift.
+    int downX = 0;
+    int downY = 0;
+    if (feedback.load() != KeyFeedback::One && mappedInput.wasScreenTouchPressed(downX, downY)) {
+      const int16_t key = keyAt(downX, downY);
+      if (key != NO_KEY) {
+        fingerKey = key;
+        queuePress(PressKind::Down, key, 0, true);
+      }
+    }
     const bool pressedDown = mappedInput.wasScreenTouchDown(tx, ty);
     int tapX = 0;
     int tapY = 0;
@@ -583,18 +1023,33 @@ void KeyboardEntryActivity::loop() {
         touchRouter.update(interactions, pressedDown, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
                            static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, millis());
     if (result.event) {
-      syncSelectionToValue(result.event.value);
-      if (activateValue(result.event.value, result.event.longPress)) {
-        haptic_feedback::touchAction(result.event.longPress);
-        requestUpdate();
-      }
+      // A tap ends the touch; a long-press types at its threshold with the finger still down (Lift below).
+      if (!result.event.longPress) fingerKey = NO_KEY;
+      queuePress(result.event.longPress ? PressKind::Hold : PressKind::Key, result.event.value, 0, true);
       return;
     }
-    if (result.activeChanged) {
+    // The contact ended without typing: slid off the key (59 px and more), or let go after a long-press.
+    if (fingerKey != NO_KEY && !inContact) {
+      fingerKey = NO_KEY;
+      queuePress(PressKind::Lift, 0, 0, true);
+    }
+    // One: a finger coming down repaints nothing; the key shows pressed in the frame that shows what it typed, so a
+    // key costs one refresh, not two (the touch-down frame used to run its refresh while the letter's waited). A
+    // contact that ends without a tap repaints, as a frame drawn while it was down shows the held key (the stock
+    // keyboard).
+    if (result.activeChanged && interactions.activeIndex() < 0 && !cf::active()) {
       requestUpdate();
     }
     if (pressedDown || tapped) {
       return;
+    }
+  } else if (fingerKey != NO_KEY) {
+    // The caret mode came on under the finger: the key still goes back when it lifts.
+    int hx = 0;
+    int hy = 0;
+    if (!mappedInput.isScreenTouchHeld(hx, hy)) {
+      fingerKey = NO_KEY;
+      queuePress(PressKind::Lift, 0, 0, true);
     }
   }
 
@@ -711,24 +1166,22 @@ void KeyboardEntryActivity::loop() {
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
       mappedInput.getHeldTime() > DEL_LONG_PRESS_MS && selectedDel) {
-    clearAllOrAltOnSelected();
+    queuePress(PressKind::ButtonHold, selKey->value);
     confirmLongHandled = true;
     requestUpdate();
   }
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
       mappedInput.getHeldTime() > LONG_PRESS_MS) {
-    if (!selectedDel && clearAllOrAltOnSelected()) {
-      requestUpdate();
+    if (!selectedDel && selKey && altOrClearFor(selKey->value)) {
+      queuePress(PressKind::ButtonHold, selKey->value);
       confirmLongHandled = true;
     }
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (confirmHeld && !confirmLongHandled && !cursorMode) {
-      if (selKey && activateValue(selKey->value, false)) {
-        requestUpdate();
-      }
+      if (selKey) queuePress(PressKind::Key, selKey->value);
     } else if (confirmHeld && !confirmLongHandled && cursorMode && inputType == InputType::Password && togglePos) {
       passwordVisible = !passwordVisible;
       requestUpdate();
@@ -741,19 +1194,35 @@ void KeyboardEntryActivity::loop() {
     onCancel();
   }
 
+  // The hints show only in cursor mode (render()), so out of it the flag drops without a repaint: that frame changed
+  // nothing on the panel and cost a refresh in the middle of typing, 4 s after two Deletes.
   if (hintVisible && !cursorMode && millis() - hintShowTime > 4000) {
     hintVisible = false;
-    requestUpdate();
   }
 }
 
 void KeyboardEntryActivity::render(RenderLock&&) {
+  const uint32_t drawStartMs = millis();
 #if CROSSFADE_AUDIO
   if (cf::active()) {
-    renderCf();
+    // Area: one small-area refresh toward the wanted glass when that is all that is due.
+    if (glassPass()) return;
+    // This frame shows the state as it is from here on: a full frame asked for before now is this one.
+    fullWanted = false;
+    const int16_t flash = takeFrameFlash();
+    // The key drawn pressed: One's, the key whose letter this frame shows; Area and Stock, the key under the finger.
+    const int16_t pressed = feedback.load() == KeyFeedback::One ? flash : glass.held();
+    renderCf(pressed);
+    if (cleanWanted.exchange(false) && !regionsArea.empty()) {
+      // The ghost-hygiene frame: the same screen, with what the small-area refreshes covered driven again in full.
+      LOG_DBG("KBD", "Clean: a full refresh after %u small-area refreshes", static_cast<unsigned>(regionsSinceFull));
+      renderer.redriveRegionOnNextRefresh(regionsArea.x, regionsArea.y, regionsArea.w, regionsArea.h);
+    }
+    showFrame(flash, pressed, drawStartMs);
     return;
   }
 #endif
+  const int16_t flash = takeFrameFlash();
   renderer.clearScreen();
 
   const auto pageWidth = renderer.getScreenWidth();
@@ -1025,7 +1494,10 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
+  // The pressed key in the SDK's tap acknowledgment (its light grey), in the frame that shows what it typed.
+  if (flash != NO_KEY) interactions.setFlash(ACTION_KEY, flash);
   fui::keyboard(frame, keysRect, props);
+  interactions.clearFlash();
   interactions.publish();
   interactionsReady = true;
 
@@ -1034,7 +1506,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
-  renderer.displayBuffer();
+  showFrame(flash, flash, drawStartMs);
 }
 
 // --- The CrossFade look ----------------------------------------------------------------------------------------
@@ -1093,6 +1565,23 @@ KeyboardEntryActivity::CfField KeyboardEntryActivity::cfField() const {
   return f;
 }
 
+bool KeyboardEntryActivity::fieldRowHit(const int x, const int y) const {
+  if (!fieldRow.draw || !fieldRow.height || !cf::active()) return false;
+  const CfField f = cfField();
+  const int top = f.y + f.h + kFieldRowGap;
+  const int h = fieldRow.height(fieldRow.ctx, renderer, text, f.w);
+  return h > 0 && x >= f.x && x < f.x + f.w && y >= top && y < top + h;
+}
+
+uint32_t KeyboardEntryActivity::fieldRowSig(const std::string& s) {
+  uint32_t h = 2166136261u;  // FNV-1a; never 0 (0 is "nothing shown yet")
+  for (const char c : s) {
+    h ^= static_cast<uint8_t>(c);
+    h *= 16777619u;
+  }
+  return h ? h : 1;
+}
+
 bool KeyboardEntryActivity::cfEyeTapped(const int x, const int y) const {
   if (!cf::active() || inputType != InputType::Password) return false;
   const CfField f = cfField();
@@ -1124,15 +1613,9 @@ bool KeyboardEntryActivity::cfCursorFromPoint(const int x, const int y, size_t& 
   return true;
 }
 
-void KeyboardEntryActivity::renderCf() {
+void KeyboardEntryActivity::drawCfField(const CfField& f) {
   using namespace cf;
   const GfxRenderer& r = renderer;
-  renderer.clearScreen();
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, title.c_str());
-
-  const CfField f = cfField();
-  if (!fieldLabel.empty()) ui::sectionLabel(r, ui::kListTop - 4, 6, 6, fieldLabel.c_str());
   frame(r, f.x, f.y, f.w, f.h, 2);
   const Face tf = face::rowTitle();
   const int base = baseline(tf, f.y + (f.h - lineBox(tf)) / 2);
@@ -1163,12 +1646,16 @@ void KeyboardEntryActivity::renderCf() {
     disc(r, cx, cy, 3, true);
     if (passwordVisible) stroke(r, cx - 10, cy + 9, cx + 10, cy - 9, 2);
   }
+}
 
-  interactions.beginPublishCycle();
-  fui::GfxRendererTarget target(renderer);
-  const fui::DeviceContext device = target.deviceContext();
-  const fui::InputSnapshot noInput{};
-  fui::Frame<56> frame(target, device, noInput, interactions);
+void KeyboardEntryActivity::redrawCfField() {
+  // Everything renderCf() puts in the field's box is drawCfField()'s, over the cleared screen: clear the box alone.
+  const CfField f = cfField();
+  renderer.fillRect(f.x, f.y, f.w, f.h, false);
+  drawCfField(f);
+}
+
+cfkeyboard::State KeyboardEntryActivity::cfKeyState(const int16_t pressed) const {
   cfkeyboard::State st;
   st.shifted = shifted;
   st.uniformKeyWidth = !urlPanel;
@@ -1176,16 +1663,105 @@ void KeyboardEntryActivity::renderCf() {
   st.okLabel = tr(STR_DONE);
   // The mode key: "123" to the symbols, the layer's own word back (the symbols page and the URL panel).
   st.modeLabel = (symbols || (inputType == InputType::Url && urlPanel)) ? tr(STR_KEY_MODE_ABC) : "123";
-  cfkeyboard::draw(frame, r, currentLayout(), keyboardRect().y, st, ACTION_KEY,
+  st.pressedValue = pressed;
+  return st;
+}
+
+void KeyboardEntryActivity::renderCf(const int16_t pressed) {
+  using namespace cf;
+  const GfxRenderer& r = renderer;
+  renderer.clearScreen();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, title.c_str());
+
+  const CfField f = cfField();
+  if (!fieldLabel.empty()) ui::sectionLabel(r, ui::kListTop - 4, 6, 6, fieldLabel.c_str());
+  drawCfField(f);
+  if (fieldRow.draw) {
+    fieldRow.draw(fieldRow.ctx, r, f.x, f.y + f.h + kFieldRowGap, f.w, text);
+    fieldRowShown = fieldRowSig(text);
+  }
+
+  interactions.beginPublishCycle();
+  fui::GfxRendererTarget target(renderer);
+  const fui::DeviceContext device = target.deviceContext();
+  const fui::InputSnapshot noInput{};
+  fui::Frame<56> frame(target, device, noInput, interactions);
+  cfkeyboard::draw(frame, r, currentLayout(), keyboardRect().y, cfKeyState(pressed), ACTION_KEY,
                    static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress));
   interactions.publish();
   interactionsReady = true;
-  renderer.displayBuffer();
+}
+
+bool KeyboardEntryActivity::glassPass() {
+  // Frames asked for by this keyboard's own small refreshes (requestGlassPass), as against a repaint from elsewhere.
+  const bool asked = glassAsks.exchange(0) > 0;
+  if (feedback.load() != KeyFeedback::Area) return false;
+  // A full frame instead: none of this keyboard on the glass yet, another screen drew since (one pushed over it and
+  // gone again), or one was asked for (a layer change, the caret, the eye, the clean, a repaint from elsewhere).
+  if (!frameOnGlass || frameVisit != activityManager.visit() || fullWanted.load()) return false;
+  if (cleanWanted.load()) {
+    // The ghost-hygiene frame (render()), unless typing came back meanwhile (it waits for the next pause) or a full
+    // frame came in between and did its work.
+    if (regionsSinceFull > 0 && !glass.pending()) return false;
+    cleanWanted = false;
+  }
+  if (!glass.pending()) {
+    // Nothing for the glass: a frame this keyboard asked for whose work an earlier refresh already carried costs
+    // nothing; a repaint asked for from elsewhere (the battery, a slide switch) gets its full frame as before.
+    return asked;
+  }
+  if (!renderer.canDisplayRegion()) {
+    // The panel cannot refresh a small area just now: the key under the finger gets no refresh of its own (a full
+    // one at finger-down is the slow stock keyboard); letters and keys to put back take a full frame.
+    return !glass.fieldStale() && !glass.restoreDue();
+  }
+  const fui::KeyboardLayout& layout = currentLayout();
+  const int top = keyboardRect().y;
+  const cfkeyboard::State st = cfKeyState(glass.held());
+  const CfField f = cfField();
+  const GlassRect field{f.x, f.y, f.w, f.h};
+  // One refresh covers at most 1/8 of the screen, with room for the panel's 8-pixel alignment (the driver's limit).
+  const long maxArea = static_cast<long>(renderer.getScreenWidth()) * renderer.getScreenHeight() / 8;
+  KeyGlass::Plan plan;
+  const bool due = glass.plan(
+      [&](const int16_t key, GlassRect& r) { return cfkeyboard::keyBox(layout, top, st, key, r.x, r.y, r.w, r.h); },
+      field, [&](const GlassRect& r) { return static_cast<long>(r.w + 16) * (r.h + 16) <= maxArea; }, plan);
+  if (!due) return asked;
+  const uint32_t drawStartMs = millis();
+  for (size_t i = 0; i < plan.count; ++i) {
+    if (plan.items[i].kind == KeyGlass::Kind::Field) {
+      redrawCfField();
+    } else {
+      cfkeyboard::redrawKey(renderer, layout, top, st, plan.items[i].key);
+    }
+  }
+  const uint32_t drawEndMs = millis();
+  uint32_t bytes = 0;
+  if (!renderer.displayRegion(plan.bounds.x, plan.bounds.y, plan.bounds.w, plan.bounds.h, &bytes)) {
+    // Refused after all (the rectangle larger once aligned, the panel's state): the whole frame shows everything.
+    return false;
+  }
+  const uint32_t shownMs = millis();
+  glass.shown(plan);
+  ++regionsSinceFull;
+  regionsSinceFullSeen = regionsSinceFull;
+  regionsArea = glassUnion(regionsArea, plan.bounds);
+  if (plan.has(KeyGlass::Kind::Press)) timingKeyShown(glass.held(), shownMs, true, bytes);
+  if (plan.has(KeyGlass::Kind::Field)) {
+    timingLettersShown(shownMs, true, bytes, drawEndMs - drawStartMs, shownMs - drawEndMs);
+  }
+  // More to do (a key to put back, letters typed during this refresh): loop() asks for the next refresh once the
+  // presses waiting are in.
+  if (glass.pending()) glassWorkLeft = true;
+  return true;
 }
 #else
-void KeyboardEntryActivity::renderCf() {}
+void KeyboardEntryActivity::renderCf(int16_t) {}
 bool KeyboardEntryActivity::cfCursorFromPoint(int, int, size_t&) const { return false; }
 bool KeyboardEntryActivity::cfEyeTapped(int, int) const { return false; }
+bool KeyboardEntryActivity::fieldRowHit(int, int) const { return false; }
+uint32_t KeyboardEntryActivity::fieldRowSig(const std::string&) { return 1; }
 #endif
 
 void KeyboardEntryActivity::onComplete(std::string text) {
@@ -1199,3 +1775,20 @@ void KeyboardEntryActivity::onCancel() {
   setResult(std::move(result));
   finish();
 }
+
+#ifdef SIMULATOR
+// The simulator's script command "kbd <stock|one|area>" (sim/host SimShot.h): it has no serial console for
+// CMD:KBD MODE.
+bool simKeyboardFeedback(const char* mode) {
+  if (!strcmp(mode, "stock")) {
+    KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::Stock);
+  } else if (!strcmp(mode, "one")) {
+    KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::One);
+  } else if (!strcmp(mode, "area")) {
+    KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::Area);
+  } else {
+    return false;
+  }
+  return true;
+}
+#endif

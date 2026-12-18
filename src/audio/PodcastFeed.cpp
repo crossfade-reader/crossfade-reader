@@ -297,17 +297,23 @@ FeedParser::~FeedParser() {
 }
 
 bool FeedParser::feed(const char* data, const size_t len) {
-  if (broken_) return false;
+  if (broken_ || stopped_) return false;
   if (XML_Parse(static_cast<XML_Parser>(parser_), data, static_cast<int>(len), 0) != XML_STATUS_OK) {
+    if (stopped_) return false;  // readNewOnly()'s stop (XML_StopParser): nothing is wrong
     broken_ = true;
     error_ = XML_ErrorString(XML_GetErrorCode(static_cast<XML_Parser>(parser_)));
     return false;
   }
-  return true;
+  return !stopped_;
 }
 
 bool FeedParser::finish() {
   if (broken_) return false;
+  if (stopped_) {
+    // readNewOnly(): what was read up to its stop is whole.
+    if (!sawRss_) error_ = "not an RSS feed";
+    return sawRss_;
+  }
   if (XML_Parse(static_cast<XML_Parser>(parser_), "", 0, 1) != XML_STATUS_OK) {
     broken_ = true;
     error_ = XML_ErrorString(XML_GetErrorCode(static_cast<XML_Parser>(parser_)));
@@ -347,6 +353,11 @@ void FeedParser::start(const char* name, const char** attrs) {
     buf_[0] = '\0';
   };
   if (itemDepth_ < 0) {
+    // An element inside the show's description (keepShowDescription()): its text goes on, a space apart.
+    if (isDescription(field_)) {
+      readPlain_.push(" ", 1);
+      return;
+    }
     if (plain && strcmp(local, "item") == 0 && depth_ == channelDepth_ + 1) {
       itemDepth_ = depth_;
       cur_ = Episode{};
@@ -368,6 +379,11 @@ void FeedParser::start(const char* name, const char** attrs) {
         }
       } else if (plain && strcmp(local, "image") == 0) {
         imageDepth_ = depth_;
+      } else if (showDesc_ &&
+                 ((isItunes(ns, nsLen) && (strcmp(local, "summary") == 0 || strcmp(local, "subtitle") == 0)) ||
+                  (plain && strcmp(local, "description") == 0))) {
+        field_ = plain ? Field::Description : strcmp(local, "summary") == 0 ? Field::Summary : Field::Subtitle;
+        readPlain_.reset();
       }
     } else if (imageDepth_ > 0 && depth_ == imageDepth_ + 1 && plain && strcmp(local, "url") == 0) {
       collect(Field::ImageUrl);
@@ -420,6 +436,15 @@ void FeedParser::text(const char* s, const int len) {
 }
 
 void FeedParser::end(const char*) {
+  // The show's own description (keepShowDescription()), by the same preference as an episode's.
+  if (isDescription(field_) && itemDepth_ < 0 && depth_ == channelDepth_ + 1) {
+    readPlain_.finish();
+    if (showDesc_ && readDesc_[0] && (!showDesc_[0] || field_ > showDescFrom_)) {
+      memcpy(showDesc_, readDesc_, sizeof(readDesc_));
+      showDescFrom_ = field_;
+    }
+    field_ = Field::None;
+  }
   // Its own end tag only: a description written as XHTML has elements of its own inside.
   if (isDescription(field_) && depth_ == itemDepth_ + 1) {
     // The plain summary is wanted most, then the description, then the subtitle; an empty one replaces nothing.
@@ -480,15 +505,87 @@ void FeedParser::end(const char*) {
 }
 
 void FeedParser::itemDone() {
+  if (stopped_) return;  // the rest of the piece that held the stop
   itemsSeen_++;
+  if (newOnly_ && order_ == Order::Unknown) judgeOrder(cur_.published);
   if (cur_.format == Format::Unknown || !cur_.url[0]) {
     unplayable_++;
+  } else {
+    cur_.id = rules::hashText(guid_[0] ? guid_ : cur_.url);
+    if (cur_.id == 0) cur_.id = 1;
+    if (!cur_.title[0]) copyTrim(cur_.title, sizeof(cur_.title), "Episode");
+    if (newOnly_ && firstKnownSeq_ == 0 && isKnown(cur_)) firstKnownSeq_ = static_cast<uint32_t>(itemsSeen_);
+    keep(cur_, static_cast<uint32_t>(itemsSeen_));
+  }
+  // rc3: newest first: stop at the first known item (it and what came after it go), or with `capacity` kept.
+  if (newOnly_ && order_ == Order::NewestFirst) {
+    if (firstKnownSeq_ > 0) {
+      stopNow(firstKnownSeq_);
+    } else if (count_ >= capacity_) {
+      stopNow(0);
+    }
+  }
+}
+
+uint32_t titleKey(const char* title) { return title && title[0] ? rules::hashText(title) | 1u : 0; }
+
+void FeedParser::readNewOnly(const Known* known, const int count) {
+  newOnly_ = true;
+  known_ = known;
+  knownCount_ = known ? count : 0;
+}
+
+bool FeedParser::isKnown(const Episode& e) const {
+  if (e.published == 0) return false;
+  const uint32_t t = titleKey(e.title);
+  for (int i = 0; i < knownCount_; i++) {
+    const Known& k = known_[i];
+    if (k.published == e.published && (k.id == e.id || (t != 0 && k.titleKey == t))) return true;
+  }
+  return false;
+}
+
+// The first kOrderItems items, in the feed's order: each dated, none newer than the one before.
+void FeedParser::judgeOrder(const int64_t published) {
+  if (published <= 0) {
+    order_ = Order::Undated;
     return;
   }
-  cur_.id = rules::hashText(guid_[0] ? guid_ : cur_.url);
-  if (cur_.id == 0) cur_.id = 1;
-  if (!cur_.title[0]) copyTrim(cur_.title, sizeof(cur_.title), "Episode");
-  keep(cur_, static_cast<uint32_t>(itemsSeen_));
+  if (orderSeen_ > 0 && published > orderLast_) {
+    order_ = Order::OlderFirst;
+    return;
+  }
+  orderLast_ = published;
+  if (++orderSeen_ >= kOrderItems) order_ = Order::NewestFirst;
+}
+
+void FeedParser::stopNow(const uint32_t fromSeq) {
+  if (fromSeq > 0) {
+    int w = 0;
+    for (int i = 0; i < count_; i++) {
+      if (seq_[i] >= fromSeq) continue;
+      if (w != i) {
+        slots_[w] = slots_[i];
+        seq_[w] = seq_[i];
+        if (desc_) memcpy(desc_[w], desc_[i], kDescriptionBytes);
+      }
+      w++;
+    }
+    count_ = w;
+  }
+  stopped_ = true;
+  stopAtSeq_ = fromSeq;
+  XML_StopParser(static_cast<XML_Parser>(parser_), XML_FALSE);
+}
+
+int FeedParser::newCount() const {
+  int n = 0;
+  for (int i = 0; i < count_; i++) {
+    bool had = false;
+    for (int k = 0; k < knownCount_ && !had; k++) had = known_[k].id == slots_[i].id;
+    n += had ? 0 : 1;
+  }
+  return n;
 }
 
 void FeedParser::keep(const Episode& e, const uint32_t seq) {

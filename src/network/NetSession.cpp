@@ -1,3 +1,5 @@
+#include "leaudio/CoexTables.h"
+#include "audio/AudioConfig.h"  // CF_TEST_TOOLS
 #include "NetSession.h"
 
 #include "WifiHostname.h"
@@ -5,11 +7,17 @@
 #if CROSSFADE_AUDIO
 
 #include <Arduino.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#ifndef SIMULATOR
+#include <lwip/priv/tcp_priv.h>  // 7a-24: releaseTimeWait()
+#include <lwip/tcp.h>
+#include <lwip/tcpip.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -34,6 +42,12 @@
 #include "leaudio/LeAudioRadio.h"
 #endif
 #include "network/HttpDownloader.h"
+#include "radio/CardDownload.h"
+#include "radio/RadioDevice.h"
+#include "radio/RadioTypes.h"
+#include "apps/audiobooks/BookDownloads.h"
+#include "apps/podcasts/PodcastDownloads.h"
+#include "radio/BackgroundTask.h"
 
 // The firmware's input, defined in main.cpp.
 extern MappedInputManager mappedInputManager;
@@ -71,6 +85,7 @@ bool g_pageFromApps = false;
 Pending g_pending;
 DownloadQueue g_queue;
 bool g_running = false;
+bool g_widgetsOnRadio = false;  // 7a-23: runWidgetsOnRadio() is fetching (widgetsOnRadioWifi())
 
 Memory memoryNow() {
   Memory m;
@@ -99,6 +114,8 @@ const char* screenName(const Screen s) {
       return "library";
     case Screen::Settings:
       return "settings";
+    case Screen::Audiobooks:
+      return "audiobooks";
     case Screen::Weather:
       return "weather";
     case Screen::Calendar:
@@ -170,6 +187,7 @@ struct Playing {
   ResumeKind kind = ResumeKind::None;
   uint32_t positionMs = 0;
   uint32_t key = 0;
+  bool paused = false;  // 7a-23: something played and was paused (kind None: not in the recent list, a station)
 };
 
 // Pauses what plays and saves its place; the recent list gets it at once (music's is otherwise written a moment
@@ -180,6 +198,7 @@ Playing pauseForHandover() {
   if (!player.playing()) return was;
   player.pause();
   player.saveNow();
+  was.paused = true;
   audio::recent::noteFromPlayer();
   audio::recent::Item item;
   if (audio::recent::list(&item, 1) == 1 && item.current) {
@@ -244,13 +263,30 @@ bool wifiDidNotStart() {
 // A session started by a screen that does not watch it (Home's tiles, the Weather and Calendar pages): Back stops
 // it, so queued downloads riding along never hold the device with no way out.
 bool g_stoppedByBack = false;
+// 7b2: how the person left the screen while the session ran (Back or Home): the screen leaves that way after it.
+Leave g_leave = Leave::None;
+
+// Reads the screen's input once: Back (the button, the header's back link, the edge swipe) or the Home swipe ends the
+// session and is kept as the way the person left; any other tap is dropped (7b2: a second tap on Update while one
+// runs is not queued). The Home key's action is kept for the main loop, which dispatches it after.
+void readLeave() {
+  mappedInputManager.update(true);
+  // On the release: a press handled here would leave its release to the screen as a stray Back.
+  if (mappedInputManager.wasReleased(MappedInputManager::Button::Back)) {
+    g_stoppedByBack = true;
+    if (g_leave == Leave::None) g_leave = Leave::Back;
+  } else if (mappedInputManager.wasHomeGesture()) {
+    g_stoppedByBack = true;
+    if (g_leave == Leave::None) g_leave = Leave::Home;
+  } else if (mappedInputManager.homeButtonAction() == HomeButtonAction::Home) {
+    g_stoppedByBack = true;  // the main loop goes Home with the key's kept action
+  }
+}
 
 bool keepGoing(const Hooks* hooks) {
   if (hooks && hooks->keepGoing) return hooks->keepGoing(hooks->context);
   if (g_stoppedByBack) return false;
-  mappedInputManager.update(true);
-  // On the release: a press handled here would leave its release to the screen as a stray Back.
-  if (mappedInputManager.wasReleased(MappedInputManager::Button::Back)) g_stoppedByBack = true;
+  readLeave();
   return !g_stoppedByBack;
 }
 
@@ -404,12 +440,111 @@ void fillDownloads(Intent& in) {
   }
 }
 
+#if CF_RADIO
+// 7a-24 (item 2): connections this end closed first stay in TCP's TIME_WAIT for 2 minutes (lwIP: 2 x 60 s), each a
+// connection record of internal RAM. An update makes about ten (7a-23: internal RAM stayed 1.5-2 KB lower until two
+// minutes after the second update). They are let go at the update's end, as lwIP itself does with the oldest when it
+// runs short of records (tcp_kill_timewait()): a late repeat of the server's last segment then gets a reset, which
+// changes nothing for a request whose answer is complete. Returns how many were let go.
+int releaseTimeWait() {
+  int n = 0;
+  LOCK_TCPIP_CORE();
+  while (tcp_tw_pcbs != nullptr && n < 64) {
+    tcp_abort(tcp_tw_pcbs);
+    ++n;
+  }
+  UNLOCK_TCPIP_CORE();
+  return n;
+}
+
+// 7a-23 (NetPlan.h widgetsBesideAudio()): the widgets' job on the radio's Wi-Fi beside the audio. Joined as a download
+// joins it (beside the earbud link), every request through the radio's connections (from a station that plays, a
+// borrow while its sound in hand covers it), nothing paused or shut down, and no restart. Blocks. True: it ran.
+bool runWidgetsOnRadio(const Hooks* hooks, const uint8_t parts) {
+  g_running = true;
+  g_stoppedByBack = false;
+  g_leave = Leave::None;
+  const uint32_t t0 = millis();
+  const unsigned freeBefore = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  const unsigned largestBefore = static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  audio::log::trace("net: widgets on the radio's Wi-Fi beside the audio: nothing paused, no restart | internal RAM "
+                    "free %u, largest %u",
+                    freeBefore, largestBefore);
+  if (hooks && hooks->progress) {
+    Progress p;  // job 0: getting on the network
+    hooks->progress(hooks->context, p);
+  }
+  // Joined already (a station plays on it): used as it is, the station's reading not stopped for the look.
+  char why[64] = "";
+  const bool joined = WiFi.status() == WL_CONNECTED || radio::card::join(why, sizeof(why));
+  int result = -1;
+  if (joined) {
+    if (hooks && hooks->progress) {
+      Progress p;
+      p.job = kJobWidgets;
+      hooks->progress(hooks->context, p);
+    }
+    WidgetHooks wh{hooks};
+    cf::cosmos::RefreshHooks rh;
+    rh.context = &wh;
+    rh.keepGoing = &widgetKeepGoing;
+    g_widgetsOnRadio = true;
+    radio::device::updateBegins();  // 7a-27: this update's wait for the station is its own
+    const cf::cosmos::RefreshResult r = cf::cosmos::fetchConnected(parts, &rh);
+    g_widgetsOnRadio = false;
+    result = static_cast<int>(r);
+  } else {
+    audio::log::trace("net: widgets on the radio's Wi-Fi: not joined (%s)", why);
+    cf::cosmos::noteNotFetched(cf::cosmos::RefreshResult::NoWifi, parts);
+  }
+  // 7a-24 (item 2): what the update kept of the internal RAM, and what letting its closed connections go gave back.
+  const unsigned freeEnd = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  const int released = releaseTimeWait();
+  audio::log::line("net: widgets on the radio's Wi-Fi done (result %d) in %lu ms | internal RAM free %u before, %u "
+                   "after (%u once %d closed connections were let go), largest %u before, %u after",
+                   result, static_cast<unsigned long>(millis() - t0), freeBefore, freeEnd,
+                   static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), released, largestBefore,
+                   static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  g_running = false;
+  return true;
+}
+#endif
+
 }  // namespace
 
-void request(const uint8_t jobs, const Trigger trigger) {
-  g_pending.add(jobs, trigger);
-  audio::log::trace("net: job queued (mask 0x%02x, %s; waiting 0x%02x, downloads %d)", jobs & kJobAll,
-                    trigger == Trigger::User ? "tap" : "automatic", g_pending.all(), g_queue.count());
+#if CF_TEST_TOOLS && !defined(SIMULATOR)
+// 6t test (network/WifiEarbudTest.cpp): a saved network joined as a session joins it, without the session around it
+// (nothing paused, no memory floor, no restart). Main task.
+bool joinForTest() {
+  Hooks hooks;
+  hooks.keepGoing = [](void*) {  // not keepGoing(nullptr): that reads the buttons
+    coextest::note();  // 6t-6: which sharing table the chip uses at each stage of the join
+    return true;
+  };
+  bool initialised = false;
+  return join(&hooks, initialised) == Join::Ok;
+}
+#endif
+
+void request(const uint8_t jobs, const Trigger trigger, const uint8_t widgetParts) {
+  g_pending.add(jobs, trigger, widgetParts);
+  audio::log::trace("net: job queued (mask 0x%02x, %s; waiting 0x%02x, widget parts 0x%02x, downloads %d)",
+                    jobs & kJobAll, trigger == Trigger::User ? "tap" : "automatic", g_pending.all(),
+                    g_pending.parts(), g_queue.count());
+}
+
+Leave takeLeave() {
+  const Leave l = g_leave;
+  g_leave = Leave::None;
+  return l;
+}
+
+void quietInputAfter() {
+  // What came in since the session's last look: Back or Home still counts as leaving, the rest is dropped.
+  readLeave();
+  g_stoppedByBack = false;
+  // A finger still down from a tap made meanwhile does not become a tap when it lifts.
+  gpio.suppressTouchContact();
 }
 
 uint8_t pending() { return g_pending.all(); }
@@ -433,16 +568,19 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
   };
   if (!g_queue.empty()) g_pending.add(kJobDownloads, Trigger::Auto);
   uint8_t jobs = g_pending.all();
+  // 7b2: the widgets' parts asked for: a page's own, or all (Home, automatic).
+  uint8_t parts = g_pending.parts();
   if (g_queue.empty()) jobs &= static_cast<uint8_t>(~kJobDownloads);
   // Widgets with nothing set up need no network: no Wi-Fi, no restart.
-  if ((jobs & kJobWidgets) && !cf::cosmos::wantsNetwork()) {
-    cf::cosmos::noteNotFetched(cf::cosmos::RefreshResult::NothingToFetch);
+  if ((jobs & kJobWidgets) && !cf::cosmos::wantsNetwork(parts)) {
+    cf::cosmos::noteNotFetched(cf::cosmos::RefreshResult::NothingToFetch, parts);
     jobs &= static_cast<uint8_t>(~kJobWidgets);
   }
   // The automatic refresh: widgets whose data is over an hour old ride along on any session (it never starts one,
-  // so it never interrupts what plays by itself).
+  // so it never interrupts what plays by itself). Not with a page's own update, which fetches its part only.
   if (jobs != 0 && !(jobs & kJobWidgets) && cf::cosmos::refreshDue() && cf::cosmos::wantsNetwork()) {
     jobs |= kJobWidgets;
+    parts = kPartsAll;
     audio::log::trace("net: job queued (mask 0x%02x, automatic: the widgets are due)", kJobWidgets);
   }
   g_pending.clear();
@@ -466,12 +604,25 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
     noSavedNetwork = WIFI_STORE.getCredentialCount() == 0;
   }
 #endif
+#if CF_RADIO
+  // 7a-23: anything of the audio up: the widgets go on the radio's Wi-Fi beside it, and nothing is paused. Podcast jobs
+  // that wait (Podcasts runs its own on the radio's Wi-Fi) are left for a session of their own.
+  if (!hotspot && !noSavedNetwork && (jobs & kJobWidgets) &&
+      widgetsBesideAudio(radio::card::available(), fresh, leaudio::radioClaimed(), audio::Player::get().playing(),
+                         radio::device::holdsWifi())) {
+    const uint8_t rest = jobs & static_cast<uint8_t>(~kJobWidgets);
+    if (rest) g_pending.add(rest, Trigger::Auto);
+    return runWidgetsOnRadio(hooks, parts);
+  }
+#endif
   apps::podcasts::sync::beginSession();
   if (hotspot || noSavedNetwork) {
     audio::log::trace("net: session not started (jobs 0x%02x): %s", jobs,
                       hotspot ? "Wi-Fi is a hotspot for another screen" : "no saved network");
     using cf::cosmos::RefreshResult;
-    if (jobs & kJobWidgets) cf::cosmos::noteNotFetched(hotspot ? RefreshResult::WifiBusy : RefreshResult::NoSavedNetwork);
+    if (jobs & kJobWidgets) {
+      cf::cosmos::noteNotFetched(hotspot ? RefreshResult::WifiBusy : RefreshResult::NoSavedNetwork, parts);
+    }
     if (jobs & (kJobFeeds | kJobDownloads)) apps::podcasts::sync::noNetwork(false);
     g_queue.clear();
     resumeIfFresh();
@@ -479,6 +630,7 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
   }
   g_running = true;
   g_stoppedByBack = false;
+  g_leave = Leave::None;
 
   const Memory before = memoryNow();
   audio::log::trace("net: session starts (jobs 0x%02x, screen %s%s) | internal RAM free %u, largest %u%s", jobs,
@@ -492,6 +644,8 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
   in.screen = static_cast<uint8_t>(returnTo);
   in.arg = pageScreen(returnTo) ? (g_pageFromApps ? kPageArgFromApps : 0) : arg;
   snprintf(in.show, sizeof(in.show), "%s", show ? show : "");
+  // 7a-23: what this session paused that the record cannot name (a station: not in the recent list) goes on at its end.
+  bool pausedUnnamed = false;
   if (fresh) {
     in.screen = g_boot.screen;
     in.arg = g_boot.arg;
@@ -505,6 +659,7 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
     in.resumeKind = static_cast<uint8_t>(was.kind);
     in.resumeKey = was.key;
     in.resumePositionMs = was.positionMs;
+    pausedUnnamed = was.paused && was.kind == ResumeKind::None;
   }
 
   bool wifiInitialised = false;
@@ -536,6 +691,7 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
     if (plan == Before::RestartFirst && mayRestartAgain(hopsBefore)) {
       in.phase = static_cast<uint8_t>(Phase::RunJobs);
       in.jobs = jobs;
+      in.widgetParts = parts;
       in.hops = static_cast<uint8_t>(hopsBefore + 1);
       fillDownloads(in);
       apps::podcasts::sync::keepSummaryForRestart();
@@ -566,6 +722,7 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
       wifiOff();
       in.phase = static_cast<uint8_t>(Phase::RunJobs);
       in.jobs = jobs;
+      in.widgetParts = parts;
       in.hops = static_cast<uint8_t>(hopsBefore + 1);
       fillDownloads(in);
       apps::podcasts::sync::keepSummaryForRestart();
@@ -590,6 +747,7 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
       wifiOff();
       in.phase = static_cast<uint8_t>(Phase::RunJobs);
       in.jobs = jobs;
+      in.widgetParts = parts;
       in.hops = static_cast<uint8_t>(hopsBefore + 1);
       fillDownloads(in);
       apps::podcasts::sync::keepSummaryForRestart();
@@ -622,8 +780,8 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
       cf::cosmos::RefreshHooks rh;
       rh.context = &wh;
       rh.keepGoing = &widgetKeepGoing;
-      const cf::cosmos::RefreshResult r = cf::cosmos::fetchConnected(cf::cosmos::kFetchAll, &rh);
-      audio::log::trace("net: widgets done (result %d)", static_cast<int>(r));
+      const cf::cosmos::RefreshResult r = cf::cosmos::fetchConnected(parts, &rh);
+      audio::log::trace("net: widgets done (parts 0x%02x, result %d)", parts, static_cast<int>(r));
       go = keepGoing(hooks);
     }
     if (go && !g_queue.empty()) go = runDownloads(hooks, anyDownload);  // queued meanwhile
@@ -636,7 +794,8 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
     if (jobs & kJobWidgets) {
       cf::cosmos::noteNotFetched(joined == Join::NoSavedNetwork ? RefreshResult::NoSavedNetwork
                                  : joined == Join::Cancelled    ? RefreshResult::Cancelled
-                                                                : RefreshResult::NoWifi);
+                                                                : RefreshResult::NoWifi,
+                                 parts);
     }
     if (jobs & (kJobFeeds | kJobDownloads)) apps::podcasts::sync::noNetwork(joined == Join::Cancelled);
   }
@@ -656,8 +815,15 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
     snprintf(back.show, sizeof(back.show), "%s", in.show);
     hooks->ending(hooks->context, back);
     applyReturn(in, back);
+    if (!back.resume) pausedUnnamed = false;  // a play was asked for: what it asked plays instead
     audio::log::trace("net: the screen says: back to %s (arg 0x%02x)%s", screenName(static_cast<Screen>(in.screen)),
                       in.arg, back.resume ? "" : ", nothing resumed");
+  }
+  // 7b2: the person left the page while it updated: the restart comes back where they went (NetPlan.h leaveReturn()).
+  if (g_leave != Leave::None) {
+    leaveReturn(g_leave, in.screen, in.arg);
+    audio::log::trace("net: left by %s while it ran: back to %s", g_leave == Leave::Back ? "Back" : "Home",
+                      screenName(static_cast<Screen>(in.screen)));
   }
 
 #if CROSSFADE_AUDIO_LE
@@ -683,6 +849,75 @@ bool run(const Screen returnTo, const Hooks* hooks, const char* show, const uint
 #endif
   // What the session paused goes on (the play request brings the earbuds back by itself).
   resumePlaying(static_cast<ResumeKind>(in.resumeKind), in.resumeKey, in.resumePositionMs);
+  // 7a-23: and what the record cannot name, as it was paused, whatever the jobs came to (7a-22: a station paused for
+  // an update that could not run stayed paused, its buffer filling in silence).
+  if (pausedUnnamed && !audio::Player::get().playing()) {
+    audio::Player::get().resume();
+    audio::log::trace("net: what the session paused plays on (resumed as it was paused)");
+  }
+  return true;
+}
+
+bool widgetsOnRadioWifi() { return g_widgetsOnRadio; }
+
+bool runOnRadio(const Hooks* hooks) {
+  if (g_running) return false;
+  constexpr uint8_t kPodcastJobs = kJobFeeds | kJobDownloads;
+  if (!g_queue.empty()) g_pending.add(kJobDownloads, Trigger::Auto);
+  uint8_t jobs = g_pending.all() & kPodcastJobs;
+  if (g_queue.empty()) jobs &= static_cast<uint8_t>(~kJobDownloads);
+  g_pending.clear(kPodcastJobs);
+  if (jobs == 0) return false;
+  apps::podcasts::sync::beginSession();
+  g_running = true;
+  g_stoppedByBack = false;
+  g_leave = Leave::None;
+  audio::log::trace("net: session on the radio's Wi-Fi starts (jobs 0x%02x) | internal RAM free %u, largest %u", jobs,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  // What plays pauses for the session, as it always did (the downloads start only with nothing playing; Update is a
+  // tap over it), and goes on at its end: there is no restart now, and the earbuds stay connected.
+  audio::Player& player = audio::Player::get();
+  const bool wasPlaying = player.playing();
+  if (wasPlaying) {
+    player.pause();
+    player.saveNow();
+  }
+  if (hooks && hooks->progress) {
+    Progress p;  // job 0: getting on the network
+    hooks->progress(hooks->context, p);
+  }
+  char why[64] = "";
+  const bool joined = radio::card::join(why, sizeof(why));
+  audio::log::trace("net: the radio's Wi-Fi %s%s%s | internal RAM free %u, largest %u",
+                    joined ? "is joined" : "is not joined", joined ? "" : ": ", why,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  if (joined) {
+    // As run(): the downloads first, then the feeds, which rebuild the podcast index.
+    bool anyDownload = false;
+    bool go = true;
+    if (jobs & kJobDownloads) go = runDownloads(hooks, anyDownload);
+    if (go && !g_queue.empty()) go = runDownloads(hooks, anyDownload);  // queued meanwhile
+    if (go && (jobs & kJobFeeds)) {
+      apps::podcasts::sync::updateFeeds(hooks);
+      audio::log::trace("net: feeds done");
+    }
+  } else {
+    apps::podcasts::sync::noNetwork(false);
+  }
+  g_queue.clear();
+  g_running = false;
+  Return back;
+  if (hooks && hooks->ending) hooks->ending(hooks->context, back);
+  const bool resume = wasPlaying && back.resume;
+  if (resume) player.resume();
+  audio::log::trace("net: session on the radio's Wi-Fi done (%s) | internal RAM free %u, largest %u",
+                    !wasPlaying ? "nothing was playing"
+                    : resume    ? "what played goes on"
+                                : "what played stays paused: a play was asked for",
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
   return true;
 }
 
@@ -841,6 +1076,175 @@ void bootConnectEarbuds() {
 #endif
 }
 
+// --- After the radio's Wi-Fi (7a-20, 7a-21) ---------------------------------------------------------------------
+
+namespace {
+// 7a-21: a start-up made for a play (restartForPlay()): RTC memory, kept across the restart, anything after a power-on.
+constexpr uint32_t kPlayMark = 0x50524553u;  // "PRES"
+struct PlayGuard {
+  uint32_t mark;
+  uint32_t key;
+  uint32_t sum;
+};
+RTC_NOINIT_ATTR PlayGuard g_playGuard;
+uint32_t playGuardSum(const PlayGuard& g) { return (g.mark ^ 0x9E3779B9u) + g.key * 2654435761u; }
+bool g_bootQuiet = false;     // this start-up came from a quiet restart (any kind)
+bool g_bootForPlay = false;   // ... made for a play (restartForPlay())
+std::atomic<bool> g_finishPending{false};
+// The screen on show, as it says on every pass (returnPoint()).
+Screen g_hereScreen = Screen::Home;
+uint8_t g_hereArg = 0;
+char g_hereShow[sizeof(Intent::show)] = "";
+uint32_t g_hereMs = 0;
+
+bool restartGap() { return restartGapOk(g_bootQuiet, millis()); }
+
+bool downloadsActive() {
+  const apps::audiobooks::dlq::Queue& books = apps::audiobooks::downloads::queue();
+  const apps::podcasts::dl::List& episodes = apps::podcasts::downloads::list();
+  return radio::bg::busy() || g_running || books.any(apps::audiobooks::dlq::State::Running) ||
+         books.any(apps::audiobooks::dlq::State::Queued) || books.any(apps::audiobooks::dlq::State::Waiting) ||
+         episodes.any(apps::podcasts::dl::State::Running) || episodes.any(apps::podcasts::dl::State::Queued) ||
+         episodes.any(apps::podcasts::dl::State::Waiting);
+}
+
+bool audioNow() {
+  const audio::Player& player = audio::Player::get();
+  return player.playing() || player.radioWanted() || player.radioHeld();
+}
+
+// Back to the screen on show: Home needs no record; the others come back from one (Resume, nothing to play).
+void restartHere(const char* why) {
+  const Screen s = g_hereScreen;
+  audio::log::trace("net: quiet restart (%s): back to %s%s%s | internal RAM free %u, largest %u", why, screenName(s),
+                    g_hereShow[0] ? ", show " : "", g_hereShow,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  LOG_INF("NET", "Quiet restart (%s)", why);
+  if (s != Screen::Home) {
+    Intent in;
+    clearIntent(in);
+    in.phase = static_cast<uint8_t>(Phase::Resume);
+    in.screen = static_cast<uint8_t>(s);
+    in.arg = g_hereArg;
+    in.hops = 1;
+    memcpy(in.show, g_hereShow, sizeof(in.show));
+    saveIntent(in);
+  }
+  silentRestartQuiet();
+  // Still here: no restart was made (sleep is under way, or this is the simulator).
+  clearIntent(g_slot);
+}
+}  // namespace
+
+void returnPoint(const Screen screen, const uint8_t arg, const char* show) {
+  g_hereScreen = screen;
+  g_hereArg = arg;
+  snprintf(g_hereShow, sizeof(g_hereShow), "%s", show ? show : "");
+  g_hereMs = millis() | 1;
+}
+
+void downloadsFinished(const char* what) {
+  if (!g_finishPending.exchange(true)) {
+    audio::log::trace("net: %s finished with nothing left to do: a quiet restart once nothing plays and the reader has "
+                      "been still for %lu s", what, static_cast<unsigned long>(kStillMs / 1000));
+  }
+}
+
+void restartTick(const bool homeShown, const uint32_t sinceInputMs) {
+  if (!radio::card::available()) return;
+  static uint32_t lookedAt = 0;
+  const uint32_t now = millis();
+  if (now - lookedAt < 250) return;
+  lookedAt = now;
+  if (homeShown) returnPoint(Screen::Home);
+  const bool audio = audioNow();
+  // 7a-21: the download queue's end first.
+  if (g_finishPending.load()) {
+    if (audio) {
+      g_finishPending.store(false);
+      audio::log::trace("net: the quiet restart after the downloads is dropped: something plays (a refused play or Home "
+                        "restarts later)");
+    } else {
+      FinishRestart f;
+      f.pending = true;
+      f.downloads = downloadsActive();
+      f.screenKnown = g_hereMs != 0 && now - g_hereMs < 1000;
+      f.sinceInputMs = sinceInputMs;
+      f.gapOk = restartGap();
+      if (finishRestartDue(f)) {
+        g_finishPending.store(false);
+        restartHere("the last download finished");
+        return;
+      }
+    }
+  }
+  // 7a-20: the backstop after Find's (or a station's) Wi-Fi, on an idle Home.
+  IdleRestart r;
+#if CROSSFADE_AUDIO_LE
+  r.wifiUsed = leaudio::wifiRanSinceStart();
+  r.earbudRadio = leaudio::radioClaimed();
+#endif
+  if (!r.wifiUsed) return;
+  r.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+  r.homeShown = homeShown;
+  r.sinceInputMs = sinceInputMs;
+  r.audio = audio;
+  r.downloads = downloadsActive();
+  r.gapOk = restartGap();
+  if (!idleRestartDue(r)) return;
+  g_hereScreen = Screen::Home;
+  restartHere("Wi-Fi was used and is off, Home idle");
+}
+
+bool restartForPlay(const char* why) {
+  audio::Player& player = audio::Player::get();
+  audio::recent::Item item;
+  bool carry = false;
+  if (!g_bootForPlay && restartGap() && player.source() != audio::Source::Radio) {
+    player.pause();
+    player.saveNow();
+    audio::recent::noteFromPlayer();
+    carry = audio::recent::list(&item, 1) == 1 && item.current;
+  }
+  if (!playRestartDue(true, true, g_bootForPlay, restartGap(), carry)) {
+    audio::log::trace("net: a play refused for memory: no restart (%s): the refusal shows",
+                      g_bootForPlay   ? "this start-up was made for a play already"
+                      : !restartGap() ? "a quiet restart was made less than 60 s ago"
+                                      : "nothing the record can play (a station)");
+    return false;
+  }
+  Intent in;
+  clearIntent(in);
+  in.phase = static_cast<uint8_t>(Phase::Resume);
+  in.screen = static_cast<uint8_t>(Screen::Player);
+  in.hops = 1;
+  in.resumeKind = static_cast<uint8_t>(item.kind);
+  in.resumePositionMs = item.kind == audio::recent::Kind::Audiobook ? 0 : item.positionMs;
+  in.resumeKey = textKey(item.path);
+  g_playGuard.mark = kPlayMark;
+  g_playGuard.key = in.resumeKey;
+  g_playGuard.sum = playGuardSum(g_playGuard);
+  audio::log::trace("net: a play refused for memory (%s): quiet restart, then it plays on: %s at %lu ms | internal RAM "
+                    "free %u, largest %u", why, item.path, static_cast<unsigned long>(item.positionMs),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  LOG_INF("NET", "Play refused for memory: restarting to play on");
+  saveIntent(in);
+  silentRestart();
+  // Still here: no restart was made (sleep is under way, or this is the simulator).
+  clearIntent(g_slot);
+  g_playGuard.mark = 0;
+  return false;
+}
+
+bool takeBootAudiobooksDownloads() {
+  static bool taken = false;
+  if (taken || !bootHas() || bootScreen() != Screen::Audiobooks || bootArg() != kAudiobooksArgDownloads) return false;
+  taken = true;
+  return true;
+}
+
 // --- Start-up -----------------------------------------------------------------------------------------------------
 
 void boot(bool quietRestart) {
@@ -851,6 +1255,10 @@ void boot(bool quietRestart) {
     quietRestart = true;
   }
 #endif
+  // 7a-21: a start-up a quiet restart made (any kind; restartGapOk()), and one made for a play (restartForPlay()).
+  g_bootQuiet = quietRestart;
+  g_bootForPlay = quietRestart && g_playGuard.mark == kPlayMark && g_playGuard.sum == playGuardSum(g_playGuard);
+  g_playGuard.mark = 0;
   // Taken and cleared before anything acts on it: a start-up that fails part-way is followed by an ordinary one.
   const bool had = takeIntent(g_slot, g_boot);
   if (had && !quietRestart) {
@@ -881,7 +1289,7 @@ void boot(bool quietRestart) {
   g_bootConnectDue = phase == Phase::Resume && earbudsScreen(bootScreen()) && (g_boot.arg & kEarbudsArgConnect) != 0;
   if (g_bootJobsDue) {
     g_queue.restore(g_boot.downloads, g_boot.downloadCount);
-    g_pending.add(g_boot.jobs, Trigger::User);
+    g_pending.add(g_boot.jobs, Trigger::User, g_boot.widgetParts);
   }
   audio::log::trace("net: intent taken (phase %s, jobs 0x%02x, screen %s, resume kind %u at %lu ms, downloads %u, hop %u)"
                     " | internal RAM free %u, largest %u",
@@ -915,6 +1323,10 @@ bool bootJobsDue(const Screen host) {
 void bootResume() {
   if (!g_bootResumeDue) return;
   g_bootResumeDue = false;
+  if (g_bootForPlay) {
+    audio::log::trace("net: came back from a restart made for a play: playing kind %u at %lu ms",
+                      static_cast<unsigned>(g_boot.resumeKind), static_cast<unsigned long>(g_boot.resumePositionMs));
+  }
   // A restart for the earbuds asked by a play comes back on that player.
   resumePlaying(static_cast<ResumeKind>(g_boot.resumeKind), g_boot.resumeKey, g_boot.resumePositionMs,
                 bootScreen() == Screen::Player);

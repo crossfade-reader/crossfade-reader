@@ -21,6 +21,13 @@
 #include "CalendarStore.h"
 #include "crossfade/about/CfVersion.h"
 #include "network/HttpDownloader.h"
+#include "radio/RadioTypes.h"
+#if CF_RADIO
+#include "network/NetSession.h"
+#include "radio/CardDownload.h"
+#include "radio/RadioDevice.h"
+#include "radio/RadioHandoff.h"
+#endif
 
 // Fetching the calendars: each feed is downloaded to a temporary file on the card (HttpDownloader, as every other
 // download of the firmware), then read back in small pieces through lib/Calendar's streaming parser, so a feed of
@@ -74,6 +81,13 @@ bool tlsMemoryOk() {
   return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= HttpDownloader::MIN_TLS_FREE_HEAP &&
          heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= HttpDownloader::MIN_TLS_MAX_ALLOC;
 }
+#endif
+
+#if CF_RADIO
+// 7a-23: a feed comes through the radio's connections (their TLS memory in PSRAM) on the radio's Wi-Fi session beside
+// the audio (net::widgetsOnRadioWifi()), and whenever the internal RAM is short of the general client's floor.
+bool radioRoute() { return net::widgetsOnRadioWifi() || (radio::card::available() && !tlsMemoryOk()); }
+
 #endif
 
 // Everything a fetch allocates, in one block.
@@ -165,7 +179,178 @@ bool parseFile(const char* path, cal::IcsParser& parser, Work& work) {
   return ok;
 }
 
-enum class One : uint8_t { Ok, Failed, NotCalendar, LowMemory };
+enum class One : uint8_t { Ok, Failed, NotCalendar, LowMemory, Stopped };
+
+// 7b2: the update's own keepGoing (CosmosFetch.cpp: it reads Back and Home), asked before each feed and as a feed comes
+// in. Once it says stop, the feed under way is dropped (never parsed: its temporary file goes) and the rest are not
+// tried; their saved events and states stay as they were.
+bool (*g_keepGoing)(void*) = nullptr;
+void* g_keepContext = nullptr;
+bool g_stopped = false;
+bool stopNow() {
+  if (!g_stopped && g_keepGoing && !g_keepGoing(g_keepContext)) g_stopped = true;
+  return g_stopped;
+}
+bool stopPoll(void*) { return stopNow(); }
+
+#if CF_RADIO
+// 7a-28: calendars too large to fetch beside a station (radio/CardRules.h markTooLarge()), by their address's id
+// (cal::Subscription::id: the address itself is never written), with the most bytes that came in one borrow. Kept on
+// the card ("<id> <bytes>" a line), so a restart does not try them beside a station again.
+constexpr const char* kLargePath = "/.crosspoint/crossfade/calendar-large.txt";
+struct LargeMark {
+  uint32_t id = 0;
+  uint32_t bytes = 0;
+};
+constexpr int kLargeMax = 12;
+LargeMark g_large[kLargeMax];
+int g_largeCount = -1;  // -1: not read yet
+
+void largeLoad() {
+  if (g_largeCount >= 0) return;
+  g_largeCount = 0;
+  if (!Storage.exists(kLargePath)) return;
+  HalFile f;
+  if (!Storage.openFileForRead("CAL", kLargePath, f)) return;
+  char buf[384];
+  const int n = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  f.close();
+  if (n <= 0) return;
+  buf[n] = '\0';
+  for (char* line = strtok(buf, "\n"); line && g_largeCount < kLargeMax; line = strtok(nullptr, "\n")) {
+    unsigned long id = 0;
+    unsigned long bytes = 0;
+    if (sscanf(line, "%lx %lu", &id, &bytes) == 2 && id != 0) {
+      g_large[g_largeCount++] = {static_cast<uint32_t>(id), static_cast<uint32_t>(bytes)};
+    }
+  }
+}
+
+void largeSave() {
+  Storage.ensureDirectoryExists(kDir);
+  if (g_largeCount <= 0) {
+    if (Storage.exists(kLargePath)) Storage.remove(kLargePath);
+    return;
+  }
+  HalFile f = Storage.open(kLargePath, O_WRONLY | O_CREAT | O_TRUNC);
+  if (!f) return;
+  for (int i = 0; i < g_largeCount; ++i) {
+    char line[32];
+    const int n = snprintf(line, sizeof(line), "%08lx %lu\n", static_cast<unsigned long>(g_large[i].id),
+                           static_cast<unsigned long>(g_large[i].bytes));
+    f.write(reinterpret_cast<const uint8_t*>(line), static_cast<size_t>(n));
+  }
+  f.close();
+}
+
+LargeMark* largeFind(const uint32_t id) {
+  largeLoad();
+  for (int i = 0; i < g_largeCount; ++i) {
+    if (g_large[i].id == id) return &g_large[i];
+  }
+  return nullptr;
+}
+
+void largeMark(const uint32_t id, const uint32_t bytes) {
+  LargeMark* m = largeFind(id);
+  if (!m) {
+    if (g_largeCount >= kLargeMax) return;
+    m = &g_large[g_largeCount++];
+    m->id = id;
+    m->bytes = 0;
+  }
+  if (bytes > m->bytes) m->bytes = bytes;
+  largeSave();
+}
+
+void largeClear(const uint32_t id) {
+  for (int i = 0; i < g_largeCount; ++i) {
+    if (g_large[i].id != id) continue;
+    g_large[i] = g_large[--g_largeCount];
+    largeSave();
+    return;
+  }
+}
+
+// The feed to kTmpPath through radio/CardDownload.h (its writes wait for the audio's ring as a download's do). Logs as
+// the downloader's path does; the address is never logged (its host only). One::Ok when the whole feed is there.
+One radioFeed(const cal::Subscription& sub, const char* name, const char* host, int& http) {
+  using radio::card::Result;
+  radio::card::Request rq;
+  rq.url = sub.url;
+  rq.path = kTmpPath;
+  rq.maxBytes = kMaxFeedBytes;
+  // 7a-27: a calendar larger than one borrow comes in pieces, one borrow each (CardRules.h nextPiece(): cut at the
+  // station's floor, its part kept and resumable by size or by version with ranges, kCalendarPiecesMax borrows at
+  // most). The part is gone on from only with If-Range on the version it was begun from (a changed calendar comes
+  // whole and begins again), it is put in place as the feed only once it came whole, and what is left of another
+  // calendar or try is removed first (one temporary file serves them all).
+  rq.resume = true;
+  rq.byPieces = true;
+  rq.cancel = &stopPoll;  // 7b2: Back or Home ends it (asked every few ms)
+  radio::card::dropPart(kTmpPath);
+  // 7a-24 (item 4b), 7a-25: beside a station each piece borrows the network as the other parts do: it waits for the
+  // station's cushion within the borrow's bound (RadioHandoff.h updateBorrowPlan()), and one that cannot be had in that
+  // time is left for the next update (its saved events are kept). The page that did not ask for the calendars has
+  // shown its own part before this (CosmosFetch.cpp).
+  radio::card::Outcome o;
+  for (int piece = 1;; ++piece) {
+    o = radio::card::download(rq);
+    const radio::card::Piece next = radio::card::nextPiece(o.result == Result::Done, o.floorCut, o.partKept,
+                                                           o.resumable, o.begunAgain, piece);
+    if (next != radio::card::Piece::Next || g_stopped) {
+      if (piece > 1 || o.floorCut) {
+        LOG_INF("CAL", "%s: %s after %d piece%s, %llu bytes (%s)", name,
+                next == radio::card::Piece::Done ? "whole" : "not whole", piece, piece == 1 ? "" : "s",
+                static_cast<unsigned long long>(o.bytes),
+                next == radio::card::Piece::Done ? "put in place"
+                : o.begunAgain                   ? "the server sent it whole again: it changed, or takes no range"
+                : o.floorCut && !o.resumable     ? "the server names no version or takes no range: it cannot come in "
+                                                   "pieces"
+                : o.floorCut                     ? "the most pieces for one update: left for the next"
+                                                 : radio::card::resultName(o.result));
+      }
+      break;
+    }
+    LOG_INF("CAL", "%s: piece %d cut to keep the station playing after %llu bytes in all: the rest in the next borrow",
+            name, piece, static_cast<unsigned long long>(o.bytes));
+  }
+  http = o.httpStatus;
+  if (o.result == Result::Done) return One::Ok;
+  radio::card::dropPart(kTmpPath);  // never parsed, never kept for another update
+  if (o.result == Result::Cancelled) {
+    Storage.remove(kTmpPath);
+    LOG_INF("CAL", "%s: stopped (the page was left): its saved events stay", name);
+    return One::Stopped;
+  }
+  // 7a-28: cut for the station and unable to come in pieces: not tried beside a station again (fetchOne()).
+  if (radio::card::markTooLarge(false, o.floorCut, o.resumable)) {
+    largeMark(sub.id, static_cast<uint32_t>(o.bytes > UINT32_MAX ? UINT32_MAX : o.bytes));
+    LOG_INF("CAL", "%s: marked too large to fetch beside a station (%llu bytes came in one borrow, no ranges)", name,
+            static_cast<unsigned long long>(o.bytes));
+  }
+  if (o.result == Result::Busy) {
+    LOG_INF("CAL", "%s: left for the next update (%s: the station's sound in hand did not allow it in time)", name,
+            host);
+    return One::Failed;
+  }
+  if (o.result == Result::LowMemory) {
+    LOG_ERR("CAL", "%s: HTTP 0, 0 bytes, not fetched (%s: not enough internal RAM for a secure connection, the "
+                   "radio's Wi-Fi)", name, host);
+    return One::LowMemory;
+  }
+  LOG_ERR("CAL", "%s: HTTP %d, not fetched (%s: %s; the radio's Wi-Fi: %s)", name, http, host,
+          o.result == Result::Refused ? (http == 401 || http == 403 ? "the address is not accepted (it asks for a sign-in)"
+                                                                    : "the server refused")
+          : o.result == Result::CardError ? "could not write to the card"
+          : o.result == Result::TooLarge  ? "more than 16 MB"
+          : o.floorCut                    ? "it was answering; cut to keep the station playing"
+                                          : "no answer",
+          o.reason[0] ? o.reason : radio::card::resultName(o.result));
+  Storage.remove(kTmpPath);
+  return One::Failed;
+}
+#endif
 
 // The calendar's name for the log: the file's own, the feed's, or "Calendar 2". Never any of its address.
 void logName(const int index, char* out, const size_t cap) {
@@ -219,36 +404,63 @@ One fetchOne(const int index, Work& work, cal::EventList& list, const int64_t wi
   }
 #else
   const char* path = kTmpPath;
-  if (!tlsMemoryOk()) {
-    LOG_ERR("CAL", "%s: HTTP 0, 0 bytes, not fetched (%s: not enough internal RAM for TLS: free %u, largest %u)", name, host,
-            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
-    return One::LowMemory;
-  }
-  Storage.ensureDirectoryExists(kDir);
-  Storage.remove(kTmpPath);
-  // A feed is text: one that passes kMaxFeedBytes is something else (or endless), and is given up.
-  bool tooBig = false;
-  // The address is a private key: the downloader's own log lines name its host only.
-  const HttpDownloader::PrivateAddresses hidden;
-  const HttpDownloader::AgentOverride agent(cf::about::userAgent());  // CrossFade's own request
-  const HttpDownloader::DownloadError error = HttpDownloader::downloadToFile(
-      sub.url, kTmpPath,
-      [&tooBig](const size_t downloaded, size_t) {
-        if (downloaded > kMaxFeedBytes) tooBig = true;
-      },
-      &tooBig);
-  http = HttpDownloader::lastStatus();
-  if (error != HttpDownloader::OK) {
-    // HTTP 0: no answer at all (name lookup, connection, TLS or a timeout).
-    LOG_ERR("CAL", "%s: HTTP %d, 0 bytes, not fetched (%s: %s%s%s)", name, http, host,
-            error == HttpDownloader::HTTP_ERROR     ? (http == 0 ? "no answer" : "the server refused")
-            : error == HttpDownloader::FILE_ERROR   ? "could not write to the card"
-            : error == HttpDownloader::UNAUTHORIZED ? "the address is not accepted (it asks for a sign-in)"
-                                                    : "stopped",
-            tooBig ? ": more than 16 MB" : "", HttpDownloader::lastAnswerRedirected() ? ", after a redirect" : "");
+#if CF_RADIO
+  // 7a-23: through the radio's connections beside the audio (radioRoute()); else the downloader, as before.
+  const bool viaRadio = radioRoute();
+  if (viaRadio) {
+    // 7a-28: a calendar marked too large for one borrow is left at once beside a station (radio/CardRules.h).
+    const LargeMark* large = largeFind(sub.id);
+    if (radio::card::skipBesideStation(large != nullptr, radio::device::stationWanted())) {
+      LOG_INF("CAL", "%s: too large to fetch beside a station (%lu bytes came in one borrow, no ranges): left for an "
+                     "update without audio", name, static_cast<unsigned long>(large->bytes));
+      return One::Failed;
+    }
+    Storage.ensureDirectoryExists(kDir);
     Storage.remove(kTmpPath);
-    return One::Failed;
+    const One got = radioFeed(sub, name, host, http);
+    if (got != One::Ok) return got;
+  }
+#else
+  constexpr bool viaRadio = false;
+#endif
+  if (!viaRadio) {
+    if (!tlsMemoryOk()) {
+      LOG_ERR("CAL", "%s: HTTP 0, 0 bytes, not fetched (%s: not enough internal RAM for TLS: free %u, largest %u)", name, host,
+              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+              static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+      return One::LowMemory;
+    }
+    Storage.ensureDirectoryExists(kDir);
+    Storage.remove(kTmpPath);
+    // A feed is text: one that passes kMaxFeedBytes is something else (or endless), and is given up.
+    bool tooBig = false;
+    // The address is a private key: the downloader's own log lines name its host only.
+    const HttpDownloader::PrivateAddresses hidden;
+    const HttpDownloader::AgentOverride agent(cf::about::userAgent());  // CrossFade's own request
+    const HttpDownloader::StopPoll poll(&stopPoll, nullptr);           // 7b2: Back or Home ends it
+    const HttpDownloader::DownloadError error = HttpDownloader::downloadToFile(
+        sub.url, kTmpPath,
+        [&tooBig](const size_t downloaded, size_t) {
+          if (downloaded > kMaxFeedBytes) tooBig = true;
+        },
+        &tooBig);
+    http = HttpDownloader::lastStatus();
+    if (error != HttpDownloader::OK && g_stopped) {
+      Storage.remove(kTmpPath);
+      LOG_INF("CAL", "%s: stopped (the page was left): its saved events stay", name);
+      return One::Stopped;
+    }
+    if (error != HttpDownloader::OK) {
+      // HTTP 0: no answer at all (name lookup, connection, TLS or a timeout).
+      LOG_ERR("CAL", "%s: HTTP %d, 0 bytes, not fetched (%s: %s%s%s)", name, http, host,
+              error == HttpDownloader::HTTP_ERROR     ? (http == 0 ? "no answer" : "the server refused")
+              : error == HttpDownloader::FILE_ERROR   ? "could not write to the card"
+              : error == HttpDownloader::UNAUTHORIZED ? "the address is not accepted (it asks for a sign-in)"
+                                                      : "stopped",
+              tooBig ? ": more than 16 MB" : "", HttpDownloader::lastAnswerRedirected() ? ", after a redirect" : "");
+      Storage.remove(kTmpPath);
+      return One::Failed;
+    }
   }
 #endif
   const unsigned long t1 = millis();
@@ -285,6 +497,17 @@ One fetchOne(const int index, Work& work, cal::EventList& list, const int64_t wi
   const unsigned skipped = static_cast<unsigned>(stats.cancelled + stats.malformed);
   const char* what = !read ? "unreadable" : !stats.sawCalendar ? "not a calendar" : stats.sawEnd ? "ok" : "cut short";
   const bool good = read && stats.sawCalendar && stats.sawEnd;
+#if CF_RADIO
+  // 7a-28: fetched whole without a station: the mark stays unless its size shows it fits what one borrow brought.
+  if (good) {
+    const LargeMark* large = largeFind(sub.id);
+    if (large && !radio::device::stationWanted() && !radio::card::keepTooLarge(bytes, large->bytes)) {
+      LOG_INF("CAL", "%s: %u bytes fit one borrow: no longer left out beside a station", name,
+              static_cast<unsigned>(bytes));
+      largeClear(sub.id);
+    }
+  }
+#endif
   // Two lines: a log line is cut at about 250 characters.
   if (good) {
     LOG_INF("CAL", "%s: HTTP %d, %u bytes%s, %u events in window, %u skipped (%u cancelled, %u without a start)", name,
@@ -372,8 +595,14 @@ FetchResult run(Work& work) {
   One outcome[kMaxCalendars] = {};
   for (int i = 0; i < plan.count; ++i) {
     if (!plan.enabled[i]) continue;
-    const One one = fetchOne(i, work, list, windowStart, windowDays, unknownZoneTimes, traceLeft);
+    const One one = stopNow() ? One::Stopped : fetchOne(i, work, list, windowStart, windowDays, unknownZoneTimes, traceLeft);
     outcome[i] = one;
+    if (one == One::Stopped) {
+      // Not taken: what it had stays, and so does its state in Settings > Calendars.
+      list.removeIf([i](const cal::Occurrence& o) { return o.calendar == i; });
+      store::keepOld(plan.subs[i].id, static_cast<uint8_t>(i), list, windowStart, windowEnd);
+      continue;
+    }
     if (one == One::Ok) {
       ++fetched;
       continue;
@@ -390,7 +619,7 @@ FetchResult run(Work& work) {
   list.sort();
   // How each calendar came out, for Settings > Calendars: its events in the window (of those kept).
   for (int i = 0; i < plan.count; ++i) {
-    if (!plan.enabled[i]) continue;
+    if (!plan.enabled[i] || outcome[i] == One::Stopped) continue;
     int events = 0;
     for (int k = 0; k < list.count(); ++k) events += list.data()[k].calendar == i ? 1 : 0;
     store::setStatus(plan, i,
@@ -398,6 +627,11 @@ FetchResult run(Work& work) {
                      : outcome[i] == One::NotCalendar ? CalendarState::NotACalendar
                                                       : CalendarState::CouldNotFetch,
                      events);
+  }
+  if (fetched == 0 && g_stopped) {
+    // Left before any came: nothing changes, not even the last result.
+    LOG_INF("CAL", "Not updated: stopped (the page was left) before any calendar came");
+    return FetchResult::Busy;
   }
   if (fetched == 0) {
     const FetchResult result = lowMemory ? FetchResult::LowMemory : FetchResult::Failed;
@@ -418,11 +652,14 @@ FetchResult run(Work& work) {
 
 }  // namespace
 
-FetchResult fetchAll() {
+FetchResult fetchAll(bool (*keepGoing)(void* context), void* context) {
   load();
   reloadSubscriptions();
   if (fetching()) return FetchResult::Busy;
   store::setFetching(true);
+  g_keepGoing = keepGoing;
+  g_keepContext = context;
+  g_stopped = false;
   FetchResult result;
   auto* work = static_cast<Work*>(psramAlloc(sizeof(Work)));
   if (!work) {
@@ -433,13 +670,15 @@ FetchResult fetchAll() {
     new (work) Work();
     result = run(*work);
     if (result != FetchResult::Ok && result != FetchResult::Partial && result != FetchResult::Failed &&
-        result != FetchResult::LowMemory) {
+        result != FetchResult::LowMemory && !(result == FetchResult::Busy && g_stopped)) {
       store::setResult(result, nullptr);
     }
     // The plan holds the addresses (private keys): wiped before the block is freed.
     memset(static_cast<void*>(work), 0, sizeof(Work));
     free(work);
   }
+  g_keepGoing = nullptr;
+  g_keepContext = nullptr;
   store::setFetching(false);
   return result;
 }

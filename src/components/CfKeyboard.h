@@ -7,7 +7,9 @@
 // the key's corner, a held Shift in a 3 px frame, the transit Shift and Delete drawings, a globe for the language
 // key and a filled Done. Each key registers its tap with the key's value, as fui::keyboard() does, so the activity's
 // routing is unchanged. Keys are placed by fui::keyboard()'s own rules (equal character keys, inset rows centred,
-// the outer controls aligned with the top row).
+// the outer controls aligned with the top row). The key pressed is drawn the other way round: a black key with its
+// letter and marks in white (Done white in its frame), under the finger where the panel can refresh one key by itself,
+// otherwise in the frame that shows what it typed (KeyboardEntryActivity).
 
 #include <FreeInkApp.h>
 
@@ -15,6 +17,8 @@
 
 #if CROSSFADE_AUDIO
 #include <GfxRenderer.h>
+
+#include <cstdint>
 
 #include "crossfade/ui/CfUi.h"
 
@@ -31,26 +35,24 @@ constexpr int kPadBottom = 10;
 constexpr int height(const int rows) { return 2 + kPadTop + rows * kKeyH + (rows - 1) * kRowGap + kPadBottom; }
 
 struct State {
-  bool shifted = false;             // the Shift key is held (letters in capitals, or the second symbol page)
-  bool uniformKeyWidth = true;      // false for the URL snippet panel (its rows stretch on their own)
-  bool smallLetters = false;        // the 12-column Arabic rows: the letters one size down
-  const char* okLabel = nullptr;    // "Done"
-  const char* modeLabel = nullptr;  // "123" or "abc"
+  bool shifted = false;              // the Shift key is held (letters in capitals, or the second symbol page)
+  bool uniformKeyWidth = true;       // false for the URL snippet panel (its rows stretch on their own)
+  bool smallLetters = false;         // the 12-column Arabic rows: the letters one size down
+  const char* okLabel = nullptr;     // "Done"
+  const char* modeLabel = nullptr;   // "123" or "abc"
+  int16_t pressedValue = INT16_MIN;  // the value of the key drawn pressed (none: INT16_MIN, no key has it)
 };
 
 // One key, drawn in its box (r: the renderer the activity draws with).
 void drawKey(const GfxRenderer& r, int x, int y, int w, int h, const freeink::ui::KeyboardKey& key, const State& st);
 
-// The whole panel with its top at `top`, across the screen; registers each key's tap (the last row's reaches the
-// screen's foot).
-template <typename Frame>
-void draw(Frame& frame, const GfxRenderer& r, const freeink::ui::KeyboardLayout& layout, const int top, const State& st,
-          const freeink::ui::ActionId keyAction, const uint16_t inputMask) {
+// Where each key sits, the way the panel places them (equal character keys, inset rows centred, the outer controls
+// aligned with the top row): fn(key, x, y, w, lastRow) for every key the panel draws, row by row, left to right. The
+// one geometry draw() and the single-key redraws share.
+template <typename Fn>
+void forEachKey(const freeink::ui::KeyboardLayout& layout, const int top, const State& st, Fn&& fn) {
   namespace fui = freeink::ui;
   const int screenW = cf::ui::screenW();
-  const int screenH = cf::ui::screenH();
-  r.fillRect(0, top, screenW, screenH - top, false);
-  r.fillRect(0, top, screenW, 2, true);
   const int left = kPadX;
   const int width = screenW - 2 * kPadX;
   const int rows = layout.rowCount;
@@ -111,19 +113,41 @@ void draw(Frame& frame, const GfxRenderer& r, const freeink::ui::KeyboardLayout&
           kw = topRowRight - kx;
         }
       }
-      if (key.kind != fui::KeyKind::Disabled) {
-        drawKey(r, kx, y, kw, kKeyH, key, st);
-        if (key.enabled) {
-          const int hitH = lastRow ? screenH - y : kKeyH;
-          frame.hit(fui::Rect{static_cast<int16_t>(kx), static_cast<int16_t>(y), static_cast<int16_t>(kw),
-                              static_cast<int16_t>(hitH)},
-                    keyAction, key.value, inputMask);
-        }
-      }
+      if (key.kind != fui::KeyKind::Disabled) fn(key, kx, y, kw, lastRow);
       x += w + kGap;
     }
   }
 }
+
+// The whole panel with its top at `top`, across the screen; registers each key's tap (the last row's reaches the
+// screen's foot).
+template <typename Frame>
+void draw(Frame& frame, const GfxRenderer& r, const freeink::ui::KeyboardLayout& layout, const int top, const State& st,
+          const freeink::ui::ActionId keyAction, const uint16_t inputMask) {
+  namespace fui = freeink::ui;
+  const int screenW = cf::ui::screenW();
+  const int screenH = cf::ui::screenH();
+  r.fillRect(0, top, screenW, screenH - top, false);
+  r.fillRect(0, top, screenW, 2, true);
+  forEachKey(layout, top, st, [&](const fui::KeyboardKey& key, const int kx, const int y, const int kw,
+                                  const bool lastRow) {
+    drawKey(r, kx, y, kw, kKeyH, key, st);
+    if (key.enabled) {
+      const int hitH = lastRow ? screenH - y : kKeyH;
+      frame.hit(fui::Rect{static_cast<int16_t>(kx), static_cast<int16_t>(y), static_cast<int16_t>(kw),
+                          static_cast<int16_t>(hitH)},
+                keyAction, key.value, inputMask);
+    }
+  });
+}
+
+// The box of the key with this value as draw() places it (kKeyH high); false when the layout has no such key.
+bool keyBox(const freeink::ui::KeyboardLayout& layout, int top, const State& st, int16_t value, int& x, int& y, int& w,
+            int& h);
+
+// That key drawn again in its box, pressed or not as st.pressedValue says, over a cleared box: exactly what draw()
+// leaves there, so a small-area refresh can show it alone. False (nothing drawn) when the layout has no such key.
+bool redrawKey(const GfxRenderer& r, const freeink::ui::KeyboardLayout& layout, int top, const State& st, int16_t value);
 
 }  // namespace cfkeyboard
 #endif

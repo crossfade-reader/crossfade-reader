@@ -67,7 +67,17 @@ class CfLibraryActivity final : public Activity {
     home::Thumb cover;
   };
 
-  enum Hit : int16_t { HitItem = 1, HitSegment, HitView, HitRefresh, HitSearch, HitTransfer, HitFiles };
+  enum Hit : int16_t {
+    HitItem = 1,
+    HitSegment,
+    HitView,
+    HitRefresh,
+    HitSearch,
+    HitTransfer,
+    HitFiles,
+    HitFind,     // 7a-16: the title row's Find button, and the empty Library's "Find books" row
+    HitFindRow,  // 7a-16: the search's "Search Project Gutenberg for “…”" row (after its matches, or alone)
+  };
   enum class Empty : uint8_t { None, NoBooks, NoMatches, NoOpened, SearchFailed };
 
   // --- Data (main task) ---
@@ -103,6 +113,10 @@ class CfLibraryActivity final : public Activity {
   void selectTab(int tab);
   void toggleView();
   void openSearch();
+  // 7a-16: Project Gutenberg's catalogue (CfFindBooks.h): its menu, or its search for text. The Library builds its
+  // index again when it is back and a book came (the new one on top of Recent).
+  void openFind(const std::string& text);
+  bool findRowShown() const;
   void openEntry(int slot);
   void showOptions(int slot);
   void promptRemoveRecent(const std::string& path, const std::string& title);
@@ -147,7 +161,9 @@ class CfLibraryActivity final : public Activity {
   bool grid_ = false;
   int first_ = 0;  // the page's first entry
   int perPage_ = 6;
-  int count_ = 0;
+  int count_ = 0;       // the entries paged through (with the search's Find row, when it has one)
+  int shownCount_ = 0;  // the books among them ("1–5 / 7" counts these)
+  int findSlot_ = -1;   // 7a-16: where on the page the search's Find row is (-1: not on this page)
   ListLayout list_;
   GridLayout gridLayout_;
   Item items_[kMaxPage];

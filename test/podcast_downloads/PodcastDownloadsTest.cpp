@@ -262,35 +262,9 @@ TEST(DownloadAudio, WaitingRowsTakePausedOnesAlong) {
   EXPECT_TRUE(stateOf(l, kShow, 1) == State::Queued);
 }
 
-// --- Leaving and opening the app (decision 7) ----------------------------------------------------------------------
+// --- 7a-20: opening the app starts nothing; a restart pauses everything ---------------------------------------------
 
-TEST(DownloadOpen, OpeningPodcastsWithNothingPlayingStartsTheGroup) {
-  List l;
-  l.tap(kShow, 1, false);
-  l.sessionEnded(false);
-  EXPECT_TRUE(l.opened(false));
-  EXPECT_TRUE(stateOf(l, kShow, 1) == State::Queued);
-}
-
-TEST(DownloadOpen, OpeningWithAnEmptyGroupStartsNothing) {
-  List l;
-  EXPECT_FALSE(l.opened(false));
-}
-
-TEST(DownloadOpen, OpeningWhileAudioPlaysStartsNothing) {
-  List l;
-  l.tap(kShow, 1, false);
-  l.tap(kShow, 2, false);
-  l.began(kShow, 1);
-  l.sessionEnded(false);  // both paused (left the app)
-  l.tap(kShow, 3, false);
-  l.afterStartUp();  // 3 was queued when the device went down: paused too
-  EXPECT_FALSE(l.opened(true));
-  EXPECT_TRUE(stateOf(l, kShow, 1) == State::Paused);
-  EXPECT_TRUE(stateOf(l, kShow, 3) == State::Paused);
-}
-
-TEST(DownloadOpen, ARestartLeavesNothingRunning) {
+TEST(DownloadOpen, ARestartLeavesEverythingPaused) {
   List l;
   l.tap(kShow, 1, false);
   l.tap(kShow, 2, false);
@@ -299,7 +273,11 @@ TEST(DownloadOpen, ARestartLeavesNothingRunning) {
   l.afterStartUp();
   EXPECT_TRUE(stateOf(l, kShow, 1) == State::Paused);
   EXPECT_TRUE(stateOf(l, kShow, 2) == State::Paused);
-  EXPECT_TRUE(stateOf(l, kShow, 3) == State::Waiting);
+  EXPECT_TRUE(stateOf(l, kShow, 3) == State::Paused);  // a play's wait ends with the start-up it was made in
+  EXPECT_FALSE(l.audioPaused());
+  EXPECT_EQ(l.nextQueued(), -1);
+  l.startAll();  // Download now
+  EXPECT_EQ(l.nextQueued(), 0);
 }
 
 // The return of a session's restart is not an opening: a session that found no network leaves paused rows, and
@@ -399,15 +377,14 @@ TEST(DownloadSaved, AnEmptyGroupSavesAndRestores) {
 // --------------------------------------------
 
 // Page 3 of a show, an old episode downloading, a second one queued, the user swipes to page 4 and back, opens the
-// On device tab (none of which touches the list), then leaves the app: both pause, come back paused after the
-// restart, and start again when Podcasts is next opened with nothing playing.
+// On device tab (none of which touches the list), then the reader restarts: both come back paused, and (7a-20) stay so
+// until Download now.
 TEST(DownloadStory, LeaveAndComeBack) {
   List l;
   EXPECT_TRUE(l.tap(kShow, 14, false) == List::Tap::Starts);
   l.startAll();
   l.began(kShow, 14);
   EXPECT_TRUE(l.tap(kShow, 16, false) == List::Tap::Starts);  // taken by the running session
-  l.sessionEnded(false);                                      // Back on the main list: the app is left
   List::Saved s;
   l.save(s);
   List afterRestart;
@@ -415,7 +392,8 @@ TEST(DownloadStory, LeaveAndComeBack) {
   afterRestart.afterStartUp();
   EXPECT_TRUE(afterRestart.stateAt(0) == State::Paused);
   EXPECT_TRUE(afterRestart.stateAt(1) == State::Paused);
-  EXPECT_TRUE(afterRestart.opened(false));
+  EXPECT_EQ(afterRestart.nextQueued(), -1);
+  afterRestart.startAll();  // Download now
   afterRestart.began(kShow, 14);
   afterRestart.finished(kShow, 14, Outcome::Done, false);
   afterRestart.began(kShow, 16);
@@ -432,4 +410,281 @@ TEST(DownloadStory, DownloadNowStopsAudio) {
   l.startAll();
   EXPECT_TRUE(stateOf(l, kShow, 14) == State::Queued);
   EXPECT_TRUE(stateOf(l, kShow, 16) == State::Queued);
+}
+
+// --- 7a-18: the group on the download task ---------------------------------------------------------------------------
+
+// The download task takes the oldest queued row; one queued meanwhile comes after it.
+TEST(DownloadBackground, TheTaskTakesTheOldestQueued) {
+  List l;
+  EXPECT_EQ(l.nextQueued(), -1);
+  l.tap(kShow, 1, false);
+  l.tap(kOther, 2, true);  // waits for the audio
+  l.tap(kShow, 3, false);
+  EXPECT_EQ(l.nextQueued(), 0);
+  l.began(kShow, 1);
+  EXPECT_EQ(l.nextQueued(), 2);
+  l.finished(kShow, 1, Outcome::Done, false);
+  EXPECT_EQ(l.nextQueued(), 1);  // the third tap, now second in the group
+}
+
+// A play anywhere wins over the downloads (they wait); its pause starts them again, with no screen opened.
+TEST(DownloadBackground, APlayWinsAndThePauseGoesOn) {
+  List l;
+  l.tap(kShow, 1, false);
+  l.tap(kShow, 2, false);
+  l.began(kShow, 1);
+  l.finished(kShow, 1, Outcome::Interrupted, true);
+  l.sessionEnded(true);
+  EXPECT_TRUE(stateOf(l, kShow, 1) == State::Waiting);
+  EXPECT_TRUE(stateOf(l, kShow, 2) == State::Waiting);
+  EXPECT_EQ(l.nextQueued(), -1);
+  EXPECT_TRUE(l.audioPaused());
+  EXPECT_EQ(l.nextQueued(), 0);
+}
+
+// The X on the one coming in leaves the group at once; the task stops it at its next piece.
+TEST(DownloadBackground, TheXAnswersAtOnce) {
+  List l;
+  l.tap(kShow, 1, false);
+  l.tap(kShow, 2, false);
+  l.began(kShow, 1);
+  EXPECT_TRUE(l.cancel(kShow, 1) == List::Cancel::StopRunning);
+  EXPECT_FALSE(l.contains(kShow, 1));
+  l.finished(kShow, 1, Outcome::Interrupted, true);  // the task's own end for it changes nothing more
+  EXPECT_EQ(l.count(), 1);
+  EXPECT_EQ(l.nextQueued(), 0);
+}
+
+// Sleep while they run (sleepingJob): the one coming in, the queued ones and the waiting ones pause; the wake starts
+// nothing (7a-20, no "slept" mark any more). A list saved with 7a-18's mark reads back paused too.
+TEST(DownloadBackground, SleepPausesAndTheWakeStartsNothing) {
+  List l;
+  l.tap(kShow, 1, false);
+  l.tap(kShow, 2, false);
+  l.tap(kOther, 3, true);
+  l.began(kShow, 1);
+  l.afterStartUp();  // what sleepingJob() does
+  EXPECT_TRUE(stateOf(l, kShow, 1) == State::Paused);
+  EXPECT_TRUE(stateOf(l, kShow, 2) == State::Paused);
+  EXPECT_TRUE(stateOf(l, kOther, 3) == State::Paused);
+  List::Saved saved;
+  l.save(saved);
+  saved.entries[1].reserved0 = 1;  // 7a-18's "slept"
+  saved.sum = List::checksum(saved);
+  List back;
+  ASSERT_TRUE(back.restore(saved));
+  back.afterStartUp();
+  EXPECT_EQ(back.nextQueued(), -1);
+  EXPECT_EQ(back.at(1).reserved0, 0);
+}
+
+// (a) for Podcasts: an episode comes in, a play stops it (the transfer saw the play), the play fails at once. The run's
+// end makes the rest wait for the audio (not paused, as 7a-19 did when the play was over by then); with nothing playing
+// for a moment they go on.
+TEST(DownloadJourney, APlayThatFailsAtOnceStillWaitsForTheAudio) {
+  List l;
+  l.tap(kShow, 1, false);
+  l.tap(kShow, 2, false);
+  l.began(kShow, 1);
+  l.finished(kShow, 1, Outcome::Interrupted, true);
+  l.sessionEnded(/*audioWon: the transfer saw the play=*/true);
+  EXPECT_TRUE(stateOf(l, kShow, 1) == State::Waiting);
+  EXPECT_TRUE(stateOf(l, kShow, 2) == State::Waiting);
+  EXPECT_TRUE(l.audioPaused());
+  EXPECT_EQ(l.nextQueued(), 0);
+}
+
+// --- rc3: the status line at the foot of the list (src/apps/podcasts/StatusLine.h) -----------------------------------
+
+#include "apps/podcasts/StatusLine.h"
+
+namespace st = apps::podcasts::status;
+
+namespace {
+constexpr uint8_t kFeeds = 2;      // net::kJobFeeds
+constexpr uint8_t kDownloads = 1;  // net::kJobDownloads
+}  // namespace
+
+TEST(StatusLine, WhatTheWorkDoesAsACount) {
+  EXPECT_EQ(st::of(kFeeds, 3, 11, kFeeds, kDownloads).kind, st::Kind::Checking);
+  EXPECT_EQ(st::of(kFeeds, 3, 11, kFeeds, kDownloads).n, 3);
+  EXPECT_EQ(st::of(kFeeds, 3, 11, kFeeds, kDownloads).of, 11);
+  EXPECT_EQ(st::of(kDownloads, 1, 2, kFeeds, kDownloads).kind, st::Kind::Downloading);
+  EXPECT_EQ(st::of(0, 0, 0, kFeeds, kDownloads).kind, st::Kind::None);        // joining the network: nothing
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads).kind, st::Kind::Updating);  // not answered yet (rc3b)
+  EXPECT_EQ(st::of(kFeeds, 12, 11, kFeeds, kDownloads).n, 11);               // never past its count
+}
+
+// One line, never wrapped or cut: the words in the note's face, else a size smaller, else the count alone.
+TEST(StatusLine, TheFirstFormThatFits) {
+  const int widths[3] = {300, 250, 60};
+  EXPECT_EQ(st::choose(widths, 3, 424), 0);
+  EXPECT_EQ(st::choose(widths, 3, 299), 1);
+  EXPECT_EQ(st::choose(widths, 3, 200), 2);
+  EXPECT_EQ(st::choose(widths, 3, 10), 2);  // the count alone, whatever
+}
+
+TEST(StatusLine, AtMostOnceASecond) {
+  EXPECT_FALSE(st::repaintDue(false, 5000, 0));
+  EXPECT_TRUE(st::repaintDue(true, 5000, 3999));
+  EXPECT_FALSE(st::repaintDue(true, 5000, 4001));  // waits for its second
+  EXPECT_TRUE(st::repaintDue(true, 5001, 4001));
+}
+
+// rc3b (the owner): "Updating…" while the update waits for the earbud link, joins and connects, until the first feed
+// answers (step 0); then the count.
+TEST(StatusLine, UpdatingUntilTheFirstFeedAnswers) {
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, true).kind, st::Kind::Updating);
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, false).kind, st::Kind::Updating);
+  EXPECT_EQ(st::of(kFeeds, 1, 11, kFeeds, kDownloads, true).kind, st::Kind::Updating);
+  EXPECT_EQ(st::of(kFeeds, 1, 11, kFeeds, kDownloads, false).kind, st::Kind::Checking);
+  EXPECT_EQ(st::of(kDownloads, 1, 2, kFeeds, kDownloads, true).kind, st::Kind::Downloading);  // the Update's only
+  EXPECT_EQ(st::of(0, 0, 0, kFeeds, kDownloads, false).kind, st::Kind::None);
+}
+
+// --- rc3: the earbud search's 5 s after an Update tap (src/apps/podcasts/EarbudTurn.h), the owner's design ----------
+
+#include "apps/podcasts/EarbudTurn.h"
+
+namespace tn = apps::podcasts::turn;
+
+namespace {
+tn::Link searching() {
+  tn::Link l;
+  l.claimed = true;
+  return l;
+}
+tn::Link budHere() {
+  tn::Link l;
+  l.claimed = true;
+  l.budHere = true;
+  return l;
+}
+}  // namespace
+
+// crossfade-rc2-b.log: Update at 81.1 s, the search on since 79.8 s and finding nothing: stopped at 86.1 s.
+TEST(EarbudTurn, NoEarbudInFiveSecondsStopsTheSearchOnce) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(81136, searching()), tn::EarbudTurn::Tap::Started);
+  EXPECT_EQ(t.tick(81200, searching()), tn::Act::Waits);
+  EXPECT_EQ(t.tick(86135, searching()), tn::Act::Waits);
+  EXPECT_EQ(t.tick(86136, searching()), tn::Act::StopSearch);
+  EXPECT_FALSE(t.running());
+  EXPECT_EQ(t.tick(86200, searching()), tn::Act::None);  // once
+}
+
+TEST(EarbudTurn, AnEarbudFoundInTimeChangesNothing) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(0, searching()), tn::EarbudTurn::Tap::Started);
+  EXPECT_EQ(t.tick(2000, budHere()), tn::Act::EarbudComing);
+  EXPECT_EQ(t.tick(6000, searching()), tn::Act::None);  // never stopped afterwards
+}
+
+TEST(EarbudTurn, AnEarbudHereAtTheTapNoTimer) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(0, budHere()), tn::EarbudTurn::Tap::NoTimer);
+  EXPECT_FALSE(t.active());
+  EXPECT_EQ(t.tick(6000, searching()), tn::Act::None);
+}
+
+// Update tapped before the player screen's connect began (it begins 1.5 s after the screen opens): armed; the search
+// that begins inside the window gets its 5 s from its own start.
+TEST(EarbudTurn, TappedBeforeTheSearchBeganTheTimerStartsWithIt) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(1000, tn::Link{}), tn::EarbudTurn::Tap::Armed);
+  EXPECT_TRUE(t.active());
+  EXPECT_FALSE(t.running());
+  EXPECT_EQ(t.tick(1500, tn::Link{}), tn::Act::Armed);
+  EXPECT_EQ(t.tick(2600, searching()), tn::Act::Started);  // the radio claimed 1.6 s after the tap
+  EXPECT_EQ(t.tick(6000, searching()), tn::Act::Waits);    // 5 s from the tap: not yet
+  EXPECT_EQ(t.tick(7599, searching()), tn::Act::Waits);
+  EXPECT_EQ(t.tick(7600, searching()), tn::Act::StopSearch);  // 5 s from the search's start
+  EXPECT_FALSE(t.active());
+}
+
+TEST(EarbudTurn, ArmedAndNoSearchBeganNoTimer) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(0, tn::Link{}), tn::EarbudTurn::Tap::Armed);
+  EXPECT_EQ(t.tick(2999, tn::Link{}), tn::Act::Armed);
+  EXPECT_EQ(t.tick(3000, tn::Link{}), tn::Act::ArmEnded);
+  EXPECT_EQ(t.tick(4000, searching()), tn::Act::None);  // a search after the window: left alone
+  // An earbud already connecting when the link shows up: no timer.
+  EXPECT_EQ(t.tapped(10000, tn::Link{}), tn::EarbudTurn::Tap::Armed);
+  EXPECT_EQ(t.tick(11500, budHere()), tn::Act::ArmEnded);
+  EXPECT_EQ(t.tick(17000, searching()), tn::Act::None);
+}
+
+TEST(EarbudTurn, ASearchThatEndsByItselfIsLeftAlone) {
+  tn::EarbudTurn t;
+  EXPECT_EQ(t.tapped(0, searching()), tn::EarbudTurn::Tap::Started);
+  EXPECT_EQ(t.tick(3000, tn::Link{}), tn::Act::SearchEnded);
+  EXPECT_EQ(t.tick(6000, searching()), tn::Act::None);
+}
+
+// --- rc3b: the player screen's connect held while the update runs (EarbudTurn.h SearchHold), with the link's own
+// rule for its connect on open (src/leaudio/open_connect_pure.h, unchanged) ------------------------------------------
+// crossfade-rc3.log 104.45-113.86 s: Podcasts opened while an earlier connect ran, so its connect request waited in
+// the link's queue; the search was stopped for the update at 112.2 s, the queued request was taken at 112.36 s and
+// a new search began 1.5 s later. The rc3 tests covered the timer and the download gate, not that queued request.
+
+#include "leaudio/open_connect_pure.h"
+
+namespace {
+// What the link does with a player screen's request (manager.cpp: s_cmdOpen taken between procedures, then
+// startDue() every pass with the screen's state as playerScreen() last said it).
+struct Link {
+  leaudio::OpenConnect open;
+  bool playerOpen = false;
+  bool queued = false;
+  void playerScreen(const bool o) {
+    playerOpen = o;
+    if (o) queued = true;
+  }
+  // A pass of the link's loop with no procedure running. True: its connect on open starts.
+  bool pass(const uint32_t now) {
+    if (queued) {
+      queued = false;
+      open.playerOpened(now);
+    }
+    return open.startDue(now, playerOpen);
+  }
+};
+}  // namespace
+
+TEST(SearchHold, TheStoppedSearchDoesNotComeBackDuringTheUpdate) {
+  Link link;
+  tn::SearchHold hold;
+  link.playerScreen(true);  // Podcasts opened at 104.45 s while an earlier connect ran: queued
+  // 112.23 s: no earbuds after 5 s. The hold first, then off(): the link is told no player screen is open.
+  hold.stopped();
+  link.playerScreen(!hold.held());
+  EXPECT_FALSE(link.pass(112360));  // the queued request taken after the stopped connect: not armed
+  EXPECT_FALSE(link.pass(113860));  // where rc3 began a new search
+  EXPECT_FALSE(link.pass(140000));
+  // The update ends with no quiet restart coming (a play, a failure, a cancel): the screen is given back at once,
+  // and a normal search starts 1.5 s later.
+  EXPECT_TRUE(hold.jobsEnded(154984, false));
+  link.playerScreen(!hold.held());
+  EXPECT_FALSE(link.pass(155000));
+  EXPECT_TRUE(link.pass(156500));
+}
+
+TEST(SearchHold, WithTheQuietRestartComingItWaitsForItAndThenGivesUp) {
+  tn::SearchHold hold;
+  hold.stopped();
+  EXPECT_FALSE(hold.jobsEnded(1000, true));  // the restart opens the screen again itself
+  EXPECT_TRUE(hold.held());
+  EXPECT_FALSE(hold.tick(5999));
+  EXPECT_TRUE(hold.tick(6000));  // no restart in 5 s (the reader in use): given back
+  EXPECT_FALSE(hold.held());
+  EXPECT_FALSE(hold.tick(9000));  // once
+}
+
+TEST(SearchHold, NoHoldNothingChanges) {
+  tn::SearchHold hold;
+  EXPECT_FALSE(hold.jobsEnded(0, false));
+  EXPECT_FALSE(hold.jobsEnded(0, true));
+  EXPECT_FALSE(hold.tick(100000));
+  EXPECT_FALSE(hold.held());
 }

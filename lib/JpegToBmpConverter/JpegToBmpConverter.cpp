@@ -241,16 +241,21 @@ int bmpDrawCallback(JPEGDRAW* pDraw) {
 // Internal implementation with configurable target size and bit depth
 bool JpegToBmpConverter::jpegFileToBmpStreamInternal(HalFile& jpegFile, Print& bmpOut, int targetWidth,
                                                      int targetHeight, bool oneBit, bool crop, bool originalThresholds,
-                                                     bool scaledDecode) {
+                                                     bool scaledDecode, size_t internalReserve) {
   LOG_DBG("JPG", "Converting JPEG to %s BMP (target: %dx%d)", oneBit ? "1-bit" : "2-bit", targetWidth, targetHeight);
 
 #ifdef BOARD_HAS_PSRAM
   // With PSRAM the decoder object (about 21 KB) and the row buffers are taken from it, so the internal heap only
   // needs a small reserve. Without this, every cover failed while LE Audio earbuds were streaming (they leave
   // 28 to 50 KB of internal RAM free; the rule below asks for 53 KB).
+  // 7a-15: a caller that routes all of this decode's memory to PSRAM says how much internal RAM must stay free
+  // (internalReserve): beside Wi-Fi and the earbud link about 11 KB is free, and every Podcasts Find cover was
+  // refused for the 12 KB here.
+  const size_t internalFloor = internalReserve ? internalReserve : 12 * 1024;
   const bool psramRoom = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= 256 * 1024 &&
-                         heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 12 * 1024;
+                         heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= internalFloor;
 #else
+  (void)internalReserve;
   const bool psramRoom = false;
 #endif
   if (!psramRoom && ESP.getFreeHeap() < MIN_FREE_HEAP) {
@@ -412,7 +417,14 @@ bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(HalFile& jpegFile, Prin
   return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true);
 }
 
+bool JpegToBmpConverter::jpegFileTo1BitBmpStreamFit(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+                                                    int targetMaxHeight, const size_t internalReserve) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, false, false, true,
+                                     internalReserve);
+}
+
 bool JpegToBmpConverter::jpegFileTo1BitBmpStreamScaled(HalFile& jpegFile, Print& bmpOut, int targetMaxWidth,
-                                                       int targetMaxHeight) {
-  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, true);
+                                                       int targetMaxHeight, const size_t internalReserve) {
+  return jpegFileToBmpStreamInternal(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, true, true, false, true,
+                                     internalReserve);
 }

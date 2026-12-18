@@ -8,6 +8,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
+#include "radio/BackgroundTask.h"
 
 namespace fui = freeink::ui;
 
@@ -22,6 +23,8 @@ void UsbDriveActivity::onEnter() {
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
+  // 7a-18: a download in the background has its file open on the card: it stops and closes it first.
+  radio::bg::stopForCard();
   if (!Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
     preparing = false;

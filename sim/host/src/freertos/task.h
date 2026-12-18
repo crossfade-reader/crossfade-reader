@@ -69,6 +69,9 @@ inline void xTaskNotify(TaskHandle_t handle, uint32_t /*value*/,
   handle->cv.notify_one();
 }
 
+// As FreeRTOS's: one more notification for the task (ulTaskNotifyTake() takes it).
+inline void xTaskNotifyGive(TaskHandle_t handle) { xTaskNotify(handle, 0, eIncrement); }
+
 inline const char *pcTaskGetName(TaskHandle_t h) {
   if (!h)
     h = xTaskGetCurrentTaskHandle();

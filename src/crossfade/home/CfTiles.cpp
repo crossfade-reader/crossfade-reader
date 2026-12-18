@@ -565,7 +565,7 @@ bool drawWeather(const GfxRenderer& r, const Placed& p, const int page) {
       rule(r, p, y);
       y += 1 + 6;
       const Face df = face::caption();
-      constexpr int kDays = cosmos::Weather::kDays;
+      constexpr int kDays = 5;  // the five days after today, as before 7b3 (the forecast now holds nine)
       const int count = std::min<int>(w->dayCount, kDays);
       char hi[kDays][12];
       char lo[kDays][12];

@@ -12,6 +12,12 @@ namespace cf::about {
 // ("2.0.0", "2.0.0-rc+abc"). Writes at most cap - 1 characters and returns out.
 const char* upstreamNumber(const char* version, char* out, size_t cap);
 
+// CrossFade's version as the Settings > System "Device info" row shows it: the number and its first pre-release word
+// ("1.0.0-dev-<branch>-<sha>" gives "1.0.0-dev", "1.0.1-rc+abc1234" gives "1.0.1-rc"; "1.0.1" stays). The whole one is
+// at the top of Device info. A string that does not start with a digit is kept as it is. Writes at most cap - 1
+// characters and returns out.
+const char* shortVersion(const char* version, char* out, size_t cap);
+
 // The Device info "Earbuds" value for the remembered LE Audio devices: "None" for none, the names joined with ", "
 // when that takes at most maxChars characters, otherwise "<n> remembered". A nameless device counts as "Unnamed".
 // Writes at most cap - 1 characters and returns out.

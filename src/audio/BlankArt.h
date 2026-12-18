@@ -9,7 +9,7 @@
 
 namespace audio::blankart {
 
-enum class Kind : uint8_t { Music, Podcast, Audiobook, Book };
+enum class Kind : uint8_t { Music, Podcast, Audiobook, Book, Radio };
 
 namespace detail {
 
@@ -61,6 +61,21 @@ inline bool podcast(const float u, const float v) {
   return pill(u, v, 0.37f, 0.75f, 0.63f, 0.805f, 0.027f);
 }
 
+// 7a, a radio station: a mast on the microphone's stand and foot, a dot at its top and two rings round it, open
+// below where the mast stands.
+inline bool radio(const float u, const float v) {
+  const float cx = 0.5f;
+  const float cy = 0.40f;
+  const float dx = u - cx;
+  const float dy = v - cy;
+  if (dx * dx + dy * dy <= 0.06f * 0.06f) return true;
+  if (box(u, v, 0.475f, cy, 0.525f, 0.76f)) return true;
+  if (pill(u, v, 0.37f, 0.75f, 0.63f, 0.805f, 0.027f)) return true;
+  // The rings' gap: 38 degrees either side of straight down.
+  if (dy > 0.0f && (dx < 0.0f ? -dx : dx) < dy * 0.781f) return false;
+  return band(u, v, cx, cy, 0.155f, 0.05f) || band(u, v, cx, cy, 0.27f, 0.05f);
+}
+
 // Headphones: a band over two ear cups.
 inline bool audiobook(const float u, const float v) {
   if (v <= 0.54f && band(u, v, 0.5f, 0.54f, 0.255f, 0.055f)) return true;
@@ -97,6 +112,8 @@ inline bool onSign(const Kind kind, const float u, const float v) {
       return detail::audiobook(u, v);
     case Kind::Book:
       return detail::book(u, v);
+    case Kind::Radio:
+      return detail::radio(u, v);
     case Kind::Music:
     default:
       return detail::music(u, v);

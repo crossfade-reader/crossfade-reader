@@ -8,10 +8,12 @@
 // The states, as the rows say them:
 //   Queued   "Queued"                      downloads in its turn in the session that runs (or is starting)
 //   Running  "Downloading · 40%"           coming in now
-//   Waiting  "Waiting for audio to pause"  added while audio played, or stopped for audio: starts when it pauses
-//   Paused   "Paused · 40%"                a session ended before it was done (the app was left, no network, a
-//                                          failure that kept its part): goes on with the next session, which starts
-//                                          when the user next opens Podcasts with nothing playing
+//   Waiting  "Waiting for audio to pause"  added while audio played, or stopped by a play: starts by itself when
+//                                          the audio pauses, in the same start-up of the reader only
+//   Paused   "Paused · 40%"                stopped for anything else (no network, a failure that kept its part, a
+//                                          restart, a crash, sleep, USB drive): stays paused until the user starts it
+//                                          (Download now). 7a-20, the owner's decision: nothing starts by itself at
+//                                          start-up, at a wake or when Podcasts is opened.
 //
 // The group holds at most kMax entries (a session's record carries that many across a restart). A tap on a row that
 // does not fit is refused (Tap::Full) and the row says so; nothing else changes.
@@ -32,14 +34,15 @@ constexpr int kMax = net::kMaxDownloads;
 struct Entry {
   net::DownloadRef ref;
   uint8_t state;
-  uint8_t reserved[3];
+  uint8_t reserved0;  // 7a-18's "slept" mark (7a-20: a paused episode waits for the user): ignored, written 0
+  uint8_t reserved[2];
 };
 
 // How one try in a session ended.
 enum class Outcome : uint8_t {
   Done,         // the file is on the card
   Failed,       // the server or the network failed it
-  Interrupted,  // the session stopped (the app was left, audio was asked for): sessionEnded() says what it becomes
+  Interrupted,  // the run stopped (a play, sleep, no network): sessionEnded() says what it becomes
 };
 
 class List {
@@ -129,37 +132,29 @@ class List {
     }
   }
 
-  // The user opened Podcasts (not the return of a session's restart). True: start a session now (nothing plays and
-  // the group is not empty; every entry is queued). Audio playing: queued ones wait for it, paused ones stay paused.
-  bool opened(const bool audioPlaying) {
-    if (count_ == 0) return false;
-    if (audioPlaying) {
-      for (int i = 0; i < count_; i++) {
-        if (entries_[i].state == static_cast<uint8_t>(State::Queued) ||
-            entries_[i].state == static_cast<uint8_t>(State::Running)) {
-          entries_[i].state = static_cast<uint8_t>(State::Waiting);
-        }
-      }
-      return false;
-    }
-    startAll();
-    return true;
-  }
-
-  // The audio was playing and has paused or stopped (seen as that change, never as a state: a play that is still
-  // connecting the earbuds is not "paused"). True: start a session now (something was waiting for it).
+  // The audio a play started has paused or stopped (nothing has played for a moment; on builds without the download
+  // task, seen as that change). True: start a session now (something was waiting for it).
   bool audioPaused() {
     if (!any(State::Waiting)) return false;
     startAll();
     return true;
   }
 
-  // Read back at start-up: no session can be running then, so whatever one was doing is paused.
+  // Read back at start-up (a restart, a crash, a wake from sleep, after USB drive): nothing runs then, so whatever was
+  // coming in, queued or waiting is paused. Nothing goes on by itself (7a-20).
   void afterStartUp() {
     for (int i = 0; i < count_; i++) {
-      const auto s = static_cast<State>(entries_[i].state);
-      if (s == State::Running || s == State::Queued) entries_[i].state = static_cast<uint8_t>(State::Paused);
+      entries_[i].state = static_cast<uint8_t>(State::Paused);
+      entries_[i].reserved0 = 0;
     }
+  }
+
+  // 7a-18: the first one queued, -1 none (the download task takes it next).
+  int nextQueued() const {
+    for (int i = 0; i < count_; i++) {
+      if (entries_[i].state == static_cast<uint8_t>(State::Queued)) return i;
+    }
+    return -1;
   }
 
   // An entry whose episode is gone from the card's index, or already downloaded: dropped.

@@ -13,10 +13,14 @@
 #include <new>
 
 #include "AudiobooksApp.h"
+#include "BookDownloads.h"
+#include "network/NetSession.h"
 #include "apps/AudioApps.h"
 #include "audio/AudioLog.h"
 #include "audio/AudioSettings.h"
 #include "audio/ListenRules.h"
+#include "crossfade/ui/CfGeometry.h"
+#include "radio/CardDownload.h"
 
 namespace apps::audiobooks {
 
@@ -26,14 +30,9 @@ using audio::PlayState;
 
 namespace {
 
-// Library (design Audiobooks-Library).
-constexpr int kCardCover = 96;
-constexpr int kRowCover = 56;
-constexpr int kRowH = 78;
-constexpr int kCardH = kCardCover + 28;
 constexpr unsigned long kRestMs = 280;    // the ring's steps become a seek once it rests this long
 constexpr uint32_t kTimesEveryMs = 5000;  // the times move every 5 s while a book plays (Music c.9.9)
-constexpr int kSwipe = 60;                // a vertical stroke this long turns the library's page
+constexpr int kSwipe = 60;                // a vertical stroke this long turns the list's or the chapters' page
 
 constexpr audio::SleepTimer kSleeps[] = {audio::SleepTimer::Off,   audio::SleepTimer::Min15,
                                          audio::SleepTimer::Min30, audio::SleepTimer::Min45,
@@ -62,11 +61,6 @@ const char* sleepName(const audio::SleepTimer t) {
 
 uint16_t speedX100(const audio::NowPlaying& np) { return static_cast<uint16_t>(np.speed * 100.0f + 0.5f); }
 
-// A thin dotted rule (the mock-ups' #aaa line on a 1-bit screen).
-void dottedRule(AppCanvas& d, const int x, const int y, const int w) {
-  for (int i = 0; i < w; i += 2) d.drawPixel(x + i, y, true);
-}
-
 // The chapter a book position falls in (the player's open book).
 int chapterForBookMs(const audio::BookMeta& book, const uint32_t ms) {
   int c = 0;
@@ -85,6 +79,9 @@ void AudiobooksApp::init(const int width, const int height) {
   Player::get().snapshot(np_);
   busy_ = Busy::Scan;
   busyShown_ = false;
+  loadPrefs();
+  // 7a-17: the download queue (read once per start-up); it goes on once the books are read (downloadsTick()).
+  if (radio::card::available()) downloads::load();
   // Opened on the player (Home's recent card, a Continue tap elsewhere): straight to it when a book is open.
   fromHome_ = false;
   if (audio_apps::takeOpenOnPlayer("audiobooks") && np_.source == audio::Source::Book) {
@@ -94,7 +91,26 @@ void AudiobooksApp::init(const int width, const int height) {
   full_ = true;
 }
 
-void AudiobooksApp::exit() { Player::get().saveNow(); }
+void* AudiobooksApp::operator new(const std::size_t bytes) {
+  void* p = psram::alloc(bytes);
+  if (!p) std::abort();  // what the toolchain's operator new does in this build (no exceptions)
+  return p;
+}
+void* AudiobooksApp::operator new(const std::size_t bytes, const std::nothrow_t&) noexcept {
+  return psram::alloc(bytes);
+}
+void AudiobooksApp::operator delete(void* p) noexcept { std::free(p); }
+void AudiobooksApp::operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+
+AudiobooksApp::~AudiobooksApp() {
+  closeBookPage();
+  destroyFind();
+}
+
+void AudiobooksApp::exit() {
+  closeBookPage();
+  Player::get().saveNow();
+}
 
 bool AudiobooksApp::takeFullRefresh() {
   const bool r = full_;
@@ -103,76 +119,16 @@ bool AudiobooksApp::takeFullRefresh() {
 }
 
 void AudiobooksApp::setScreen(const Screen s) {
-  const bool wasWheel = screen_ != Screen::Library;
+  const bool wasWheel = !listScreen();
   screen_ = s;
-  full_ = full_ || s == Screen::Library || !wasWheel;
+  full_ = full_ || listScreen() || !wasWheel;
   if (!full_) topOnly_ = true;  // between the wheel's screens only the part above the wheel changes
   covers_.clear();
 }
 
 void AudiobooksApp::volumeKey(const int direction, const bool repeat) { volumeKeys_.key(direction, repeat); }
 
-// --- Library ---------------------------------------------------------------------
-
-void AudiobooksApp::scan() {
-  noBooks_ = !Storage.exists(audio::kBooksDir);
-  books_.clear();
-  if (!noBooks_) audio::scanBooks(books_);
-  noBooks_ = books_.empty();
-  refreshContinue();
-}
-
-// The Continue card: the book listened to last, unless it is finished.
-void AudiobooksApp::refreshContinue() {
-  continueIndex_ = -1;
-  contChapterTitle_[0] = '\0';
-  contChapter_ = 0;
-  contLeftMs_ = 0;
-  char last[256];
-  if (audio::lastBook(last, sizeof(last))) {
-    for (size_t i = 0; i < books_.size(); i++) {
-      if (strcmp(books_[i].path, last) == 0 && !books_[i].finished) continueIndex_ = static_cast<int>(i);
-    }
-  }
-  if (continueIndex_ < 0) {
-    uint32_t newest = 0;
-    for (size_t i = 0; i < books_.size(); i++) {
-      if (books_[i].started && !books_[i].finished && books_[i].lastPlayed >= newest) {
-        newest = books_[i].lastPlayed;
-        continueIndex_ = static_cast<int>(i);
-      }
-    }
-  }
-  if (continueIndex_ < 0) return;
-  const audio::BookEntry& b = books_[continueIndex_];
-  const uint16_t speed = audio::rules::validSpeed(audio::speeds().bookX100);
-  if (np_.source == audio::Source::Book && strcmp(np_.bookPath, b.path) == 0) {
-    contChapter_ = np_.index;
-    snprintf(contChapterTitle_, sizeof(contChapterTitle_), "%s", np_.chapter);
-    contLeftMs_ = audio::rules::listeningLeftMs(np_.bookPositionMs, np_.bookDurationMs, speed);
-    return;
-  }
-  // Not open in the player: its chapter from the book's cached description (read once per library visit).
-  auto* meta = new (std::nothrow) audio::BookMeta();
-  if (!meta) return;
-  audio::BookState st;
-  if (meta->load(b.path) && audio::loadBookState(b.path, st) && meta->chapterCount() > 0) {
-    const int file = std::min<int>(st.file, meta->fileCount() - 1);
-    contChapter_ = std::max(0, meta->chapterAt(file, st.positionMs));
-    snprintf(contChapterTitle_, sizeof(contChapterTitle_), "%s", meta->chapter(contChapter_).title);
-  }
-  delete meta;
-  contLeftMs_ = audio::rules::listeningLeftMs(b.positionMs, b.totalMs, speed);
-}
-
-int AudiobooksApp::libraryRowTop() const {
-  // Below the header (and, on the first page, the Continue card): the "LIBRARY" label, then the rows.
-  const int header = kPageHeaderBottom;
-  if (libTop_ == 0 && continueIndex_ >= 0) return header + 20 + 21 + kCardH + 22 + 21;
-  return header + 20 + 21;
-}
-
-int AudiobooksApp::libraryRows() const { return std::max(1, (height_ - libraryRowTop() - 8) / kRowH); }
+// --- Busy: reading the books, opening one -------------------------------------------------------------------
 
 void AudiobooksApp::drawBusy() {
   drawPageHeader(d_, width_, tr(STR_APP_AUDIOBOOKS));
@@ -180,138 +136,11 @@ void AudiobooksApp::drawBusy() {
   textCenter(d_, sansLarge(), width_ / 2, 260, msg, width_ - 40);
 }
 
-void AudiobooksApp::drawLibrary() {
-  const int headerBottom = drawPageHeader(d_, width_, tr(STR_APP_AUDIOBOOKS));
-  if (noBooks_) {
-    const Face fc = sansBody();
-    d_.setFace(fc.id, fc.style);
-    auto lines = d_.wrapText(tr(STR_AUDIO_NO_BOOKS), width_ - 2 * kPageMargin, 12);
-    int y = headerBottom + 30;
-    for (const auto& l : lines) {
-      textFrom(d_, fc, kPageMargin, y, l.c_str());
-      y += lineHeight(d_, fc);
-    }
-    return;
-  }
-  // Right to left the library is mirrored (AudioUi.h): covers and text at the right, the play button and the badges
-  // at the left.
-  int y = headerBottom + 20;
-  char buf[160];
-  if (libTop_ == 0 && continueIndex_ >= 0) {
-    const audio::BookEntry& b = books_[continueIndex_];
-    sectionLabel(d_, width_, y, tr(STR_AUDIO_CONTINUE));
-    y += 30;  // 5e: "Continue" sat on the card below it
-    const int cx = kPageMargin;
-    const int cw = width_ - 2 * kPageMargin;
-    thickRect(d_, cx, y, cw, kCardH, 2, true);
-    if (!cover(d_, b.cover, mirrorX(d_, cx + 14, kCardCover), y + 14, kCardCover, false,
-               audio::blankart::Kind::Audiobook))
-      covers_.want(b.cover, kCardCover);
-    const int tx = cx + 14 + kCardCover + 14;
-    const int tw = cw - (tx - cx) - 52 - 14 - 14;
-    textFrom(d_, sansLarge(), tx, y + 16, b.title, tw);
-    // 6p: "Ch." and the time left in the UI language.
-    const int n = snprintf(buf, sizeof(buf), tr(STR_AUDIO_CHAPTER_SHORT_FORMAT), contChapter_ + 1);
-    if (contChapterTitle_[0] && n > 0 && static_cast<size_t>(n) < sizeof(buf)) {
-      snprintf(buf + n, sizeof(buf) - n, " \xC2\xB7 %s", contChapterTitle_);
-    }
-    textFrom(d_, sansSmall(), tx, y + 52, buf, tw);
-    audio::rules::timeLeftLabel(contLeftMs_, buf, sizeof(buf), durationWords());
-    textFrom(d_, sansSmall(), tx, y + 78, buf, tw);
-    // The play button: solid square, a white play (pause while this book plays).
-    const int bx = mirrorX(d_, cx + cw - 14 - 52, 52);
-    const int by = y + (kCardH - 52) / 2;
-    d_.fillRect(bx, by, 52, 52, true);
-    const bool playingThis =
-        np_.source == audio::Source::Book && np_.state == PlayState::Playing && strcmp(np_.bookPath, b.path) == 0;
-    icon(d_, playingThis ? Icon::Pause : Icon::Play, bx + 12, by + 12, 28, false);
-    y += kCardH + 22;
-  }
-  char count[24];
-  snprintf(count, sizeof(count), tr(STR_AUDIO_BOOKS_COUNT_FORMAT), static_cast<int>(books_.size()));
-  sectionLabel(d_, width_, y, tr(STR_AUDIO_LIBRARY), count);
-  y += 21;
-  const int rows = libraryRows();
-  const int n = static_cast<int>(books_.size());
-  for (int r = 0; r < rows && libTop_ + r < n; r++) {
-    const audio::BookEntry& b = books_[libTop_ + r];
-    const int ry = y + r * kRowH;
-    if (!cover(d_, b.cover, mirrorX(d_, kPageMargin, kRowCover), ry + (kRowH - kRowCover) / 2, kRowCover, false,
-               audio::blankart::Kind::Audiobook)) {
-      covers_.want(b.cover, kRowCover);
-    }
-    const int tx = kPageMargin + kRowCover + 14;
-    int pct = 0;
-    // The book open in the player: its place now, not the one read when the library opened.
-    const bool open = np_.source == audio::Source::Book && strcmp(np_.bookPath, b.path) == 0;
-    const auto badge = audio::rules::bookBadge(b.started || open, b.finished && !open,
-                                               open ? np_.bookPositionMs : b.positionMs, b.totalMs, pct);
-    const Face bf = label();
-    int badgeW = 0;
-    if (badge == audio::rules::BookBadge::Percent) {
-      snprintf(buf, sizeof(buf), "%d%%", pct);
-      badgeW =
-          textTo(d_, sansBodyBold(), width_ - kPageMargin, ry + (kRowH - lineHeight(d_, sansBodyBold())) / 2, buf);
-    } else if (badge == audio::rules::BookBadge::New) {
-      const char* t = tr(STR_AUDIO_NEW);
-      const int w = textWidth(d_, bf, t) + 16;
-      const int h = lineHeight(d_, bf) + 6;
-      const int bx = mirrorX(d_, width_ - kPageMargin - w, w);
-      const int by = ry + (kRowH - h) / 2;
-      d_.fillRect(bx, by, w, h, true);
-      text(d_, bf, bx + 8, by + 3, t, 0, false);
-      badgeW = w;
-    } else {
-      badgeW = textTo(d_, sansSmall(), width_ - kPageMargin, ry + (kRowH - lineHeight(d_, sansSmall())) / 2,
-                      tr(STR_AUDIO_FINISHED));
-    }
-    const int tw = width_ - kPageMargin - badgeW - 12 - tx;
-    textFrom(d_, b.finished ? sansBody() : sansLarge(), tx, ry + 14, b.title, tw);
-    textFrom(d_, sansSmall(), tx, ry + 46, b.author, tw);
-    if (r + 1 < rows && libTop_ + r + 1 < n) dottedRule(d_, kPageMargin, ry + kRowH - 1, width_ - 2 * kPageMargin);
-  }
-  // Page dots: where this page is in the library.
-  if (n > rows) {
-    snprintf(buf, sizeof(buf), "%d\xE2\x80\x93%d / %d", libTop_ + 1, std::min(n, libTop_ + rows), n);
-    textCenter(d_, sansTiny(), width_ / 2, height_ - 26, buf);
-  }
-}
-
-void AudiobooksApp::openBook(const int index, const bool continueCard) {
+void AudiobooksApp::openBook(const int index) {
   pendingOpen_ = index;
-  pendingContinue_ = continueCard;
   busy_ = Busy::Open;
   busyShown_ = false;
   full_ = true;
-}
-
-void AudiobooksApp::libraryTap(const int tapX, const int y) {
-  if (homeLinkHit(tapX, y)) {
-    closeRequested_ = true;
-    return;
-  }
-  // Drawn mirrored right to left: the tap is tested against the left-to-right boxes (the play button).
-  const int x = cf::ui::mirrorTap(tapX, width_, cf::rtl());
-  if (noBooks_) return;
-  int top = kPageHeaderBottom + 20;
-  if (libTop_ == 0 && continueIndex_ >= 0) {
-    top += 21;
-    if (y >= top && y < top + kCardH) {
-      const audio::BookEntry& b = books_[continueIndex_];
-      const int bx = width_ - kPageMargin - 14 - 52;
-      if (x >= bx - 10 && np_.source == audio::Source::Book && strcmp(np_.bookPath, b.path) == 0) {
-        Player::get().togglePause();  // the play button of the book already open: play / pause here
-        Player::get().snapshot(np_);
-        return;
-      }
-      openBook(continueIndex_, true);
-      return;
-    }
-  }
-  const int rowsTop = libraryRowTop();
-  if (y < rowsTop) return;
-  const int r = (y - rowsTop) / kRowH;
-  if (r < libraryRows() && libTop_ + r < static_cast<int>(books_.size())) openBook(libTop_ + r, false);
 }
 
 // --- The player and its lists ---------------------------------------------------------
@@ -378,13 +207,14 @@ void AudiobooksApp::listSelect() {
         openSleeps();
         return;
       } else {
-        setScreen(Screen::Library);
-        refreshContinue();
+        playerFrom_ = Screen::Library;  // MENU > Library: the list, wherever the player was opened from
+        leavePlayer();
         return;
       }
       top_ = listTopFor(cursor_, 0, wheelListRows(), listCount());
       return;
     case Screen::Chapters:
+      if (listRowGrey(cursor_)) return;  // not on the card yet
       p.playChapter(cursor_);
       if (np_.state == PlayState::Paused) p.resume();
       setScreen(Screen::Player);
@@ -471,6 +301,13 @@ void AudiobooksApp::drawPlayer() {
   drawOutputNote(d_, width_, np_);
 }
 
+// A chapter of the open book whose file is not on the card yet (a download under way, frame 7c): grey, not chosen.
+bool AudiobooksApp::listRowGrey(const int i) const {
+  if (screen_ != Screen::Chapters) return false;
+  const audio::BookMeta* book = Player::get().book();
+  return book && i >= 0 && i < book->chapterCount() && !book->onCard(i);
+}
+
 void AudiobooksApp::drawList() {
   const char* title = tr(STR_APP_AUDIOBOOKS);
   if (screen_ == Screen::Chapters) title = tr(STR_AUDIO_CHAPTERS);
@@ -484,23 +321,38 @@ void AudiobooksApp::drawList() {
         static_cast<const AudiobooksApp*>(ctx)->listLabel(i, out, cap);
       },
       this, screen_ == Screen::Menu);
+  // Grey: every other pixel of the row back to paper (on the cursor's solid row too).
+  for (int r = 0; r < wheelListRows() && top_ + r < listCount(); r++) {
+    if (!listRowGrey(top_ + r)) continue;
+    const int y = kListTop + r * kListRowH;
+    for (int yy = y; yy < y + kListRowH; yy++) {
+      for (int xx = (yy & 1); xx < width_; xx += 2) d_.drawPixel(xx, yy, top_ + r == cursor_);
+    }
+  }
 }
 
 void AudiobooksApp::draw() {
   width_ = d_.width();
   height_ = d_.height();
-  const bool wheel = screen_ != Screen::Library && busy_ == Busy::None;
+  const bool wheel = !listScreen() && busy_ == Busy::None;
   const bool topOnly = topOnly_ && wheel && d_.pass() == AppPass::Update;
   topOnly_ = false;
   d_.fillRect(0, 0, width_, topOnly ? kWheelTop : height_, false);
   frames_.drawn(millis());
   drawnPosMs_ = np_.positionMs;
   covers_.clear();
+  psram::Scope psramFirst;  // wrapped lines and the like: the internal RAM is the earbuds' and Wi-Fi's
   if (busy_ != Busy::None) {
     busyShown_ = true;
     drawBusy();
   } else if (screen_ == Screen::Library) {
     drawLibrary();
+  } else if (screen_ == Screen::Book && page_) {
+    drawBookPage();
+  } else if (screen_ == Screen::Find && find_) {
+    drawFind();
+  } else if (screen_ == Screen::Downloads) {
+    drawDownloads();
   } else if (screen_ == Screen::Player) {
     drawPlayer();
   } else {
@@ -529,10 +381,16 @@ void AudiobooksApp::applyScrub() {
 void AudiobooksApp::markDirty(const bool topOnly) { topOnly_ = topOnly_ || topOnly; }
 
 bool AudiobooksApp::tick() {
+  // 7a-21: a quiet restart comes back to the app (its Downloads page when shown; its list otherwise). Not from Find: the
+  // list or page being browsed would be lost; the restart waits until Find is left.
+  if (screen_ != Screen::Find) {
+    net::returnPoint(net::Screen::Audiobooks, screen_ == Screen::Downloads ? net::kAudiobooksArgDownloads : 0);
+  }
   if (busy_ == Busy::Scan) {
     if (!busyShown_) return false;
     scan();
     busy_ = Busy::None;
+    if (net::takeBootAudiobooksDownloads()) openDownloads(Screen::Library);
     full_ = true;
     return true;
   }
@@ -552,18 +410,23 @@ bool AudiobooksApp::tick() {
     full_ = true;
     return true;
   }
+  // 7a-17: the download queue's rules, and Find's request (each made on a tick after its frame is up).
+  if (downloadsTick()) return true;
+  if (findTick()) return true;
+  const bool wheel = !listScreen();
   if (volumeKeys_.takeRedraw()) {
     Player::get().snapshot(np_);
     cardShown_ = screen_ != Screen::Player;
-    markDirty(screen_ != Screen::Library);
+    markDirty(wheel);
     return true;
   }
   if (cardShown_ && volumeKeys_.cardTimeUp()) {
     cardShown_ = false;
-    markDirty(screen_ != Screen::Library);
+    markDirty(wheel);
     return true;
   }
-  if (covers_.tick()) return true;
+  // 7a-19: the thumbnails of Find's list wait until the page's pictures are all here (one redraw for the page).
+  if (!findCoversPending(true) && covers_.tick()) return true;
   if (scrubNet_ != 0 && !ring_.active() && millis() - lastStepMs_ >= kRestMs) {
     applyScrub();
     markDirty(true);
@@ -584,7 +447,7 @@ bool AudiobooksApp::tick() {
   const bool changed = now.version != np_.version || now.state != np_.state;
   np_ = now;
   if (changed) {
-    markDirty(screen_ != Screen::Library);
+    markDirty(wheel);
     return true;
   }
   if (screen_ == Screen::Player && np_.state == PlayState::Playing && scrubNet_ == 0 &&
@@ -602,22 +465,41 @@ bool AudiobooksApp::handleInput(const AppButton button) {
   switch (button) {
     case AppButton::Back:
       if (screen_ == Screen::Library) return false;
+      if (screen_ == Screen::Find) {
+        findBack();
+        return true;
+      }
+      if (screen_ == Screen::Downloads) {
+        downloadsBack();
+        return true;
+      }
+      if (screen_ == Screen::Book) {
+        if (sheet_) {
+          sheet_ = false;  // the question goes, the page stays
+        } else {
+          closeBookPage();
+          setScreen(Screen::Library);
+        }
+        full_ = true;
+        return true;
+      }
       if (screen_ == Screen::Player && fromHome_) return false;  // back to Home
       if (screen_ == Screen::Player) {
-        setScreen(Screen::Library);
-        refreshContinue();
+        leavePlayer();
       } else {
         setScreen(screen_ == Screen::Menu ? Screen::Player : Screen::Menu);
       }
       return true;
     case AppButton::Left:
     case AppButton::Right:
-      if (screen_ == Screen::Library) {
-        const int rows = libraryRows();
-        const int n = static_cast<int>(books_.size());
-        libTop_ = button == AppButton::Right ? (libTop_ + rows < n ? libTop_ + rows : libTop_)
-                                             : std::max(0, libTop_ - libraryRows());
-        full_ = true;
+      if (screen_ == Screen::Find) {
+        findTurn(button == AppButton::Right ? 1 : -1);
+      } else if (screen_ == Screen::Downloads) {
+        downloadsTurn(button == AppButton::Right ? 1 : -1);
+      } else if (screen_ == Screen::Library) {
+        turnLibraryPage(button == AppButton::Right ? 1 : -1);
+      } else if (screen_ == Screen::Book) {
+        if (!sheet_) turnChapterPage(button == AppButton::Right ? 1 : -1);
       } else {
         Player::get().skip(button == AppButton::Left ? -1 : 1);
         Player::get().snapshot(np_);
@@ -625,7 +507,8 @@ bool AudiobooksApp::handleInput(const AppButton button) {
       return true;
     case AppButton::Confirm:
       if (screen_ == Screen::Player) Player::get().togglePause();
-      if (screen_ != Screen::Player && screen_ != Screen::Library) listSelect();
+      if (screen_ == Screen::Book && !sheet_) playFromPage(-1);  // the page's one button
+      if (!listScreen() && screen_ != Screen::Player) listSelect();
       return true;
     default:
       return true;
@@ -675,7 +558,7 @@ bool AudiobooksApp::handleTouch(const AppTouch kind, const int x, const int y) {
     if (kind == AppTouch::Tap && homeLinkHit(x, y)) closeRequested_ = true;
     return false;
   }
-  if (screen_ == Screen::Library) {
+  if (listScreen()) {
     switch (kind) {
       case AppTouch::Down:
         downX_ = x;
@@ -684,16 +567,22 @@ bool AudiobooksApp::handleTouch(const AppTouch kind, const int x, const int y) {
       case AppTouch::Up: {
         const int dy = y - downY_;
         if (std::abs(dy) < kSwipe || std::abs(dy) < std::abs(x - downX_)) return false;
-        const int rows = libraryRows();
-        const int n = static_cast<int>(books_.size());
-        const int before = libTop_;
-        if (dy < 0 && libTop_ + rows < n) libTop_ += rows;  // swipe up: the next page
-        if (dy > 0) libTop_ = std::max(0, libTop_ - rows);
-        if (libTop_ != before) full_ = true;
-        return libTop_ != before;
+        // A swipe up: the next page (of books, of the book's chapters, of Find's rows).
+        if (screen_ == Screen::Library) return turnLibraryPage(dy < 0 ? 1 : -1);
+        if (screen_ == Screen::Find) return findTurn(dy < 0 ? 1 : -1);
+        if (screen_ == Screen::Downloads) return downloadsTurn(dy < 0 ? 1 : -1);
+        return !sheet_ && turnChapterPage(dy < 0 ? 1 : -1);
       }
       case AppTouch::Tap:
-        libraryTap(x, y);
+        if (screen_ == Screen::Library) {
+          libraryTap(x, y);
+        } else if (screen_ == Screen::Find) {
+          findTap(x, y);
+        } else if (screen_ == Screen::Downloads) {
+          downloadsTap(x, y);
+        } else {
+          bookTap(x, y);
+        }
         return true;
       default:
         return false;

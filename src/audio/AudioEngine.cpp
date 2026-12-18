@@ -6,6 +6,7 @@
 #include <AudioCore.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include "AudioLog.h"
 #include "AudioOutput.h"
 #include "HalAudioFile.h"
+#include "RadioSource.h"
 
 #ifndef SIMULATOR
 #include <esp_heap_caps.h>
@@ -25,6 +27,21 @@
 #endif
 
 namespace audio {
+
+namespace {
+std::atomic<uint32_t> g_strainMs{0};
+std::atomic<bool> g_strained{false};
+}  // namespace
+
+void noteStrain() {
+  g_strainMs.store(static_cast<uint32_t>(millis()));
+  g_strained.store(true);
+}
+
+uint32_t sinceStrainMs() {
+  return g_strained.load() ? static_cast<uint32_t>(millis()) - g_strainMs.load() : 0xFFFFFFFFu;
+}
+
 
 namespace {
 
@@ -186,6 +203,16 @@ bool openFile(Decode& d, const char* path, const uint32_t startMs) {
     d.dec = new (std::nothrow) ToneDecoder();
     d.tone = true;
     if (!d.dec || !d.dec->open(nullptr)) return false;
+  } else if (strncmp(path, "radio:", 6) == 0) {
+    // 6t-8 test: a live AAC stream from the source the Wi-Fi test set (audio/RadioSource.h). No file, no length.
+    const bool mp3 = strcmp(path + 6, "mp3") == 0;
+    d.dec = mp3 ? newMp3StreamDecoder() : newAdtsStreamDecoder();
+    const bool opened = d.dec && d.dec->open(radioSource());
+    log::line("decoder open (%s stream)%s", mp3 ? "MP3" : "AAC", opened ? "" : " FAILED");
+    if (!opened) {
+      closeDecoder(d);
+      return false;
+    }
   } else {
     const Format fmt = formatFromPath(path);
     if (fmt == Format::Unknown) {
@@ -709,6 +736,7 @@ bool Engine::pump() {
       g_load.audioUs += static_cast<uint64_t>(frames) * 1000000ULL / std::max<uint32_t>(1, d.outRate);
       if (us > g_load.slowestUs) g_load.slowestUs = us;
       // c.9.3: a chunk that took over 100 ms (24 ms of sound at 48 kHz): how much of it was waiting for the card.
+      if (us > 100000) noteStrain();  // 7a-20
       if (us > 100000)
         log::line("slow decode chunk: %lu ms, of which %lu ms in SD reads and seeks (ring %lu ms)",
                   static_cast<unsigned long>(us / 1000), static_cast<unsigned long>((d.file.ioUs() - io0) / 1000),

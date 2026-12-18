@@ -146,13 +146,23 @@ struct Ctx {
 
 bool idIs(const char* id, const char* s) { return std::memcmp(id, s, 4) == 0; }
 
+bool asciiEqualNoCase(const char* a, const char* b) {
+  for (; *a && *b; a++, b++) {
+    const char x = (*a >= 'a' && *a <= 'z') ? static_cast<char>(*a - 32) : *a;
+    const char y = (*b >= 'a' && *b <= 'z') ? static_cast<char>(*b - 32) : *b;
+    if (x != y) return false;
+  }
+  return *a == *b;
+}
+
 void mapId22(char* id) {
   struct M {
     const char* a;
     const char* b;
   };
-  static const M m[] = {{"TT2", "TIT2"}, {"TP1", "TPE1"}, {"TP2", "TPE2"}, {"TAL", "TALB"}, {"TCO", "TCON"},
-                        {"TRK", "TRCK"}, {"TPA", "TPOS"}, {"TYE", "TYER"}, {"PIC", "APIC"}};
+  static const M m[] = {{"TT2", "TIT2"}, {"TP1", "TPE1"}, {"TP2", "TPE2"}, {"TAL", "TALB"},
+                        {"TCO", "TCON"}, {"TRK", "TRCK"}, {"TPA", "TPOS"}, {"TYE", "TYER"},
+                        {"PIC", "APIC"}, {"TCM", "TCOM"}, {"TXX", "TXXX"}};
   for (const M& e : m) {
     if (std::memcmp(id, e.a, 3) == 0) {
       std::memcpy(id, e.b, 4);
@@ -325,7 +335,7 @@ bool parseFrames(AudioFile& src, uint64_t pos, uint64_t end, Ctx& c, int depth) 
     if (n < 2) continue;
     char tmp[128];
     Utf8Out o(tmp, c.subTitle ? sizeof(tmp) : sizeof(tmp));
-    decodeId3Text(buf[0], buf + 1, n - 1, o);
+    const size_t used = decodeId3Text(buf[0], buf + 1, n - 1, o);
     TrackInfo& t = *c.ti;
     if (c.subTitle) {
       copyTrunc(c.subTitle, c.subTitleCap, tmp);
@@ -337,6 +347,17 @@ bool parseFrames(AudioFile& src, uint64_t pos, uint64_t end, Ctx& c, int depth) 
       copyTrunc(t.albumArtist, sizeof(t.albumArtist), tmp);
     } else if (idIs(id, "TALB")) {
       copyTrunc(t.album, sizeof(t.album), tmp);
+    } else if (idIs(id, "TCOM")) {
+      // The composer: where audiobook tools put the reader, unless a narrator tag says so.
+      if (!t.narrator[0]) copyTrunc(t.narrator, sizeof(t.narrator), tmp);
+    } else if (idIs(id, "TXXX")) {
+      // A user text: its description, then its value. NARRATOR / READER name who reads an audiobook.
+      if ((asciiEqualNoCase(tmp, "NARRATOR") || asciiEqualNoCase(tmp, "READER")) && used < n - 1) {
+        char value[128];
+        Utf8Out v(value, sizeof(value));
+        decodeId3Text(buf[0], buf + 1 + used, n - 1 - used, v);
+        if (value[0]) copyTrunc(t.narrator, sizeof(t.narrator), value);
+      }
     } else if (idIs(id, "TCON")) {
       setGenre(tmp, t.genre, sizeof(t.genre));
     } else if (idIs(id, "TRCK")) {

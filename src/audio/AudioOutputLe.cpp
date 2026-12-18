@@ -107,6 +107,11 @@ constexpr uint32_t kFlushWaitMs = 60;
 constexpr unsigned long kStatsEveryMs = 10000;
 
 std::atomic<bool> g_leFeederBusy{false};
+// 6t-7: while Wi-Fi joins beside the earbud stream it takes core 0 for about half a second (6t-6 runs: the helper
+// encoder stalled 268 ms, then with both lanes on core 1 the 60 ms FIFO still ran dry because the feeder waited).
+// For that time the encoder task on core 1 feeds the FIFO as well. One step at a time, whichever task has the gate.
+std::atomic<bool> g_feedGate{false};
+std::atomic<bool> g_feedOnCore1{false};
 uint32_t g_loggedStates = 0xFFFFFFFFu;  // bud states and lanes last written to the log (leWatch only)
 std::atomic<bool> g_runMarked{false};   // 4b: this stream's "Stream running" [MEM] line is written
 
@@ -162,9 +167,14 @@ void leFeederTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
+    if (g_feedGate.exchange(true)) {  // 6t-7: the encoder task is in a step
+      vTaskDelay(1);
+      continue;
+    }
     g_leFeederBusy = true;
     const FeedStep step = out.leFeedOnce();
     g_leFeederBusy = false;
+    g_feedGate = false;
     switch (step) {
       case FeedStep::Sent:
         break;  // straight on: more may fit (the 60 ms FIFO fills in a few steps, then it says Full)
@@ -198,6 +208,16 @@ void leEncoderTask(void*) {
       vTaskSuspend(nullptr);
     }
     if (out.route() == OutputRoute::LeAudio) {
+      if (g_feedOnCore1.load()) {  // 6t-7: Wi-Fi is joining; the FIFO is 60 ms, a step is 5 ms
+        for (int i = 0; i < 12; i++) {
+          if (g_feedGate.exchange(true)) break;  // the feeder is in a step
+          g_leFeederBusy = true;
+          const FeedStep step = out.leFeedOnce();
+          g_leFeederBusy = false;
+          g_feedGate = false;
+          if (step != FeedStep::Sent) break;
+        }
+      }
       out.leEncodeOnce();
       vTaskDelay(pdMS_TO_TICKS(2));
     } else {
@@ -221,6 +241,15 @@ uint32_t Output::leQueuedMs() { return g_leStream.queuedMs(); }
 uint32_t Output::startBytes() const { return route_.load() == OutputRoute::LeAudio ? le::kRate * 4 / 2 : 48000 / 4; }
 
 Lc3Encoder& leDefaultLc3() { return g_lc3; }
+
+// 6t-7: the earbuds' sound path off core 0 while Wi-Fi joins beside the stream (on), and back as the session has it.
+void leWifiJoinMode(const bool on) {
+  g_feedOnCore1 = on;
+  const bool split = !on && Lc3Encoder::wantsSplit(g_lc3.choice());
+  const bool ok = g_lc3.setSplit(split);
+  log::line("earbuds: Wi-Fi join mode %s: encoder %s, FIFO fed from %s", on ? "on" : "off",
+            split && ok ? "SPLIT" : "ONE", on ? "both cores" : "core 0");
+}
 
 // The earbuds' link when none was set: the null link (the encoder test, and the simulator). The Picco build's radio
 // (src/leaudio) defines its own.
@@ -654,13 +683,15 @@ void Output::lePlatformStart() {
 // inherited the waiting decoder's 4 and took core 1 from the encoder: frames of 133 and 143 ms in c.9.2.
 void Output::lePlatformEncoder() {
   constexpr size_t kKeepInternal = 24 * 1024;
-  constexpr uint32_t kStack = 8192;
+  constexpr uint32_t kStack = 10240;  // 6t-7: 8192 until now (2.7 KB left); the task also feeds while Wi-Fi joins
   const auto fits = [](const size_t total, const size_t block) {
     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= total + kKeepInternal &&
            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= block;
   };
   const size_t state = Lc3Encoder::stateBytes();
-  const bool statesIn = fits(2 * state, state);
+  // 6t-2: the states in PSRAM always (2 x 5.6 KB), leaving internal RAM for Wi-Fi beside the earbuds. The "le 10 s"
+  // line's encode times show what it costs.
+  const bool statesIn = false;
   if (!g_lc3.init(statesIn)) {
     log::line("earbuds: no memory for the LC3 encoders (%lu bytes each)", static_cast<unsigned long>(state));
     return;

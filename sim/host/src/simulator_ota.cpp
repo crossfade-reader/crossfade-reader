@@ -10,6 +10,15 @@
 
 #include "network/OtaUpdater.h"
 
+#include <cstdlib>
+
+// Settings > System shows "Check for updates" only where the card installer can work, never in the simulator;
+// CF_SIM_UPDATE_ROW=1 shows the row for pictures of the page (network/CardUpdater.h).
+bool cardupdate::possible() {
+  const char *v = std::getenv("CF_SIM_UPDATE_ROW");
+  return v && v[0] == '1';
+}
+
 bool OtaUpdater::isUpdateNewer() const { return false; }
 const std::string &OtaUpdater::getLatestVersion() const {
   static const std::string version = "dev-simulator";
@@ -45,6 +54,13 @@ OtaUpdater::installUpdate(ProgressCallback onProgress, void *ctx) {
   return INTERNAL_UPDATE_ERROR;
 }
 #endif
+
+// No update by way of the card in the simulator (no installer, no factory slot).
+OtaUpdater::OtaUpdaterError
+OtaUpdater::installFrom(const cardupdate::Source &, ProgressCallback, void *) {
+  LOG_DBG("OTA", "[SIM] an update by way of the card is not supported in the native simulator");
+  return INTERNAL_UPDATE_ERROR;
+}
 
 // The running version, as OtaUpdater.cpp reports it (6f S5 added the call without a simulator definition).
 const char *OtaUpdater::currentVersion() {

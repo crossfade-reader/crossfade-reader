@@ -146,6 +146,58 @@ TEST(PlayerBook, FinishedOnlyWhenTheLastSoundHasPlayed) {
   EXPECT_EQ(saved().finished, 1);
 }
 
+// 7a-17: a book still coming in (a download's chapter list names a chapter whose file is not on the card yet). The
+// end of what is there stops it without marking it finished, its place at the end of its last file; once the next
+// chapter has come, play goes on into it.
+void listChapters(const int count) {
+  std::string list = "CrossFade book 1\ntitle\tComing In\n";
+  const char* files[] = {"01 One.mp3", "02 Two.mp3", "03 Three.mp3"};
+  for (int i = 0; i < count; i++) list += std::string("chapter\t") + files[i] + "\t32000\tChapter\n";
+  Storage.put(std::string(kBook) + "/" + audio::kBookChapterList, std::vector<uint8_t>(list.begin(), list.end()));
+}
+
+TEST(PlayerBook, ABookStillComingInStopsAtTheEndOfWhatIsThereNotFinished) {
+  resetWorld();
+  makeBook("Coming In");
+  listChapters(3);
+  startAt(1, 29500);
+  ASSERT_TRUE(Player::get().playBook(kBook));
+  ASSERT_NE(Player::get().book(), nullptr);
+  EXPECT_EQ(Player::get().book()->chaptersOnCard(), 2);
+  for (int i = 0; i < 2000 && now().state != PlayState::Stopped; i++) run(5, true);
+  ASSERT_EQ(now().state, PlayState::Stopped);
+  EXPECT_EQ(saved().finished, 0);
+  EXPECT_EQ(saved().file, 1);
+  EXPECT_GE(saved().positionMs, 31000u);
+  // The third chapter has come: Play goes on into it from there.
+  Storage.put(std::string(kBook) + "/03 Three.mp3", longMp3(32));
+  ASSERT_TRUE(Player::get().playBook(kBook));
+  for (int i = 0; i < 600 && now().index != 2; i++) run(5, true);
+  EXPECT_EQ(now().index, 2);
+  EXPECT_EQ(now().state, PlayState::Playing);
+  Player::get().stop();
+}
+
+TEST(PlayerBook, AChapterThatComesWhileTheBookIsPausedFollowsIt) {
+  resetWorld();
+  makeBook("Paused Coming In");
+  listChapters(3);
+  startAt(1, 29000);
+  ASSERT_TRUE(Player::get().playBook(kBook));
+  run(200, true);
+  Player::get().pause();
+  // A download's next chapter, while the book waits paused.
+  Storage.put(std::string(kBook) + "/03 Three.mp3", longMp3(32));
+  Player::get().refreshBook(kBook);
+  EXPECT_EQ(Player::get().book()->chaptersOnCard(), 3);
+  Player::get().resume();
+  for (int i = 0; i < 2000 && now().index != 2; i++) run(5, true);
+  EXPECT_EQ(now().index, 2);
+  EXPECT_EQ(now().state, PlayState::Playing);
+  EXPECT_EQ(saved().finished, 0);
+  Player::get().stop();
+}
+
 TEST(PlayerBook, AfterThreeHoursOfSoundASkipStillLandsWhereAsked) {
   resetWorld();
   makeBook("Finished");

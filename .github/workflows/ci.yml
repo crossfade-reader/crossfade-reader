@@ -95,8 +95,6 @@ jobs:
         # Short board-specific names keep pull-request artifacts easy to identify.
         # The release workflow applies the published crosspoint-<version>-<device>.bin names.
         include:
-          - env: default
-            asset: firmware.bin
           - env: sticky
             asset: firmware-sticky.bin
           - env: x4pro
@@ -111,8 +109,6 @@ jobs:
             asset: firmware-eego_a4.bin
           - env: picco
             asset: firmware-picco.bin
-          - env: onepage
-            asset: firmware-onepage.bin
     steps:
       - uses: actions/checkout@v6
         with:
@@ -149,7 +145,7 @@ jobs:
       - name: Pin pioarduino core inside the platform penv
         run: |
           set -euo pipefail
-          # Envs with custom_sdkconfig (default, sticky) run a nested `pio run` from
+          # Envs with custom_sdkconfig (sticky) run a nested `pio run` from
           # ~/.platformio/penv. The platform bootstraps that penv with an open-ended
           # "pioarduino>=6.1.19", which now resolves to 6.2.0. That core wants
           # tool-scons 4.11.1 while platform 55.03.311 pins 4.8.1; the two keep

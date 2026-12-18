@@ -14,8 +14,10 @@ namespace cf::about {
 const char* crossfadeVersion();
 const char* crosspointVersion();
 // What CrossFade's own requests send as their User-Agent (weather, transit, the reading, calendars, podcasts, the
-// update check): "CrossFade/1.0.0". Requests to services that know the device as CrossPoint (OPDS catalogs, the
-// plug-in hubs, LCP, Calibre, KOReader sync) keep theirs.
+// update check, and since 7a-16 everything on the radio's network code: stations, the station directory, Podcasts'
+// Find and downloads, the Library's Find): "CrossFade/1.0.0 (+https://crossfade.cc)", the public site as the contact.
+// Requests to services that know the device as CrossPoint (OPDS catalogs, the plug-in hubs, LCP, Calibre, KOReader
+// sync) keep theirs.
 const char* userAgent();
 
 }  // namespace cf::about

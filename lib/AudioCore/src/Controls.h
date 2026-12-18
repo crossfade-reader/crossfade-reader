@@ -227,6 +227,9 @@ struct CoverGate {
   enum class Decision : uint8_t { Go, Wait, PutOff };
 
   static uint32_t gateBytes(const uint32_t ringCapacity) { return ringCapacity / 4 * 3; }
+  // The `playing` the gate takes: sound read from the card. A radio station plays from a buffer in memory that a task
+  // of its own fills from the network: card work cannot starve it, and waiting on the ring could not make it refill.
+  static bool guards(const bool playing, const bool radio) { return playing && !radio; }
   // Nothing to protect when no sound plays.
   static bool open(const bool playing, const uint32_t ringBytes, const uint32_t ringCapacity) {
     return !playing || ringBytes >= gateBytes(ringCapacity);

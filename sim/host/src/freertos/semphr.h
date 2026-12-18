@@ -20,7 +20,7 @@ inline SemaphoreHandle_t xSemaphoreCreateMutex() { return new SimMutex(); }
 
 inline void vSemaphoreDelete(SemaphoreHandle_t sem) { delete sem; }
 
-inline bool xSemaphoreTake(SemaphoreHandle_t sem, uint32_t /*ticksToWait*/) {
+inline bool xSemaphoreTake(SemaphoreHandle_t sem, uint32_t ticksToWait) {
   if (!sem)
     return true;
   // On the device this mutex is not recursive: a second take by its holder waits for ever (6h: the Library's onExit
@@ -29,7 +29,13 @@ inline bool xSemaphoreTake(SemaphoreHandle_t sem, uint32_t /*ticksToWait*/) {
     fprintf(stderr, "SIM: a mutex was taken again by the task that holds it; on the device this deadlocks\n");
     abort();
   }
-  sem->mtx.lock();
+  // No wait (RenderLock::Mode::Try): as on the device, give up at once while another task holds it, so input made
+  // during a refresh waits for the refresh the way it does there.
+  if (ticksToWait == 0) {
+    if (!sem->mtx.try_lock()) return false;
+  } else {
+    sem->mtx.lock();
+  }
   sem->holder = xTaskGetCurrentTaskHandle();
   sem->holdCount++;
   return true;

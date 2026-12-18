@@ -63,6 +63,14 @@ int labelHeight() { return kLabelPadTop + lineBox(face::label()) + kLabelPadBott
 // A one-line row: the label at the chosen size and 20 px of air, at least 50 px (the Settings pages).
 int lineRowHeight() { return std::max(50, lineBox(face::rowLabel()) + 20); }
 
+// The brand card at the top of the page: 12 px under the title, then the card (no button).
+constexpr int kBrandGap = 12;
+int brandCard(const GfxRenderer& r, const int y, const char* version, const bool measureOnly) {
+  int btnY = 0;
+  return ui::card(r, y, tr(STR_CF_PRODUCT), version, tr(STR_CF_ABOUT_NOTE), nullptr, btnY, measureOnly,
+                  /*statusBelow=*/true, /*brandMark=*/true);
+}
+
 // A row of two lines or more: label (and value) lines and 20 px of air, at least 62 px (the Settings pages' rows
 // with a line under the label).
 int stackedRowHeight(const int textHeight) { return std::max(62, textHeight + 20); }
@@ -197,10 +205,12 @@ void CfDeviceInfoActivity::onEnter() {
   page_ = 0;
   // Fixed after boot, read once here. BoardConfig::ACTIVE is what was detected at start-up (the profile, and the
   // display controller found on the bus).
-  snprintf(add(Kind::Value, "CrossFade", "Firmware"), kCap, "%s", about::crossfadeVersion());
+  // The mark and the name, CrossFade's whole version under them, and the note (what the About card carried; drawn in
+  // render()).
+  add(Kind::Brand, nullptr, nullptr, about::crossfadeVersion());
   {
     char base[32];
-    snprintf(add(Kind::Value, nullptr, "Based on"), kCap, "CrossPoint Reader %s",
+    snprintf(add(Kind::Value, "Firmware", "Based on"), kCap, "CrossPoint Reader %s",
              about::upstreamNumber(about::crosspointVersion(), base, sizeof(base)));
   }
 
@@ -324,6 +334,11 @@ void CfDeviceInfoActivity::render(RenderLock&&) {
   for (int i = 0; i < count_; ++i) {
     const Block& b = blocks_[i];
     int h = lineRowHeight();
+    if (b.kind == Kind::Brand) {
+      // No section label of its own.
+      rows[i] = PageRow{kBrandGap + brandCard(renderer, 0, b.text, true), 0, false};
+      continue;
+    }
     if (b.kind == Kind::Value &&
         textWidth(renderer, lf, b.label) + kGap + textWidth(renderer, vf, b.text) > f.width) {
       valueLines[i] = static_cast<uint8_t>(wrappedLines(renderer, vf, b.text, f.width, kValueLines));
@@ -343,13 +358,16 @@ void CfDeviceInfoActivity::render(RenderLock&&) {
   int y = top;
   for (int i = from; i < to; ++i) {
     const Block& b = blocks_[i];
-    if (i == from || b.heading) {
+    if (b.kind != Kind::Brand && (i == from || b.heading)) {
       y = ui::sectionLabel(renderer, y, kLabelPadTop, kLabelPadBottom, b.heading ? b.heading : sectionAt(blocks_, i));
     }
     const int h = rows[i].height;
     // The rule under a row is left out before a new section and at the foot of the screen (the Settings pages).
     const bool separator = i + 1 < to && !blocks_[i + 1].heading;
     switch (b.kind) {
+      case Kind::Brand:
+        brandCard(renderer, y + kBrandGap, b.text, false);
+        break;
       case Kind::Value:
         if (valueLines[i]) {
           const int labelTop = y + (h - (lineBox(lf) + 2 + valueLines[i] * lineBox(vf))) / 2;

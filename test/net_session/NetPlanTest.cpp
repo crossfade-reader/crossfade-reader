@@ -352,10 +352,10 @@ TEST(NetMemory, WifiRefusedToStartRestartsFirstOnce) {
 TEST(NetScreens, ThePagesHomeOpens) {
   for (const Screen s : {Screen::Weather, Screen::Calendar, Screen::Horoscope, Screen::Transit}) EXPECT_TRUE(pageScreen(s));
   for (const Screen s : {Screen::Home, Screen::Podcasts, Screen::AudioSettings, Screen::Player, Screen::More,
-                         Screen::Library, Screen::Settings}) {
+                         Screen::Library, Screen::Settings, Screen::Audiobooks}) {
     EXPECT_FALSE(pageScreen(s));
   }
-  EXPECT_EQ(static_cast<uint8_t>(Screen::Settings) + 1, kScreenCount);
+  EXPECT_EQ(static_cast<uint8_t>(Screen::Audiobooks) + 1, kScreenCount);  // 7a-21: Audiobooks after Settings
 }
 
 TEST(NetMemory, TheStartMadeForTheJobsNeverRestartsForMemoryAgain) {
@@ -669,4 +669,221 @@ TEST(NetReturn, AFullShowFieldStaysInside) {
   EXPECT_EQ(strlen(in.show), sizeof(in.show) - 1);
   sealIntent(in);
   EXPECT_TRUE(intentValid(in));
+}
+
+// --- 7a-20: the quiet restart after the radio's Wi-Fi --------------------------------------------------------------
+
+// Wi-Fi used and off, Home on the screen with no input for 30 s, nothing playing or downloading, the earbuds' radio
+// off: the reader restarts quietly. Anything else waits for the next idle moment (or for sleep).
+TEST(NetIdleRestart, OnlyOnAnIdleHomeAfterWifiIsOff) {
+  IdleRestart r;
+  r.wifiUsed = true;
+  r.homeShown = true;
+  r.sinceInputMs = kIdleRestartQuietMs;
+  EXPECT_TRUE(idleRestartDue(r));
+  IdleRestart x = r;
+  x.wifiUsed = false;  // never used since the start-up: the heap is as it was
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.wifiOn = true;  // a download, Find or a station's Wi-Fi not yet off (it turns itself off after 20 s)
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.homeShown = false;  // an app, the reader, a keyboard, a page being drawn
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.sinceInputMs = kIdleRestartQuietMs - 1;  // the user is about
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.audio = true;  // playing, a station wanted or paused on its stream
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.downloads = true;  // running, queued, or waiting for the audio (that wait ends with the start-up)
+  EXPECT_FALSE(idleRestartDue(x));
+  x = r;
+  x.earbudRadio = true;  // connected earbuds would be dropped
+  EXPECT_FALSE(idleRestartDue(x));
+}
+
+// --- 7a-21: the restart when the last download finishes, and for a play refused for memory ----------------------------
+
+// The owner's test of 7a-20: a book came in inside Audiobooks, Bluetooth off, nothing playing; play 12 s later was
+// refused. Now the queue's end makes the restart at the next still moment on a screen a record comes back to.
+TEST(NetFinishRestart, AtTheNextStillMomentOnAKnownScreen) {
+  FinishRestart f;
+  f.pending = true;
+  f.screenKnown = true;
+  f.sinceInputMs = kStillMs;
+  EXPECT_TRUE(finishRestartDue(f));
+  FinishRestart x = f;
+  x.sinceInputMs = kStillMs - 1;  // touched in the last 3 s: deferred, never cutting a gesture
+  EXPECT_FALSE(finishRestartDue(x));
+  x = f;
+  x.audio = true;  // something plays: no restart then
+  EXPECT_FALSE(finishRestartDue(x));
+  x = f;
+  x.downloads = true;  // another queued meanwhile
+  EXPECT_FALSE(finishRestartDue(x));
+  x = f;
+  x.screenKnown = false;  // a keyboard, Find, the reader: waits until a screen a record comes back to
+  EXPECT_FALSE(finishRestartDue(x));
+  x = f;
+  x.pending = false;
+  EXPECT_FALSE(finishRestartDue(x));
+  x = f;
+  x.gapOk = false;
+  EXPECT_FALSE(finishRestartDue(x));
+}
+
+// No two quiet restarts within kRestartGapMs: a start-up a quiet restart made waits that long before making another.
+TEST(NetRestartGuards, TwoRestartsWithinTheGapAreImpossible) {
+  EXPECT_TRUE(restartGapOk(false, 0));  // a cold start, a wake from sleep
+  EXPECT_FALSE(restartGapOk(true, 0));
+  EXPECT_FALSE(restartGapOk(true, kRestartGapMs - 1));
+  EXPECT_TRUE(restartGapOk(true, kRestartGapMs));
+  IdleRestart r;
+  r.wifiUsed = true;
+  r.homeShown = true;
+  r.sinceInputMs = kIdleRestartQuietMs;
+  r.gapOk = restartGapOk(true, 1000);
+  EXPECT_FALSE(idleRestartDue(r));
+}
+
+// A play refused for memory after the one retry restarts and plays on; refused again in the start-up that restart
+// made, the refusal shows (no loop); never inside the gap; never without an item to carry (a station).
+TEST(NetRestartGuards, APlayRestartsOnceThenTheRefusalShows) {
+  EXPECT_TRUE(playRestartDue(true, true, false, true, true));
+  EXPECT_FALSE(playRestartDue(true, true, /*startUpForPlay=*/true, true, true));
+  EXPECT_FALSE(playRestartDue(true, true, false, /*gapOk=*/restartGapOk(true, 5000), true));
+  EXPECT_FALSE(playRestartDue(true, true, false, true, /*canCarry=*/false));
+  EXPECT_FALSE(playRestartDue(/*memory=*/false, true, false, true, true));  // no earbuds, any other failure
+  EXPECT_FALSE(playRestartDue(true, /*retried=*/false, false, true, true));  // the free-and-retry comes first
+}
+
+// 7a-23 (items 1 and 3): the widgets beside audio go on the radio's Wi-Fi (nothing paused, no restart) when the build
+// has it and anything of the audio is up; else the hand-over as before. Never on the start-up a restart-first made.
+TEST(NetWidgetsBesideAudio, OnTheRadiosWifiWhenAudioIsUp) {
+  // 7a-22: earbuds streaming a station over the radio's Wi-Fi.
+  EXPECT_TRUE(widgetsBesideAudio(true, false, /*earbudLink=*/true, /*playing=*/true, /*station=*/true));
+  EXPECT_TRUE(widgetsBesideAudio(true, false, true, false, false));   // earbuds connected, nothing playing
+  EXPECT_TRUE(widgetsBesideAudio(true, false, false, true, false));   // playing (wired)
+  EXPECT_TRUE(widgetsBesideAudio(true, false, false, false, true));   // a station wanted (paused)
+  EXPECT_FALSE(widgetsBesideAudio(true, false, false, false, false)); // nothing of the audio: the hand-over
+  EXPECT_FALSE(widgetsBesideAudio(/*radioNet=*/false, false, true, true, true));  // a release build
+  EXPECT_FALSE(widgetsBesideAudio(true, /*fresh=*/true, true, true, true));
+}
+
+// 7b2: a page's Update fetches its own part only (rc1 at 637.9-809.4 s: Transit's Update fetched the weather, the air
+// and four calendars too, 49-63 s each); Home and anything automatic fetch all that is due.
+TEST(NetWidgetParts, EachPageAsksForItsOwnPartOnly) {
+  for (const uint8_t part : {kPartWeather, kPartStops, kPartReading, kPartCalendars}) {
+    Pending p;
+    p.add(kJobWidgets, Trigger::User, part);
+    EXPECT_EQ(p.all(), kJobWidgets);
+    EXPECT_EQ(p.parts(), part);
+  }
+}
+
+TEST(NetWidgetParts, HomeAndAutomaticAskForAll) {
+  Pending home;
+  home.add(kJobWidgets, Trigger::User);  // Home's taps: the default
+  EXPECT_EQ(home.parts(), kPartsAll);
+  Pending automatic;
+  automatic.add(kJobWidgets, Trigger::Auto, 0);  // nothing said: all
+  EXPECT_EQ(automatic.parts(), kPartsAll);
+}
+
+TEST(NetWidgetParts, WhatWaitsTogetherIsFetchedTogether) {
+  Pending p;
+  p.add(kJobWidgets, Trigger::User, kPartStops);
+  p.add(kJobWidgets, Trigger::User, kPartWeather);
+  EXPECT_EQ(p.parts(), kPartStops | kPartWeather);
+  p.add(kJobWidgets, Trigger::Auto);  // the automatic refresh waiting too: everything
+  EXPECT_EQ(p.parts(), kPartsAll);
+}
+
+TEST(NetWidgetParts, OtherJobsDoNotAddParts) {
+  Pending p;
+  p.add(kJobFeeds | kJobDownloads, Trigger::User, kPartStops);
+  EXPECT_EQ(p.parts(), 0);  // no widgets' job waits
+  p.add(kJobWidgets, Trigger::User, kPartStops);
+  p.add(kJobDownloads, Trigger::Auto);
+  EXPECT_EQ(p.parts(), kPartStops);
+}
+
+TEST(NetWidgetParts, ClearedWithTheirJob) {
+  Pending p;
+  p.add(kJobWidgets, Trigger::User, kPartReading);
+  p.clear(kJobFeeds);
+  EXPECT_EQ(p.parts(), kPartReading);
+  p.clear(kJobWidgets);
+  EXPECT_EQ(p.parts(), 0);
+  p.add(kJobWidgets, Trigger::User, kPartCalendars);  // the next session's own
+  EXPECT_EQ(p.parts(), kPartCalendars);
+  p.add(kJobWidgets, Trigger::User, 0xF0);  // no part known: all
+  EXPECT_EQ(p.parts(), kPartsAll);
+}
+
+// The restart that comes first keeps the page's part: after it, the page's own update runs that part only.
+TEST(NetWidgetParts, ThePartRidesAlongWhenTheRestartComesFirst) {
+  Intent in;
+  clearIntent(in);
+  in.phase = static_cast<uint8_t>(Phase::RunJobs);
+  in.jobs = kJobWidgets;
+  in.widgetParts = kPartStops;
+  in.screen = static_cast<uint8_t>(Screen::Transit);
+  in.hops = 1;
+  sealIntent(in);
+  Intent got;
+  ASSERT_TRUE(takeIntent(in, got));
+  Pending p;
+  p.add(got.jobs, Trigger::User, got.widgetParts);
+  EXPECT_EQ(p.parts(), kPartStops);
+  // A record from before 7b2 has 0 there: all, as it was.
+  clearIntent(in);
+  in.phase = static_cast<uint8_t>(Phase::RunJobs);
+  in.jobs = kJobWidgets;
+  in.hops = 1;
+  sealIntent(in);
+  ASSERT_TRUE(takeIntent(in, got));
+  Pending q;
+  q.add(got.jobs, Trigger::User, got.widgetParts);
+  EXPECT_EQ(q.parts(), kPartsAll);
+  // Bits that are no part are refused.
+  clearIntent(in);
+  in.phase = static_cast<uint8_t>(Phase::RunJobs);
+  in.jobs = kJobWidgets;
+  in.widgetParts = 0x30;
+  in.hops = 1;
+  sealIntent(in);
+  EXPECT_FALSE(intentValid(in));
+}
+
+// 7b2: Back or Home while a page's update ran: the restart after it comes back where the person went.
+TEST(NetLeave, BackFromAPageGoesWhereItsBackGoes) {
+  uint8_t screen = static_cast<uint8_t>(Screen::Transit);
+  uint8_t arg = 0;  // opened from Home
+  leaveReturn(Leave::Back, screen, arg);
+  EXPECT_EQ(screen, static_cast<uint8_t>(Screen::Home));
+  screen = static_cast<uint8_t>(Screen::Weather);
+  arg = kPageArgFromApps;  // opened from the Apps list
+  leaveReturn(Leave::Back, screen, arg);
+  EXPECT_EQ(screen, static_cast<uint8_t>(Screen::More));
+  EXPECT_EQ(arg, 0);
+}
+
+TEST(NetLeave, HomeGoesHomeAndNothingElseMoves) {
+  uint8_t screen = static_cast<uint8_t>(Screen::Calendar);
+  uint8_t arg = kPageArgFromApps;
+  leaveReturn(Leave::Home, screen, arg);
+  EXPECT_EQ(screen, static_cast<uint8_t>(Screen::Home));
+  EXPECT_EQ(arg, 0);
+  screen = static_cast<uint8_t>(Screen::Podcasts);  // not a page: Back keeps where it was going
+  arg = 3;
+  leaveReturn(Leave::Back, screen, arg);
+  EXPECT_EQ(screen, static_cast<uint8_t>(Screen::Podcasts));
+  EXPECT_EQ(arg, 3);
+  screen = static_cast<uint8_t>(Screen::Horoscope);
+  arg = 0;
+  leaveReturn(Leave::None, screen, arg);
+  EXPECT_EQ(screen, static_cast<uint8_t>(Screen::Horoscope));
 }

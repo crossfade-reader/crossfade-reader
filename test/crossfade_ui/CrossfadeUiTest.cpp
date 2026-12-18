@@ -1,5 +1,6 @@
-// Host tests for the CrossFade UI shell's pure logic: the Home carousel's order (RecentMerge), the recent ledger
-// (RecentLedger), the settings pages' screens (CfPaginate) and the Settings > Audio card wording (CfAudioStatus).
+// Host tests for the CrossFade UI shell's pure logic: the Home carousel's order and what Home lists (RecentMerge),
+// the recent ledger (RecentLedger), the settings pages' screens (CfPaginate) and the Settings > Audio card wording
+// (CfAudioStatus).
 // Built and run by test/crossfade_ui/run_host_tests.sh.
 
 #include <gtest/gtest.h>
@@ -97,6 +98,164 @@ TEST(RecentMerge, EmptyLists) {
   EXPECT_EQ(recent::merge(nullptr, 0, nullptr, 0, false, out, 2), 0);
 }
 
+// --- what Home lists (7a): ten places, one of each audio kind, books for the rest ---------------------------------
+
+namespace {
+
+// n books "/b1.epub".."/bn.epub", the first used last (stamps n+100 .. 101): newest first, as CrossPoint keeps them.
+int someBooks(recent::Item* out, const int n) {
+  for (int i = 0; i < n; ++i) {
+    char key[32];
+    snprintf(key, sizeof(key), "/b%d.epub", i + 1);
+    out[i] = item(recent::Kind::Book, key, static_cast<uint32_t>(100 + n - i));
+  }
+  return n;
+}
+
+int countKind(const recent::Item* items, const int n, const recent::Place place) {
+  int c = 0;
+  for (int i = 0; i < n; ++i) c += recent::placeOf(items[i]) == place ? 1 : 0;
+  return c;
+}
+
+}  // namespace
+
+TEST(RecentHome, PlacesFromKindAndKey) {
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Album, "Horses\x1fPatti Smith", 1)), recent::Place::Album);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Album, recent::kShuffleKey, 1)), recent::Place::Shuffle);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Album, "\x02radio:abc-123", 1)), recent::Place::Station);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Album, recent::kRadioBrowseKey, 1)), recent::Place::BrowsedStation);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Audiobook, "/Audiobooks/Dune", 1)), recent::Place::Audiobook);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Episode, "/Podcasts/x/1.mp3", 1)), recent::Place::Podcast);
+  EXPECT_EQ(recent::placeOf(item(recent::Kind::Book, "/a.epub", 1)), recent::Place::None);
+  EXPECT_TRUE(recent::isStation(item(recent::Kind::Album, "\x02radio:abc-123", 1)));
+  EXPECT_TRUE(recent::isStation(item(recent::Kind::Album, recent::kRadioBrowseKey, 1)));
+  EXPECT_FALSE(recent::isStation(item(recent::Kind::Album, "Horses\x1fPatti Smith", 1)));
+  EXPECT_FALSE(recent::isStation(item(recent::Kind::Album, recent::kShuffleKey, 1)));
+}
+
+TEST(RecentHome, OneOfEachAudioKindTheLatestUsed) {
+  // The music provider's list (albums and stations, latest first), then audiobooks and podcasts.
+  const recent::Item audio[] = {
+      item(recent::Kind::Album, "\x02radio:s2", 60),          item(recent::Kind::Album, "A2\x1fx", 55),
+      item(recent::Kind::Album, recent::kShuffleKey, 50),     item(recent::Kind::Album, "\x02radio:s1", 45),
+      item(recent::Kind::Album, recent::kRadioBrowseKey, 40), item(recent::Kind::Album, "A1\x1fx", 35),
+      item(recent::Kind::Audiobook, "/ab1", 30),               item(recent::Kind::Audiobook, "/ab2", 32),
+      item(recent::Kind::Episode, "/p1", 20),                  item(recent::Kind::Episode, "/p2", 10)};
+  recent::Item out[recent::kAudioPlaces];
+  const int n = recent::pickAudio(audio, 10, out, recent::kAudioPlaces);
+  // List order kept; per kind the largest stamp (ab2 was used after ab1 though listed second).
+  EXPECT_EQ(keys(out, n), std::string("\x02radio:s2,A2\x1fx,") + recent::kShuffleKey + "," + recent::kRadioBrowseKey +
+                              ",/ab2,/p1");
+}
+
+TEST(RecentHome, UnstampedKindTakesTheFirstInItsList) {
+  const recent::Item audio[] = {item(recent::Kind::Album, "A2\x1fx", 0), item(recent::Kind::Album, "A1\x1fx", 0),
+                                item(recent::Kind::Episode, "/p1", 0), item(recent::Kind::Episode, "/p2", 0)};
+  recent::Item out[recent::kAudioPlaces];
+  const int n = recent::pickAudio(audio, 4, out, recent::kAudioPlaces);
+  EXPECT_EQ(keys(out, n), "A2\x1fx,/p1");
+}
+
+TEST(RecentHome, CapsPerKindAndTenInAll) {
+  recent::Item books[10];
+  const int nb = someBooks(books, 10);
+  // Much played: four albums, Shuffle Songs, three chosen stations, the browsed one, three audiobooks, three shows.
+  const recent::Item audio[] = {
+      item(recent::Kind::Album, "A4\x1fx", 90),           item(recent::Kind::Album, "A3\x1fx", 89),
+      item(recent::Kind::Album, recent::kShuffleKey, 88), item(recent::Kind::Album, "A2\x1fx", 87),
+      item(recent::Kind::Album, "\x02radio:s3", 86),       item(recent::Kind::Album, "\x02radio:s2", 85),
+      item(recent::Kind::Album, recent::kRadioBrowseKey, 84), item(recent::Kind::Album, "\x02radio:s1", 83),
+      item(recent::Kind::Album, "A1\x1fx", 82),           item(recent::Kind::Audiobook, "/ab3", 81),
+      item(recent::Kind::Audiobook, "/ab2", 80),           item(recent::Kind::Audiobook, "/ab1", 79),
+      item(recent::Kind::Episode, "/p3", 78),              item(recent::Kind::Episode, "/p2", 77),
+      item(recent::Kind::Episode, "/p1", 76)};
+  recent::Item out[recent::kHomePlaces];
+  const int n = recent::homeList(books, nb, audio, 15, false, out, recent::kHomePlaces);
+  EXPECT_EQ(n, 10);
+  EXPECT_EQ(countKind(out, n, recent::Place::Album), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::Shuffle), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::Station), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::BrowsedStation), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::Audiobook), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::Podcast), 1);
+  EXPECT_EQ(countKind(out, n, recent::Place::None), 4);
+  // The four latest books (read after anything was played) and the latest of each audio kind, in the order used.
+  EXPECT_EQ(keys(out, n), std::string("/b1.epub,/b2.epub,/b3.epub,/b4.epub,A4\x1fx,") + recent::kShuffleKey +
+                              ",\x02radio:s3," + recent::kRadioBrowseKey + ",/ab3,/p3");
+}
+
+TEST(RecentHome, BooksFillTheAudioPlacesNotInUse) {
+  recent::Item books[10];
+  const int nb = someBooks(books, 10);
+  // Only an album and an audiobook played: eight places for books.
+  const recent::Item audio[] = {item(recent::Kind::Album, "A1\x1fx", 300), item(recent::Kind::Audiobook, "/ab1", 50)};
+  recent::Item out[recent::kHomePlaces];
+  const int n = recent::homeList(books, nb, audio, 2, false, out, recent::kHomePlaces);
+  EXPECT_EQ(n, 10);
+  EXPECT_EQ(countKind(out, n, recent::Place::None), 8);
+  EXPECT_EQ(keys(out, n), "A1\x1fx,/b1.epub,/b2.epub,/b3.epub,/b4.epub,/b5.epub,/b6.epub,/b7.epub,/b8.epub,/ab1");
+  // Nothing played: ten books.
+  EXPECT_EQ(recent::homeList(books, nb, nullptr, 0, false, out, recent::kHomePlaces), 10);
+  EXPECT_EQ(countKind(out, 10, recent::Place::None), 10);
+  // Few books: all of them, and the audio.
+  EXPECT_EQ(recent::homeList(books, 2, audio, 2, false, out, recent::kHomePlaces), 4);
+}
+
+TEST(RecentHome, AudioNeverSqueezedOutByNewerBooks) {
+  // Ten books all read after anything was played (stamps 101..110 against audio's 1..6): merge() alone, cut at ten,
+  // would show books only.
+  recent::Item books[10];
+  const int nb = someBooks(books, 10);
+  const recent::Item audio[] = {
+      item(recent::Kind::Album, "A1\x1fx", 6),           item(recent::Kind::Album, recent::kShuffleKey, 5),
+      item(recent::Kind::Album, "\x02radio:s1", 4),       item(recent::Kind::Album, recent::kRadioBrowseKey, 3),
+      item(recent::Kind::Audiobook, "/ab1", 2),           item(recent::Kind::Episode, "/p1", 1)};
+  recent::Item out[recent::kHomePlaces];
+  const int n = recent::homeList(books, nb, audio, 6, false, out, recent::kHomePlaces);
+  EXPECT_EQ(n, 10);
+  EXPECT_EQ(keys(out, n), std::string("/b1.epub,/b2.epub,/b3.epub,/b4.epub,A1\x1fx,") + recent::kShuffleKey +
+                              ",\x02radio:s1," + recent::kRadioBrowseKey + ",/ab1,/p1");
+  // The same with no stamps at all (a card from before the ledger): books first, the audio still in.
+  recent::Item plainBooks[10];
+  recent::Item plainAudio[6];
+  for (int i = 0; i < 10; ++i) {
+    plainBooks[i] = books[i];
+    plainBooks[i].stamp = 0;
+  }
+  for (int i = 0; i < 6; ++i) {
+    plainAudio[i] = audio[i];
+    plainAudio[i].stamp = 0;
+  }
+  EXPECT_EQ(recent::homeList(plainBooks, 10, plainAudio, 6, false, out, recent::kHomePlaces), 10);
+  EXPECT_EQ(countKind(out, 10, recent::Place::None), 4);
+}
+
+TEST(RecentHome, BooksOnlyShowsTenBooks) {
+  recent::Item books[12];
+  const int nb = someBooks(books, 12);
+  const recent::Item audio[] = {item(recent::Kind::Album, "A1\x1fx", 900), item(recent::Kind::Episode, "/p1", 800)};
+  recent::Item out[recent::kHomePlaces];
+  const int n = recent::homeList(books, nb, audio, 2, true, out, recent::kHomePlaces);
+  EXPECT_EQ(n, 10);
+  EXPECT_EQ(countKind(out, n, recent::Place::None), 10);
+  EXPECT_EQ(keys(out, n), "/b1.epub,/b2.epub,/b3.epub,/b4.epub,/b5.epub,/b6.epub,/b7.epub,/b8.epub,/b9.epub,/b10.epub");
+}
+
+TEST(RecentHome, PickingOneProviderAtATimeKeepsTheSameItems) {
+  // Home picks from each provider's list as it comes, then homeList picks again from those: nothing changes.
+  const recent::Item music[] = {item(recent::Kind::Album, "A2\x1fx", 9), item(recent::Kind::Album, "A1\x1fx", 8),
+                                item(recent::Kind::Album, "\x02radio:s1", 7)};
+  const recent::Item listen[] = {item(recent::Kind::Audiobook, "/ab1", 3), item(recent::Kind::Audiobook, "/ab2", 2)};
+  recent::Item picked[recent::kAudioPlaces];
+  int na = recent::pickAudio(music, 3, picked, recent::kAudioPlaces);
+  na += recent::pickAudio(listen, 2, picked + na, recent::kAudioPlaces - na);
+  EXPECT_EQ(keys(picked, na), "A2\x1fx,\x02radio:s1,/ab1");
+  recent::Item out[recent::kHomePlaces];
+  const int n = recent::homeList(nullptr, 0, picked, na, false, out, recent::kHomePlaces);
+  EXPECT_EQ(keys(out, n), "A2\x1fx,\x02radio:s1,/ab1");
+}
+
 // --- ledger -----------------------------------------------------------------------------------------------------
 
 TEST(RecentLedger, TouchOrdersUse) {
@@ -171,6 +330,9 @@ TEST(Paginate, SplitsAndRepeatsTheLabel) {
   ASSERT_EQ(screens, 2);
   // Screen 1: 217 + 36 + 6*50 = 553; + 36 + 3*50 = 739 (fits 742); the next section's label + row does not.
   EXPECT_EQ(starts[1], 9);
+  // Even: Text alone (to 553), Page and More on the next (121 + 36 + 150 + 36 + 250 = 593), not 739 and 407.
+  ASSERT_EQ(settings::paginate(rows, 14, 217, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 6);
 }
 
 TEST(Paginate, ContinuedSectionCountsItsLabelAgain) {
@@ -217,6 +379,8 @@ TEST(Paginate, KeepTwoMovesASectionsLoneFirstRow) {
   EXPECT_EQ(starts[1], 10);  // keep 1: the section's first row stays alone at the foot
   ASSERT_EQ(settings::paginate(rows, 13, 121, 121, 792, 742, starts, 4, 2), 2);
   EXPECT_EQ(starts[1], 9);  // keep 2: the whole section goes to the next screen
+  ASSERT_EQ(settings::paginate(rows, 13, 121, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 9);  // even, keep 1: between the sections (607 and 357, not 693 and 307)
 }
 
 TEST(Paginate, KeepTwoCarriesAnotherRowWithALoneLastRow) {
@@ -239,6 +403,59 @@ TEST(Paginate, KeepTwoMovesAShortSectionWhole) {
   EXPECT_EQ(starts[1], 10);
   ASSERT_EQ(settings::paginate(rows, 13, 121, 121, 792, 742, starts, 4, 2), 2);
   EXPECT_EQ(starts[1], 8);
+  ASSERT_EQ(settings::paginate(rows, 13, 121, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 8);  // even, keep 1: the break between the sections too
+}
+
+// Settings > System before 7b2 at 480x800: Device (4 rows), Clock (3), About (the 190 px card). Filling gave Device and
+// Clock, then the card alone (577 and 347); even gives Device, then Clock and About (373 and 551).
+TEST(Paginate, EvenScreensInsteadOfAStub) {
+  const settings::PageRow rows[] = {row(54, true), row(54, false), row(54, false), row(54, false),
+                                    row(54, true), row(60, false), row(54, false), row(190, true)};
+  int starts[4];
+  ASSERT_EQ(settings::paginate(rows, 8, 121, 121, 792, 742, starts, 4), 2);
+  EXPECT_EQ(starts[1], 7);  // filling
+  ASSERT_EQ(settings::paginate(rows, 8, 121, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 4);
+}
+
+// Never more screens than filling them takes: three sections that fill two screens stay on two, however uneven.
+TEST(Paginate, NeverMoreScreensThanFilling) {
+  settings::PageRow rows[15];
+  for (int i = 0; i < 15; ++i) rows[i] = row(50, i == 0 || i == 11 || i == 13);
+  int starts[4];
+  // Filling: 11 rows (to 707), then 4 (to 393). Any section break before 11 would need a third screen.
+  ASSERT_EQ(settings::paginate(rows, 15, 121, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 11);
+}
+
+// A section longer than a screen keeps the break filling gives it (with keep's rule), and the screens after it are
+// still even.
+TEST(Paginate, ALongSectionKeepsItsBreak) {
+  settings::PageRow rows[16];
+  for (int i = 0; i < 16; ++i) rows[i] = row(50, i == 0 || i == 14);
+  int starts[4];
+  // One section of 14 rows (11 fit), then one of 2: filling breaks inside the first at 11.
+  ASSERT_EQ(settings::paginate(rows, 16, 121, 121, 792, 742, starts, 4, 1, true), 2);
+  EXPECT_EQ(starts[1], 11);
+  ASSERT_EQ(settings::paginate(rows, 16, 121, 121, 792, 742, starts, 4, 2, true), 2);
+  EXPECT_EQ(starts[1], 11);  // three of the section go on, so keep 2 leaves it
+}
+
+// Three screens: a break no section break can replace stays, and the later ones move to section breaks.
+TEST(Paginate, ThreeEvenScreens) {
+  // Sections of 6, 6, 6, 4 rows: filling takes rows 0-9 (to 693), 10-19 (to 729) and 20-21, the last section split.
+  settings::PageRow rows[22];
+  for (int i = 0; i < 22; ++i) rows[i] = row(50, i == 0 || i == 6 || i == 12 || i == 18);
+  int starts[4];
+  ASSERT_EQ(settings::paginate(rows, 22, 121, 121, 792, 742, starts, 4), 3);
+  EXPECT_EQ(starts[2], 20);  // filling splits the last section
+  ASSERT_EQ(settings::paginate(rows, 22, 121, 121, 792, 742, starts, 4, 1, true), 3);
+  // Nothing with three screens ends the first one higher than 693 (the first two sections alone need a third
+  // screen after them), so its break stays; the second screen ends at the last section's start (593) and the last
+  // section is whole on the third (357).
+  EXPECT_EQ(starts[1], 10);
+  EXPECT_EQ(starts[2], 18);
 }
 
 TEST(Paginate, KeepTwoLeavesABreakBetweenSections) {
@@ -888,6 +1105,32 @@ TEST(WeatherPages, HourRowsMergeTheNextSixAndTheThreeHourSteps) {
   EXPECT_EQ(hourRows(w, rows, 2), 2);
   w.hourCount = 0;
   EXPECT_EQ(hourRows(w, rows, kHourRows), 0);
+}
+
+// 7b3 (owner): ten rows where ten whole rows fit, else seven, else as many whole rows as fit; never a cut row.
+TEST(WeatherPages, TenDaysOrSeven) {
+  int h[10];
+  for (int& x : h) x = 48;
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 480), 10);  // exactly ten
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 479), 7);   // one px short of ten: seven, not nine
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 336), 7);
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 335), 6);   // not even seven: the whole rows that fit
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 47), 0);
+  // A row whose words wrap is taller: Today on two lines.
+  h[0] = 60;
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 491), 7);
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 10, 492), 10);
+  // An older saved forecast with five days: Today and five.
+  EXPECT_EQ(home::wxpages::dayRowsShown(h, 6, 1000), 6);
+  EXPECT_EQ(home::wxpages::dayRowsShown(nullptr, 6, 1000), 0);
+}
+
+// 7b3: the hourly words in the width the row really has: whole, else the day alone, else cut.
+TEST(WeatherPages, WordsWholeOrTheirPart) {
+  EXPECT_EQ(home::wxpages::wordsChoice(120, 30, 120), 0);
+  EXPECT_EQ(home::wxpages::wordsChoice(121, 30, 120), 1);
+  EXPECT_EQ(home::wxpages::wordsChoice(121, 0, 120), 2);    // nothing to fall back to
+  EXPECT_EQ(home::wxpages::wordsChoice(200, 130, 120), 2);  // not even the part fits
 }
 
 TEST(WeatherPages, UvBands) {
@@ -1806,6 +2049,20 @@ TEST(AboutText, UpstreamNumberDropsTheDevelopmentSuffix) {
   EXPECT_STREQ(about::upstreamNumber(nullptr, out, sizeof(out)), "");
   char small[4];
   EXPECT_STREQ(about::upstreamNumber("2.0.0-dev-x-y", small, sizeof(small)), "2.0");
+}
+
+// Settings > System's "Device info" row: the number and its first pre-release word, never a branch or commit.
+TEST(AboutText, ShortVersionForTheSettingsRow) {
+  char out[32];
+  EXPECT_STREQ(about::shortVersion("1.0.1", out, sizeof(out)), "1.0.1");
+  EXPECT_STREQ(about::shortVersion("1.0.0-dev-main-0123abcd", out, sizeof(out)), "1.0.0-dev");
+  EXPECT_STREQ(about::shortVersion("1.0.1-rc+abc1234", out, sizeof(out)), "1.0.1-rc");
+  EXPECT_STREQ(about::shortVersion("1.0.1-rc", out, sizeof(out)), "1.0.1-rc");
+  EXPECT_STREQ(about::shortVersion("1.0.1+abc1234", out, sizeof(out)), "1.0.1");
+  EXPECT_STREQ(about::shortVersion("dev-picco-sim", out, sizeof(out)), "dev-picco-sim");
+  EXPECT_STREQ(about::shortVersion(nullptr, out, sizeof(out)), "");
+  char small[4];
+  EXPECT_STREQ(about::shortVersion("1.0.0-dev-x-y", small, sizeof(small)), "1.0");
 }
 
 // Device info's "Earbuds" row: the remembered devices by name while they fit, else how many.

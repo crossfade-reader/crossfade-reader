@@ -35,17 +35,28 @@
 #define CROSSFADE_AUDIO_LE 0
 #endif
 
-// Test-only tools, for development builds only: 1 in the development envs (platformio.ini picco, x4pro,
-// picco-sim), 0 in the release envs (picco-gh_release, picco-gh_release_rc), and 0 when unset. It gates:
+// CF_DEV_TOOLS: the radio's feature set as it was built and tested in the development envs (1.0.1: the owner's
+// decision, "we're releasing the radio feature", so the release envs of the audio readers build it too): the
+// internet radio and its network code (radio/RadioTypes.h CF_RADIO: Find, background and fast downloads, page updates
+// beside audio, Podcasts' update), and Wi-Fi beside the earbud link with its sharing tables (src/leaudio). 0 when
+// unset (x4c, the readers without audio).
+#ifndef CF_DEV_TOOLS
+#define CF_DEV_TOOLS 0
+#endif
+
+// CF_TEST_TOOLS: what a user must not see or reach, outside src/leaudio: 1 with CF_DEV_TOOLS unless set (the
+// development envs), 0 in the release envs. It gates:
 //   - Audio Check (src/apps/audiocheck): its entry in the app registry and its row in Settings > Audio (both the
 //     CrossFade page and the older list page);
 //   - Test sound in Settings > Audio (both pages; 6q, owner: not in the production build);
-//   - the USB serial test commands CMD:GREY, CMD:FADE and CMD:WIPE (main.cpp);
-//   - the earbud link's USB serial console, "LEA <command>" (main.cpp, src/leaudio).
+//   - the USB serial test commands (main.cpp): CMD:GREY, CMD:FADE, CMD:WIPE, CMD:MEMMAP, CMD:EPDWIN, CMD:KBD,
+//     CMD:UPDATE, CMD:TXPWR, CMD:WIFITEST, CMD:RADIO and the earbud link's console "LEA <command>";
+//   - the memory census prints (util/MemCensus.h), the 6t Wi-Fi test (network/WifiEarbudTest.cpp,
+//     net::joinForTest()).
 // The code stays in the tree either way. Not gated: the audio log on the SD card, the earbud link's own log
 // lines and CrossPoint's own CMD:SCREENSHOT.
-#ifndef CF_DEV_TOOLS
-#define CF_DEV_TOOLS 0
+#ifndef CF_TEST_TOOLS
+#define CF_TEST_TOOLS CF_DEV_TOOLS
 #endif
 
 #if CROSSFADE_AUDIO && !CROSSFADE_AUDIO_WIRED && !CROSSFADE_AUDIO_LE

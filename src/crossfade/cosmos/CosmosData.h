@@ -41,12 +41,14 @@ namespace cf::cosmos {
 
 enum class Kind : uint8_t { Weather, Sun, Air, Moon, Sky, Arrivals, Reading, Count };
 
-// refresh() asks for these (OR them). Sun and UV come with the weather; Moon and Sky need no network.
+// refresh() asks for these (OR them). Sun and UV come with the weather; Moon and Sky need no network. The same bits as
+// network/NetPlan.h's kPart* (7b2): a page's Update asks for its own part only, Home for all.
 enum : uint8_t {
-  kFetchWeather = 1 << 0,   // place (when the location changed), forecast (Weather, Sun, UV), air quality (Air)
-  kFetchArrivals = 1 << 1,  // both stops
-  kFetchReading = 1 << 2,   // the personal reading, at most once a local day (and 3 tries)
-  kFetchAll = kFetchWeather | kFetchArrivals | kFetchReading,
+  kFetchWeather = 1 << 0,    // place (when the location changed), forecast (Weather, Sun, UV), air quality (Air)
+  kFetchArrivals = 1 << 1,   // both stops
+  kFetchReading = 1 << 2,    // the personal reading, at most once a local day (and 3 tries)
+  kFetchCalendars = 1 << 3,  // 7b2: the calendars (crossfade/calendar, on the same session)
+  kFetchAll = kFetchWeather | kFetchArrivals | kFetchReading | kFetchCalendars,
 };
 
 // --- Weather (Open-Meteo, no key) ---------------------------------------------------------------------------
@@ -71,7 +73,7 @@ enum class Condition : uint8_t {
 
 struct Weather {
   static constexpr int kHours = 6;  // 3, 6, ... 18 hours after the fetch's hour
-  static constexpr int kDays = 5;   // tomorrow and the four days after
+  static constexpr int kDays = 9;   // tomorrow and the eight days after (7b3: the 10-day page)
   static constexpr int kNext = 6;   // the next six hours, one by one
 
   struct Hour {
@@ -349,14 +351,19 @@ bool refreshDue();
 // in use, and with WifiBusy while another screen has Wi-Fi; uses an existing connection when one is up (and leaves
 // it up), else joins a saved network and switches Wi-Fi off after. What was fetched replaces the old data (and its
 // fetch time); a part that failed keeps its old data. The result is also kept for lastResult().
+// what (7b2): a page's Update asks for its own part only (Weather: kFetchWeather; Transit: kFetchArrivals; Horoscope:
+// kFetchReading; Calendar: kFetchCalendars), and its result is that part's; Home asks for kFetchAll (each part when it
+// is due). Back or Home while it runs ends it at its next look (what came is kept): net::takeLeave() says so after.
+// A tap made while it ran is dropped (net::quietInputAfter()).
 RefreshResult refresh(uint8_t what = kFetchAll, const RefreshHooks* hooks = nullptr, uint8_t returnTo = 0);
 
 // For the Wi-Fi session (network/NetSession.h) only. wantsNetwork(): something set up would be fetched now.
 // fetchConnected(): the fetch, on the session's connection (it neither starts nor stops Wi-Fi, and never restarts).
-// noteNotFetched(): the session could not get on the network (NoSavedNetwork, NoWifi, Cancelled).
+// noteNotFetched(): the session could not get on the network (NoSavedNetwork, NoWifi, Cancelled); only the parts in
+// `what` are marked.
 bool wantsNetwork(uint8_t what = kFetchAll);
 RefreshResult fetchConnected(uint8_t what = kFetchAll, const RefreshHooks* hooks = nullptr);
-void noteNotFetched(RefreshResult why);
+void noteNotFetched(RefreshResult why, uint8_t what = kFetchAll);
 
 // True while refresh() runs (for the render task's "Updating…").
 bool refreshing();

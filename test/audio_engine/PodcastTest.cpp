@@ -350,6 +350,102 @@ TEST(PodcastLibrary, SubscriptionsFileAndAddFeed) {
   EXPECT_NE(text.find("# my shows"), std::string::npos);  // the user's notes stay
 }
 
+// 7a-14: a show's name saved with its address (Find's Subscribe), as a note right above it that earlier builds skip.
+TEST(PodcastLibrary, FeedNamesAboveTheirAddresses) {
+  Storage.reset();
+  const std::string feeds =
+      "# my shows\nhttps://a.example/feed\n# name: The B Show\nhttps://b.example/rss\n# name: Lost\n\n"
+      "https://c.example/rss\n#Name:  Spaced D \r\nhttps://d.example/rss\n";
+  Storage.put(audio::podcast::kFeedsFile, std::vector<uint8_t>(feeds.begin(), feeds.end()));
+  Library& lib = Library::get();
+  ASSERT_TRUE(lib.load());
+  ASSERT_EQ(lib.feedCount(), 4);
+  EXPECT_STREQ(lib.feedName(0), "");  // a note that is not a name
+  EXPECT_STREQ(lib.feedName(1), "The B Show");
+  EXPECT_STREQ(lib.feedName(2), "");  // a blank line between: not its name
+  EXPECT_STREQ(lib.feedName(3), "Spaced D");
+  // Added with a name: on the card above its address, and in the list at once.
+  EXPECT_TRUE(lib.addFeed("https://e.example/rss", "The E Show\non two lines"));
+  ASSERT_EQ(lib.feedCount(), 5);
+  EXPECT_STREQ(lib.feedName(4), "The E Show on two lines");
+  ASSERT_TRUE(lib.load());
+  ASSERT_EQ(lib.feedCount(), 5);
+  EXPECT_STREQ(lib.feedUrl(4), "https://e.example/rss");
+  EXPECT_STREQ(lib.feedName(4), "The E Show on two lines");
+  // Added without one: as before.
+  EXPECT_TRUE(lib.addFeed("https://f.example/rss"));
+  ASSERT_TRUE(lib.load());
+  EXPECT_STREQ(lib.feedName(5), "");
+  std::vector<uint8_t> raw;
+  ASSERT_TRUE(Storage.get(audio::podcast::kFeedsFile, raw));
+  std::string text(raw.begin(), raw.end());
+  EXPECT_NE(text.find("# name: The E Show on two lines\nhttps://e.example/rss\n"), std::string::npos);
+  // Removed: its name goes with it; the other notes stay.
+  ASSERT_TRUE(lib.removeFeed("https://b.example/rss"));
+  ASSERT_TRUE(Storage.get(audio::podcast::kFeedsFile, raw));
+  text.assign(raw.begin(), raw.end());
+  EXPECT_EQ(text.find("The B Show"), std::string::npos);
+  EXPECT_NE(text.find("# my shows\nhttps://a.example/feed\n"), std::string::npos);
+  EXPECT_NE(text.find("# name: Lost\n\nhttps://c.example/rss"), std::string::npos);
+  EXPECT_NE(text.find("#Name:  Spaced D \r\nhttps://d.example/rss"), std::string::npos);
+  ASSERT_TRUE(lib.load());
+  ASSERT_EQ(lib.feedCount(), 5);
+  EXPECT_STREQ(lib.feedName(0), "");
+  EXPECT_STREQ(lib.feedName(2), "Spaced D");
+  EXPECT_STREQ(lib.feedName(3), "The E Show on two lines");
+  // A long name is cut on a character's boundary.
+  std::string longName;
+  for (int i = 0; i < 80; i++) longName += "\xC3\xA9";
+  EXPECT_TRUE(lib.addFeed("https://g.example/rss", longName.c_str()));
+  const char* kept = lib.feedName(lib.feedCount() - 1);
+  EXPECT_EQ(strlen(kept), 94u);
+  EXPECT_EQ(static_cast<unsigned char>(kept[92]), 0xC3);
+}
+
+// 7a-14: the show's own description, for Find's show page, read from the start of its feed.
+TEST(PodcastFeedParser, ShowDescriptionWhenAsked) {
+  const std::string head =
+      "<?xml version=\"1.0\"?><rss xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\"><channel>"
+      "<title>S</title><description><![CDATA[<p>The show&apos;s <b>plain</b> words</p>]]></description>"
+      "<image><url>https://x.example/a.jpg</url><description>not this one</description></image>";
+  const std::string items =
+      "<item><title>E1</title><guid>1</guid><description>episode words</description>"
+      "<enclosure url=\"https://x.example/e1.mp3\" type=\"audio/mpeg\" length=\"1\"/></item></channel></rss>";
+  std::vector<Episode> slots(4);
+  {
+    char desc[audio::podcast::kDescriptionBytes];
+    FeedParser p(slots.data(), 4);
+    p.keepShowDescription(desc);
+    ASSERT_TRUE(p.feed(head.data(), head.size()));
+    EXPECT_STREQ(desc, "The show's plain words");
+    EXPECT_FALSE(p.episodesBegun());
+    ASSERT_TRUE(p.feed("<item>", 6));
+    EXPECT_TRUE(p.episodesBegun());
+  }
+  {
+    // <itunes:summary> is wanted over <description>, as for an episode; the episode keeps its own.
+    const std::string withSummary = head + "<itunes:summary>Summary wins</itunes:summary>" + items;
+    char desc[audio::podcast::kDescriptionBytes];
+    FeedParser p(slots.data(), 4);
+    p.keepShowDescription(desc);
+    ASSERT_TRUE(p.feed(withSummary.data(), withSummary.size()));
+    ASSERT_TRUE(p.finish());
+    EXPECT_STREQ(desc, "Summary wins");
+    ASSERT_EQ(p.count(), 1);
+    EXPECT_STREQ(p.description(0), "episode words");
+  }
+  {
+    // Not asked for: an update reads the feed as before.
+    const std::string whole = head + items;
+    FeedParser p(slots.data(), 4);
+    ASSERT_TRUE(p.feed(whole.data(), whole.size()));
+    ASSERT_TRUE(p.finish());
+    ASSERT_EQ(p.count(), 1);
+    EXPECT_STREQ(p.show().title, "S");
+    EXPECT_STREQ(p.description(0), "episode words");
+  }
+}
+
 TEST(PodcastLibrary, StoresMergesAndKeepsTheNewestFifty) {
   Storage.reset();
   Library& lib = Library::get();
@@ -790,4 +886,372 @@ TEST(RecentAudio, NewestFirstOnePerThingAndTheLiveOneMarked) {
   EXPECT_STREQ(nowPlaying().title, "Recent B");
   EXPECT_GE(nowPlaying().positionMs, 900u);
   Player::get().stop();
+}
+
+// --- rc3: an update reads only what is new (FeedParser::readNewOnly(), PodcastUpdate.h, Library::knownEpisodes(),
+// feedVersion()) ---------------------------------------------------------------------------------------------------
+
+#include "PodcastUpdate.h"
+
+namespace {
+
+namespace upd = audio::podcast::update;
+
+// A feed shaped like the large ones in crossfade-rc2-b.log (feeds.npr.org: 500 items in 2 053 486 bytes, about 4 KB
+// an item): a channel head with artwork and a long description, then items with a guid, a long CDATA description,
+// itunes fields and a tracking-redirect enclosure. Item k (0 = the newest) is dated day `newestDay - k`.
+std::string itemShaped(const int day, const char* guidPrefix = "a1b2c3d4-ep") {
+  char date[64];
+  const int64_t t = 1767225600 + static_cast<int64_t>(day) * 86400;  // 2026-01-01 + day
+  struct tm tm {};
+  const time_t tt = static_cast<time_t>(t);
+  gmtime_r(&tt, &tm);
+  strftime(date, sizeof(date), "%a, %d %b %Y 10:45:00 +0000", &tm);
+  char buf[1024];
+  snprintf(buf, sizeof(buf),
+           "<item><title>Episode %d: The news of the day, and what it means</title>"
+           "<guid isPermaLink=\"false\">%s-%05d</guid><pubDate>%s</pubDate>"
+           "<itunes:duration>1734</itunes:duration><itunes:episodeType>full</itunes:episodeType>"
+           "<enclosure url=\"https://prfx.byspotify.com/e/play.podtrac.com/npr-510318/traffic.megaphone.fm/"
+           "NPR%05d.mp3?p=510318&amp;e=nx-s1-%d&amp;d=1734&amp;t=podcast&amp;size=27744000\" length=\"27744000\" "
+           "type=\"audio/mpeg\"/><description><![CDATA[",
+           day, guidPrefix, day, date, day, day);
+  std::string s = buf;
+  // Show notes as such feeds carry them: paragraphs, links and a sponsor block, about 3 KB.
+  for (int p = 0; p < 12; p++) {
+    s += "<p>A paragraph of the show notes with <a href=\"https://www.example.org/story/";
+    s += std::to_string(day * 100 + p);
+    s += "\">a link to the story</a> and enough words to make this item as long as the real ones are, which "
+         "carry transcripts, credits and sponsor messages.</p>";
+  }
+  s += "]]></description><itunes:summary>Short summary of the episode.</itunes:summary></item>\n";
+  return s;
+}
+
+std::string feedShaped(const int items, const int newestDay, const bool newestFirst = true, const int topNew = 0) {
+  std::string s =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\" "
+      "xmlns:itunes=\"http://www.itunes.com/dtds/podcast-1.0.dtd\"><channel><title>Up First</title>"
+      "<itunes:author>NPR</itunes:author><itunes:image href=\"https://media.npr.org/assets/img/uf.jpg\"/>"
+      "<description>The three biggest stories of the day, in ten minutes.</description>";
+  std::vector<std::string> list;
+  for (int k = 0; k < topNew; k++) list.push_back(itemShaped(newestDay + topNew - k));
+  for (int k = 0; k < items; k++) list.push_back(itemShaped(newestDay - k));
+  if (!newestFirst) std::reverse(list.begin(), list.end());
+  for (const auto& i : list) s += i;
+  return s + "</channel></rss>";
+}
+
+// The server: its feed and its version; a request that names the version gets 304 (unless it ignores them).
+struct Server {
+  std::string body;
+  std::string etag = "\"v1\"";
+  bool ignoresConditional = false;
+  size_t cutAt = std::string::npos;  // the connection drops after this many bytes
+};
+
+struct Run {
+  upd::ReadEnd end = upd::ReadEnd::Cut;
+  upd::After after;
+  int status = 0;
+  size_t bytes = 0;  // body bytes handed to the parser
+  int seen = 0;
+  int kept = 0;
+  int fresh = 0;
+  bool stored = false;
+  std::string conditional;
+};
+
+// One show's update, as PodcastSync.cpp runUpdate() does it on the device: what the show has and its feed's version
+// (main task), the conditional request, the body in 4 KB pieces through the parser, then the rules above.
+Run update(const char* url, const Server& server, const size_t piece = 4096) {
+  Library& lib = Library::get();
+  Run r;
+  std::vector<Episode> scratch(audio::podcast::kKeepPerShow * 2);
+  std::vector<audio::podcast::Known> known(scratch.size());
+  const int knownCount = lib.knownEpisodes(url, known.data(), static_cast<int>(known.size()), scratch.data(),
+                                           static_cast<int>(scratch.size()));
+  char etag[72], modified[40], lines[160];
+  lib.feedVersion(url, etag, sizeof(etag), modified, sizeof(modified));
+  upd::conditionalLines(knownCount, etag, modified, lines, sizeof(lines));
+  r.conditional = lines;
+  std::vector<Episode> slots(audio::podcast::kKeepPerShow);
+  FeedParser p(slots.data(), audio::podcast::kKeepPerShow);
+  p.readNewOnly(known.data(), knownCount);
+  bool done = false;
+  std::string answerTag;
+  if (!server.ignoresConditional && r.conditional.find("If-None-Match: " + server.etag + "\r\n") != std::string::npos) {
+    r.status = 304;
+  } else {
+    r.status = 200;
+    answerTag = server.etag;
+    bool more = true;
+    size_t at = 0;
+    while (more && at < server.body.size()) {
+      if (at >= server.cutAt) break;  // dropped
+      const size_t n = std::min({piece, server.body.size() - at, server.cutAt - at});
+      more = p.feed(server.body.data() + at, n);
+      at += n;
+      r.bytes = at;
+    }
+    done = more && at == server.body.size();
+  }
+  const bool stopped = p.stopped();
+  const bool broken = p.error()[0] != '\0';
+  const bool rss = (done || stopped) && !broken && p.finish();
+  r.end = upd::readEnd(r.status, done, stopped, broken, rss);
+  r.after = upd::after(r.end, p.count());
+  r.seen = p.itemsSeen();
+  r.kept = p.count();
+  r.fresh = p.newCount();
+  if (r.after.store) {
+    r.stored = lib.storeFeed(url, p.show(), slots.data(), p.count(), scratch.data(), static_cast<int>(scratch.size()),
+                             p.descriptions()) >= 0;
+  }
+  if (r.after.store && !r.stored) {
+    lib.setFeedVersion(url, "", "");
+  } else if (r.after.keepVersion) {
+    lib.setFeedVersion(url, answerTag.c_str(), "");
+  } else if (r.after.forgetVersion) {
+    lib.setFeedVersion(url, "", "");
+  }
+  return r;
+}
+
+std::vector<uint8_t> savedList(const char* folder) {
+  std::vector<uint8_t> b;
+  Storage.get(std::string("/podcasts/") + folder + "/episodes.bin", b);
+  return b;
+}
+
+constexpr const char* kUrl = "https://feeds.npr.org/510318/podcast.xml";
+
+// Item `day`'s date as parsed (10:45 UTC that day).
+constexpr int64_t dayT(const int day) { return 1767225600 + static_cast<int64_t>(day) * 86400 + 38700; }
+
+}  // namespace
+
+TEST(PodcastUpdate, AShowNeverFetchedGetsItsNewestFiftyAndTheRestIsNotRead) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(500, 400);
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.conditional, "");  // nothing known: no conditional request
+  EXPECT_EQ(r.end, upd::ReadEnd::NewOnly);
+  EXPECT_EQ(r.kept, 50);
+  EXPECT_EQ(r.fresh, 50);
+  EXPECT_EQ(r.seen, 50);
+  EXPECT_TRUE(r.stored);
+  // A tenth of the feed, give or take a piece.
+  EXPECT_LT(r.bytes, s.body.size() / 9);
+  printf("  [bytes] never fetched: %zu of %zu (500 items)\n", r.bytes, s.body.size());
+  Library& lib = Library::get();
+  ASSERT_TRUE(lib.load());
+  ASSERT_EQ(lib.rowCount(), 50);
+  EXPECT_EQ(lib.row(0).published, dayT(400));  // the newest
+  EXPECT_EQ(lib.row(49).published, dayT(351));
+  char etag[72], modified[40];
+  EXPECT_TRUE(lib.feedVersion(kUrl, etag, sizeof(etag), modified, sizeof(modified)));
+  EXPECT_STREQ(etag, "\"v1\"");
+}
+
+TEST(PodcastUpdate, NothingNewIsA304AndNothingIsRead) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(500, 400);
+  update(kUrl, s);
+  ASSERT_TRUE(Library::get().load());
+  const auto before = savedList("Up First");
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.conditional, "If-None-Match: \"v1\"\r\n");
+  EXPECT_EQ(r.status, 304);
+  EXPECT_EQ(r.end, upd::ReadEnd::NotModified);
+  EXPECT_EQ(r.bytes, 0u);
+  EXPECT_TRUE(r.after.ok);
+  EXPECT_FALSE(r.after.store);
+  EXPECT_EQ(savedList("Up First"), before);
+}
+
+TEST(PodcastUpdate, NothingNewFromAServerThatIgnoresTheVersionStopsAtTheFirstItem) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(500, 400);
+  update(kUrl, s);
+  ASSERT_TRUE(Library::get().load());
+  const auto before = savedList("Up First");
+  s.ignoresConditional = true;
+  s.etag = "\"v2\"";
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.status, 200);
+  EXPECT_EQ(r.end, upd::ReadEnd::NewOnly);
+  EXPECT_EQ(r.seen, FeedParser::kOrderItems);  // the order judged on the first three, then the stop
+  EXPECT_EQ(r.kept, 0);
+  EXPECT_FALSE(r.after.store);
+  EXPECT_LE(r.bytes, 16384u);
+  printf("  [bytes] nothing new, 200: %zu\n", r.bytes);
+  EXPECT_EQ(savedList("Up First"), before);
+  char etag[72], modified[40];
+  Library::get().feedVersion(kUrl, etag, sizeof(etag), modified, sizeof(modified));
+  EXPECT_STREQ(etag, "\"v2\"");  // the new version kept: the next update can get its 304
+}
+
+TEST(PodcastUpdate, TwoNewEpisodesAreReadAndTheFeedClosesAfterThem) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(500, 400);
+  update(kUrl, s);
+  ASSERT_TRUE(Library::get().load());
+  s.body = feedShaped(500, 400, true, 2);  // two new at the top
+  s.etag = "\"v2\"";
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.conditional, "If-None-Match: \"v1\"\r\n");
+  EXPECT_EQ(r.status, 200);
+  EXPECT_EQ(r.end, upd::ReadEnd::NewOnly);
+  EXPECT_EQ(r.seen, 3);  // the two, and the known one that stops it
+  EXPECT_EQ(r.kept, 2);
+  EXPECT_EQ(r.fresh, 2);
+  EXPECT_TRUE(r.stored);
+  EXPECT_LE(r.bytes, 20480u);
+  printf("  [bytes] two new, 200: %zu\n", r.bytes);
+  Library& lib = Library::get();
+  ASSERT_TRUE(lib.load());
+  ASSERT_EQ(lib.rowCount(), 50);  // still the newest fifty
+  EXPECT_EQ(lib.row(0).published, dayT(402));
+  EXPECT_EQ(lib.row(1).published, dayT(401));
+  EXPECT_EQ(lib.row(2).published, dayT(400));
+  // And the next one: 304.
+  const Run again = update(kUrl, s);
+  EXPECT_EQ(again.end, upd::ReadEnd::NotModified);
+}
+
+TEST(PodcastUpdate, AnOldestFirstFeedIsReadWhole) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(120, 400, false);
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.end, upd::ReadEnd::Whole);
+  EXPECT_EQ(r.seen, 120);
+  EXPECT_EQ(r.bytes, s.body.size());
+  EXPECT_EQ(r.kept, 50);
+  Library& lib = Library::get();
+  ASSERT_TRUE(lib.load());
+  EXPECT_EQ(lib.row(0).published, dayT(400));  // the newest fifty all the same
+  // Two new ones at its end: read whole again, both found.
+  s.body = feedShaped(120, 400, false, 2);
+  s.etag = "\"v2\"";
+  const Run r2 = update(kUrl, s);
+  EXPECT_EQ(r2.end, upd::ReadEnd::Whole);
+  EXPECT_EQ(r2.fresh, 2);
+  ASSERT_TRUE(lib.load());
+  EXPECT_EQ(lib.row(0).published, dayT(402));
+}
+
+TEST(PodcastUpdate, AnUndatedFeedIsReadWhole) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  std::string items;
+  for (int i = 0; i < 8; i++) {
+    const std::string g = "u" + std::to_string(i);
+    const std::string u = "https://x/u" + std::to_string(i) + ".mp3";
+    items += item(g.c_str(), "Undated", nullptr, u.c_str());
+  }
+  Server s;
+  s.body = rss(items);
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.end, upd::ReadEnd::Whole);
+  EXPECT_EQ(r.seen, 8);
+  EXPECT_EQ(r.kept, 8);
+}
+
+TEST(PodcastUpdate, AReadCutMidFeedLeavesTheSavedListAndItsVersionAsTheyWere) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(500, 400);
+  update(kUrl, s);
+  ASSERT_TRUE(Library::get().load());
+  const auto before = savedList("Up First");
+  // Five new ones; the connection drops in the third (a station's borrow, a network error).
+  s.body = feedShaped(500, 400, true, 5);
+  s.etag = "\"v2\"";
+  s.cutAt = s.body.find("<item>", s.body.find("<item>", s.body.find("<item>") + 1) + 1) + 300;
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.end, upd::ReadEnd::Cut);
+  EXPECT_EQ(r.kept, 2);  // two whole items were read...
+  EXPECT_FALSE(r.after.store);  // ...and none is stored: the next update must still find all five
+  EXPECT_FALSE(r.after.ok);
+  EXPECT_EQ(savedList("Up First"), before);
+  char etag[72], modified[40];
+  Library::get().feedVersion(kUrl, etag, sizeof(etag), modified, sizeof(modified));
+  EXPECT_STREQ(etag, "\"v1\"");  // not the cut answer's
+  // The next update reads all five.
+  s.cutAt = std::string::npos;
+  const Run next = update(kUrl, s);
+  EXPECT_EQ(next.end, upd::ReadEnd::NewOnly);
+  EXPECT_EQ(next.fresh, 5);
+}
+
+// A known episode republished (its guid kept, its date moved to today) sits at the top: it is not taken for the stop,
+// so a new episode under it is still read; the next known one stops the read.
+TEST(PodcastUpdate, AKnownEpisodeWithAnEditedDateIsNotTheStop) {
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(60, 400);
+  update(kUrl, s);
+  ASSERT_TRUE(Library::get().load());
+  std::string edited = itemShaped(400);
+  const std::string oldDate = edited.substr(edited.find("<pubDate>"), edited.find("</pubDate>") - edited.find("<pubDate>"));
+  std::string bumped = itemShaped(403);
+  const std::string newDate = bumped.substr(bumped.find("<pubDate>"), bumped.find("</pubDate>") - bumped.find("<pubDate>"));
+  edited.replace(edited.find(oldDate), oldDate.size(), newDate);
+  std::string body = feedShaped(60, 400);
+  const size_t first = body.find("<item>");
+  const size_t second = body.find("<item>", first + 1);
+  // Top: the republished 400 (dated 403), then a new 401, then 399 onwards (known).
+  body = body.substr(0, first) + edited + itemShaped(401) + body.substr(second);
+  s.body = body;
+  s.etag = "\"v2\"";
+  const Run r = update(kUrl, s);
+  EXPECT_EQ(r.end, upd::ReadEnd::NewOnly);
+  EXPECT_EQ(r.seen, 3);
+  EXPECT_EQ(r.kept, 2);   // the republished one (its date updated) and the new one
+  EXPECT_EQ(r.fresh, 1);  // only one is new
+  Library& lib = Library::get();
+  ASSERT_TRUE(lib.load());
+  EXPECT_EQ(lib.row(0).published, dayT(403));
+  EXPECT_EQ(lib.row(1).published, dayT(401));
+}
+
+TEST(PodcastUpdate, TheRules) {
+  char lines[160];
+  upd::conditionalLines(3, "W/\"abc\"", "Tue, 01 Dec 2026 10:45:00 GMT", lines, sizeof(lines));
+  EXPECT_STREQ(lines, "If-None-Match: W/\"abc\"\r\nIf-Modified-Since: Tue, 01 Dec 2026 10:45:00 GMT\r\n");
+  upd::conditionalLines(0, "\"abc\"", "", lines, sizeof(lines));
+  EXPECT_STREQ(lines, "");  // nothing saved: never a 304
+  EXPECT_EQ(upd::readEnd(304, false, false, false, false), upd::ReadEnd::NotModified);
+  EXPECT_EQ(upd::readEnd(404, false, false, false, false), upd::ReadEnd::Refused);
+  EXPECT_EQ(upd::readEnd(200, false, true, false, true), upd::ReadEnd::NewOnly);
+  EXPECT_EQ(upd::readEnd(200, true, false, false, true), upd::ReadEnd::Whole);
+  EXPECT_EQ(upd::readEnd(200, false, false, true, false), upd::ReadEnd::Broken);
+  EXPECT_EQ(upd::readEnd(200, false, false, false, false), upd::ReadEnd::Cut);
+  EXPECT_EQ(upd::readEnd(0, false, false, false, false), upd::ReadEnd::Cut);
+  EXPECT_FALSE(upd::after(upd::ReadEnd::Cut, 7).store);
+  EXPECT_FALSE(upd::after(upd::ReadEnd::Cut, 7).keepVersion);
+  EXPECT_TRUE(upd::after(upd::ReadEnd::Broken, 7).store);
+  EXPECT_TRUE(upd::after(upd::ReadEnd::Broken, 7).forgetVersion);
+  // A kept version that is not a header value is not sent back.
+  Storage.reset();
+  ASSERT_TRUE(Library::get().load());
+  Server s;
+  s.body = feedShaped(5, 400);
+  update(kUrl, s);
+  Library::get().setFeedVersion(kUrl, "\"a\"\r\nX-Evil: 1", "");
+  char etag[72], modified[40];
+  EXPECT_FALSE(Library::get().feedVersion(kUrl, etag, sizeof(etag), modified, sizeof(modified)));
 }

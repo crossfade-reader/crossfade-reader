@@ -289,6 +289,36 @@ void trimLine(char* s) {
   if (i) memmove(s, s + i, n - i + 1);
 }
 
+// 7a-14: the name in a trimmed line "# name: The Show" (any case, any spaces after '#'); nullptr for any other line.
+const char* nameNote(const char* line) {
+  if (line[0] != '#') return nullptr;
+  const char* p = line + 1;
+  while (*p == ' ' || *p == '\t') p++;
+  if (strncasecmp(p, "name:", 5) != 0) return nullptr;
+  p += 5;
+  while (*p == ' ' || *p == '\t') p++;
+  return p;
+}
+
+// A show's name as it is saved: one line, trimmed, cut on a UTF-8 boundary to fit cap.
+void nameLine(const char* in, char* out, const size_t cap) {
+  if (!cap) return;
+  size_t n = 0;
+  for (const char* p = in ? in : ""; *p && n + 1 < cap; p++) {
+    const char c = *p;
+    out[n++] = c == '\r' || c == '\n' || c == '\t' ? ' ' : c;
+  }
+  if (in && strlen(in) >= cap && n > 0) {
+    size_t k = n - 1;
+    while (k > 0 && (static_cast<unsigned char>(out[k]) & 0xC0) == 0x80) k--;
+    const unsigned char lead = static_cast<unsigned char>(out[k]);
+    const size_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (n - k < want) n = k;
+  }
+  out[n] = '\0';
+  trimLine(out);
+}
+
 }  // namespace
 
 void dateLabel(const int64_t published, char* out, const size_t cap) {
@@ -360,10 +390,11 @@ Library& Library::get() {
 }
 
 void Library::clear() {
-  if (feeds_) g_release(feeds_);
+  if (feeds_) g_release(feeds_);  // names_ with it (one block)
   if (shows_) g_release(shows_);
   if (rows_) g_release(rows_);
   feeds_ = nullptr;
+  names_ = nullptr;
   shows_ = nullptr;
   rows_ = nullptr;
   feedCount_ = showCount_ = rowCount_ = rowCapacity_ = 0;
@@ -371,21 +402,37 @@ void Library::clear() {
 }
 
 bool Library::readFeeds() {
-  feeds_ = static_cast<char (*)[512]>(g_alloc(sizeof(char[512]) * kMaxFeeds));
-  if (!feeds_) return false;
+  // The addresses and their names in one block: alone the names would be small enough for the internal RAM when the
+  // allocator is the default one (the sleep screen reads the shows too).
+  constexpr size_t kUrls = sizeof(char[512]) * kMaxFeeds;
+  auto* block = static_cast<char*>(g_alloc(kUrls + sizeof(char[kFeedNameBytes]) * kMaxFeeds));
+  if (!block) return false;
+  feeds_ = reinterpret_cast<char (*)[512]>(block);
+  names_ = reinterpret_cast<char (*)[kFeedNameBytes]>(block + kUrls);
   HalFile f = Storage.open(kFeedsFile, O_RDONLY);
   if (!f) return true;
   char line[512];
   size_t n = 0;
   char c;
   bool overlong = false;
+  char name[kFeedNameBytes] = "";  // a name note's, for the address on the next line
   const auto take = [&]() {
     line[n] = '\0';
     trimLine(line);
     if (!overlong && line[0] && line[0] != '#' && isHttp(line) && feedCount_ < kMaxFeeds) {
       bool dup = false;
       for (int i = 0; i < feedCount_; i++) dup |= strcmp(feeds_[i], line) == 0;
-      if (!dup) snprintf(feeds_[feedCount_++], 512, "%s", line);
+      if (!dup) {
+        snprintf(feeds_[feedCount_], 512, "%s", line);
+        memcpy(names_[feedCount_], name, sizeof(name));
+        feedCount_++;
+      }
+    }
+    const char* note = overlong ? nullptr : nameNote(line);
+    if (note) {
+      nameLine(note, name, sizeof(name));
+    } else {
+      name[0] = '\0';
     }
     n = 0;
     overlong = false;
@@ -416,9 +463,13 @@ bool Library::removeFeed(const char* urlIn) {
     if (!in) return false;
     HalFile out = Storage.open(tmp, O_WRONLY | O_CREAT | O_TRUNC);
     if (!out) return false;
-    // Line by line (a line is at most an address: 511 bytes; longer ones are copied through in pieces).
+    // Line by line (a line is at most an address: 511 bytes; longer ones are copied through in pieces). A name note
+    // is held back a line: it goes with the address under it.
     char line[600];
     size_t n = 0;
+    char held[600];
+    size_t heldLen = 0;
+    bool holding = false;
     auto flush = [&](const bool newline) {
       char trimmed[600];
       memcpy(trimmed, line, n);
@@ -426,9 +477,21 @@ bool Library::removeFeed(const char* urlIn) {
       trimLine(trimmed);
       if (strcmp(trimmed, url) == 0) {
         found = true;
+        holding = false;
       } else {
-        writeAll(out, line, n);
-        if (newline) writeAll(out, "\n", 1);
+        if (holding) {
+          writeAll(out, held, heldLen);
+          writeAll(out, "\n", 1);
+          holding = false;
+        }
+        if (newline && nameNote(trimmed)) {
+          memcpy(held, line, n);
+          heldLen = n;
+          holding = true;
+        } else {
+          writeAll(out, line, n);
+          if (newline) writeAll(out, "\n", 1);
+        }
       }
       n = 0;
     };
@@ -443,6 +506,10 @@ bool Library::removeFeed(const char* urlIn) {
       }
     }
     if (n > 0) flush(false);
+    if (holding) {
+      writeAll(out, held, heldLen);
+      writeAll(out, "\n", 1);
+    }
     in.close();
   }
   if (!found) {
@@ -455,7 +522,7 @@ bool Library::removeFeed(const char* urlIn) {
   return true;
 }
 
-bool Library::addFeed(const char* urlIn) {
+bool Library::addFeed(const char* urlIn, const char* nameIn) {
   char url[512];
   snprintf(url, sizeof(url), "%s", urlIn ? urlIn : "");
   trimLine(url);
@@ -473,6 +540,8 @@ bool Library::addFeed(const char* urlIn) {
   for (int i = 0; i < feedCount_; i++) {
     if (strcmp(feeds_[i], url) == 0) return false;
   }
+  char name[kFeedNameBytes];
+  nameLine(nameIn, name, sizeof(name));
   Storage.mkdir(kDir);
   // Append: the whole file again (a user's own notes in it stay), through a .tmp copy.
   char tmp[64];
@@ -491,11 +560,20 @@ bool Library::addFeed(const char* urlIn) {
       in.close();
     }
     if (last != '\n' && !writeAll(out, "\n", 1)) return false;
+    if (name[0]) {
+      static constexpr char kNote[] = "# name: ";
+      if (!writeAll(out, kNote, sizeof(kNote) - 1) || !writeAll(out, name, strlen(name)) || !writeAll(out, "\n", 1))
+        return false;
+    }
     if (!writeAll(out, url, strlen(url)) || !writeAll(out, "\n", 1)) return false;
   }
   if (Storage.exists(kFeedsFile) && !Storage.remove(kFeedsFile)) return false;
   if (!Storage.rename(tmp, kFeedsFile)) return false;
-  if (feeds_ && feedCount_ < kMaxFeeds) snprintf(feeds_[feedCount_++], 512, "%s", url);
+  if (feeds_ && names_ && feedCount_ < kMaxFeeds) {
+    snprintf(feeds_[feedCount_], 512, "%s", url);
+    memcpy(names_[feedCount_], name, sizeof(name));
+    feedCount_++;
+  }
   return true;
 }
 
@@ -601,6 +679,79 @@ bool Library::load() {
   sortRows();
   loaded_ = true;
   return true;
+}
+
+namespace {
+// version.bin (rc3): the feed's ETag and Last-Modified at its last complete read.
+struct FeedVersionRecord {
+  uint32_t magic = 0x31525646;  // "FVR1"
+  char etag[72] = {};
+  char modified[40] = {};
+};
+
+// A header value as it may be sent back: printable ASCII only (no line breaks), and it fits.
+bool sendable(const char* v, const size_t cap) {
+  const size_t n = strnlen(v, cap);
+  if (n == 0 || n >= cap) return false;
+  for (size_t i = 0; i < n; i++) {
+    const unsigned char c = static_cast<unsigned char>(v[i]);
+    if (c < 0x20 || c > 0x7E) return false;
+  }
+  return true;
+}
+}  // namespace
+
+int Library::knownEpisodes(const char* feedUrl, Known* out, const int cap, Episode* scratch,
+                           const int scratchCapacity) const {
+  const int show = showForFeed(feedUrl);
+  if (show < 0 || !out || !scratch) return 0;
+  const int n = readEpisodes(shows_[show].folder, scratch, scratchCapacity);
+  int got = 0;
+  for (int i = 0; i < n && got < cap; i++) {
+    out[got].id = scratch[i].id;
+    out[got].published = scratch[i].published;
+    out[got].titleKey = titleKey(scratch[i].title);
+    got++;
+  }
+  return got;
+}
+
+bool Library::feedVersion(const char* feedUrl, char* etag, const size_t etagCap, char* modified,
+                          const size_t modifiedCap) const {
+  if (etagCap) etag[0] = '\0';
+  if (modifiedCap) modified[0] = '\0';
+  const int show = showForFeed(feedUrl);
+  if (show < 0) return false;
+  char p[160];
+  cat3(p, sizeof(p), kDir, shows_[show].folder, "version.bin");
+  HalFile f;
+  if (!openSafely(p, FeedVersionRecord{}.magic, f)) return false;
+  FeedVersionRecord r;
+  if (!readAll(f, reinterpret_cast<uint8_t*>(&r) + 4, sizeof(r) - 4)) return false;
+  r.etag[sizeof(r.etag) - 1] = '\0';
+  r.modified[sizeof(r.modified) - 1] = '\0';
+  if (sendable(r.etag, sizeof(r.etag))) snprintf(etag, etagCap, "%s", r.etag);
+  if (sendable(r.modified, sizeof(r.modified))) snprintf(modified, modifiedCap, "%s", r.modified);
+  return etag[0] || modified[0];
+}
+
+void Library::setFeedVersion(const char* feedUrl, const char* etag, const char* modified) {
+  const int show = showForFeed(feedUrl);
+  if (show < 0) return;
+  char p[160];
+  cat3(p, sizeof(p), kDir, shows_[show].folder, "version.bin");
+  FeedVersionRecord r;
+  if (etag && sendable(etag, sizeof(r.etag))) snprintf(r.etag, sizeof(r.etag), "%s", etag);
+  if (modified && sendable(modified, sizeof(r.modified))) snprintf(r.modified, sizeof(r.modified), "%s", modified);
+  if (!r.etag[0] && !r.modified[0]) {
+    char other[168];
+    for (const char* tail : {"", ".tmp", ".bak"}) {
+      snprintf(other, sizeof(other), "%s%s", p, tail);
+      if (Storage.exists(other)) Storage.remove(other);
+    }
+    return;
+  }
+  saveSafely(p, &r, sizeof(r), nullptr, 0);
 }
 
 int Library::showForFeed(const char* url) const {

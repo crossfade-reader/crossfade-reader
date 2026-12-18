@@ -16,7 +16,8 @@ namespace cf::cosmos::blob {
 
 constexpr uint32_t kMagic = 0x53434643;  // "CFCS"
 enum class Kind : uint16_t { Cache = 1, Reading = 2, Sky = 3 };
-constexpr uint16_t kCacheVersion = 2;  // 2: the forecast's next six hours
+constexpr uint16_t kCacheVersion = 3;  // 2: the forecast's next six hours; 3: nine days after today (was five)
+constexpr uint16_t kCacheVersionFiveDays = 2;  // still read (CosmosModel.h CacheFiveDays), widened as it loads
 constexpr uint16_t kReadingVersion = 1;
 constexpr uint16_t kSkyVersion = 1;
 

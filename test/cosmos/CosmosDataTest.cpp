@@ -351,6 +351,75 @@ TEST(CosmosData, StopsAndReadingDue) {
   EXPECT_TRUE(rules::readingDue(a, r, true, clockAt(kNow)));
 }
 
+// rc4: what each page's own Update fetches when asked for its part alone, on a new day with yesterday's data (the
+// planning the session runs: rules::wanted(), through CosmosFetch.cpp wantsNetwork() and fetchConnected()). The
+// route (beside a station or the session of its own) does not change it: both take the same parts to the same call.
+namespace {
+struct Everything {
+  Settings s;
+  Cache c;
+  ReadingCache r;
+};
+std::unique_ptr<Everything> setUpYesterday() {
+  auto e = std::make_unique<Everything>();
+  e->s = newYork();
+  e->s.stops[0].system = System::NycSubway;
+  snprintf(e->s.stops[0].id, sizeof(e->s.stops[0].id), "R16");
+  snprintf(e->s.stops[0].line, sizeof(e->s.stops[0].line), "N");
+  stations::upgrade(e->s.stops[0]);
+  e->s.birth.year = 1985;
+  e->s.birth.month = 3;
+  e->s.birth.day = 14;
+  snprintf(e->s.birth.city, sizeof(e->s.birth.city), "New York");
+  // Yesterday's reading for these details (the owner's rc2-b log: saved for 2026-12-17, today 2026-12-18).
+  text::birthKey(e->s.birth, e->r.birthFor, sizeof(e->r.birthFor));
+  snprintf(e->r.reading.date, sizeof(e->r.reading.date), "2026-12-01");
+  snprintf(e->r.reading.theme, sizeof(e->r.reading.theme), "Calm");
+  return e;
+}
+}  // namespace
+
+TEST(CosmosData, EachPagesPartAloneOnANewDay) {
+  auto e = setUpYesterday();
+  const rules::Clock today = clockAt(kNow);  // 2026-12-02
+  const auto weather = rules::wanted(e->s, e->r, true, today, kFetchWeather, true);
+  EXPECT_TRUE(weather.weather);
+  EXPECT_FALSE(weather.stop[0] || weather.reading || weather.calendar);
+  const auto transit = rules::wanted(e->s, e->r, true, today, kFetchArrivals, true);
+  EXPECT_TRUE(transit.stop[0]);
+  EXPECT_FALSE(transit.weather || transit.reading || transit.calendar);
+  const auto horoscope = rules::wanted(e->s, e->r, true, today, kFetchReading, true);
+  EXPECT_TRUE(horoscope.reading);  // the case rc2 lost: yesterday's reading, the Horoscope page's own Update
+  EXPECT_FALSE(horoscope.weather || horoscope.stop[0] || horoscope.calendar);
+  const auto calendar = rules::wanted(e->s, e->r, true, today, kFetchCalendars, true);
+  EXPECT_TRUE(calendar.calendar);
+  EXPECT_FALSE(calendar.weather || calendar.stop[0] || calendar.reading);
+  // Home: everything that is due.
+  const auto home = rules::wanted(e->s, e->r, true, today, kFetchAll, true);
+  EXPECT_TRUE(home.weather && home.stop[0] && home.reading && home.calendar);
+}
+
+// rc4: today's three tries spent (failed): the Horoscope page's own Update still tries (it said "Nothing to update"
+// in rc2); Home's and the automatic refreshes do not ask for the reading again today.
+TEST(CosmosData, TheHoroscopePagesUpdateTriesWhateverTodaysTries) {
+  auto e = setUpYesterday();
+  const rules::Clock today = clockAt(kNow);
+  snprintf(e->r.triedDay, sizeof(e->r.triedDay), "2026-12-02");
+  e->r.triesToday = rules::kReadingTriesPerDay;
+  EXPECT_FALSE(rules::readingDue(e->s, e->r, true, today));
+  EXPECT_TRUE(rules::readingMissing(e->s, e->r, true, today));
+  EXPECT_TRUE(rules::wanted(e->s, e->r, true, today, kFetchReading, true).reading);
+  EXPECT_FALSE(rules::wanted(e->s, e->r, true, today, kFetchAll, true).reading);
+  // Today's reading here: nothing for the page to fetch, whatever asks.
+  snprintf(e->r.reading.date, sizeof(e->r.reading.date), "2026-12-02");
+  EXPECT_FALSE(rules::wanted(e->s, e->r, true, today, kFetchReading, true).reading);
+  EXPECT_FALSE(rules::wanted(e->s, e->r, true, today, kFetchReading, true).any());
+  // No key, or no clock: nothing either (the page says why).
+  snprintf(e->r.reading.date, sizeof(e->r.reading.date), "2026-12-01");
+  EXPECT_FALSE(rules::wanted(e->s, e->r, false, today, kFetchReading, true).reading);
+  EXPECT_FALSE(rules::wanted(e->s, e->r, true, rules::Clock{}, kFetchReading, true).reading);
+}
+
 // --- The structs the tiles read --------------------------------------------------------------------------------
 
 TEST(CosmosData, WeatherSunAir) {
@@ -375,7 +444,7 @@ TEST(CosmosData, WeatherSunAir) {
     EXPECT_GE(w.next[i].rainChance, 0) << i;
     EXPECT_EQ(w.next[i].temperature, s->cache.forecast.today[16 + i].temperature) << i;
   }
-  EXPECT_EQ(w.dayCount, Weather::kDays);
+  EXPECT_EQ(w.dayCount, 5);  // the saved answer has six days: today and five (the forecast holds up to nine)
   EXPECT_EQ(w.days[0].weekday, 4);
   EXPECT_EQ(w.asOf, static_cast<uint32_t>(kNow));
   EXPECT_EQ(w.utcOffset, -18000);
@@ -412,6 +481,87 @@ TEST(CosmosData, WeatherSunAir) {
 }
 
 // The next hours are shown side by side: they stop at the first hour the answer did not have.
+// 7b3: a ten-day answer (forecast_days=10; the live answer's six days continued) fills all nine days after today.
+TEST(CosmosData, TenDayForecast) {
+  ::cosmos::weather::ForecastParser parser;
+  const std::string body = fileText("live/open-meteo-forecast-10day.json");
+  parser.feed(body.data(), body.size());
+  ASSERT_FALSE(parser.hasError());
+  const ::cosmos::weather::Forecast& f = parser.result();
+  ASSERT_TRUE(f.valid);
+  for (int i = 0; i < ::cosmos::weather::Forecast::kDays; ++i) {
+    ASSERT_GE(f.days[i].weekday, 0) << i;
+    if (i) EXPECT_EQ(f.days[i].weekday, (f.days[i - 1].weekday + 1) % 7) << i;  // one day after the other
+  }
+  EXPECT_EQ(f.days[8].code, 51);  // the tenth day (index 9 in the answer)
+  EXPECT_EQ(f.days[8].high, 55);
+  EXPECT_TRUE(f.today[23].valid);  // today's hours as before: the 240 hours do not move them
+  auto s = stateWithWeather();
+  s->cache.forecast = f;
+  auto w = std::make_unique<Weather>();
+  ASSERT_TRUE(snapshot::makeWeather(*s, true, *w));
+  EXPECT_EQ(w->dayCount, Weather::kDays);
+  EXPECT_EQ(w->days[8].weekday, f.days[8].weekday);
+}
+
+// 7b3: a cache.bin saved before the ten days (version 2, five days in its forecast) still loads: every part as it was,
+// five days, and nothing read past them.
+TEST(CosmosData, AFiveDayCacheFromBeforeStillLoads) {
+  auto s = stateWithWeather();
+  const Cache& now = s->cache;
+  auto old = std::make_unique<CacheFiveDays>();
+  memcpy(old->placeQuery, now.placeQuery, sizeof(old->placeQuery));
+  memcpy(old->placeName, now.placeName, sizeof(old->placeName));
+  old->latitude = now.latitude;
+  old->longitude = now.longitude;
+  old->hasPlace = now.hasPlace;
+  old->weatherAt = now.weatherAt;
+  old->hasWeather = now.hasWeather;
+  old->weatherUnits = now.weatherUnits;
+  old->utcOffset = now.utcOffset;
+  old->forecast.valid = now.forecast.valid;
+  old->forecast.temperature = now.forecast.temperature;
+  old->forecast.high = now.forecast.high;
+  old->forecast.low = now.forecast.low;
+  old->forecast.rainChance = now.forecast.rainChance;
+  old->forecast.code = now.forecast.code;
+  for (int i = 0; i < 6; ++i) old->forecast.hours[i] = now.forecast.hours[i];
+  for (int i = 0; i < 6; ++i) old->forecast.next[i] = now.forecast.next[i];
+  for (int i = 0; i < 5; ++i) old->forecast.days[i] = now.forecast.days[i];
+  for (int i = 0; i < 24; ++i) old->forecast.today[i] = now.forecast.today[i];
+  old->hasAir = now.hasAir;
+  old->air = now.air;
+  old->airAt = now.airAt;
+  old->attemptAt = 1234;
+
+  // The file as the build before wrote it.
+  std::vector<uint8_t> file(sizeof(blob::Header) + sizeof(CacheFiveDays));
+  const blob::Header head = blob::head(blob::Kind::Cache, blob::kCacheVersionFiveDays, sizeof(CacheFiveDays));
+  memcpy(file.data(), &head, sizeof(head));
+  memcpy(file.data() + sizeof(head), old.get(), sizeof(CacheFiveDays));
+
+  // Read as CosmosStore.cpp readCache() reads it: not this build's layout, the five-day one, widened.
+  blob::Header read{};
+  memcpy(&read, file.data(), sizeof(read));
+  EXPECT_FALSE(blob::accepts(read, blob::Kind::Cache, blob::kCacheVersion, sizeof(Cache)));
+  ASSERT_TRUE(blob::accepts(read, blob::Kind::Cache, blob::kCacheVersionFiveDays, sizeof(CacheFiveDays)));
+  auto back = std::make_unique<CacheFiveDays>();
+  memcpy(back.get(), file.data() + sizeof(read), sizeof(CacheFiveDays));
+  auto loaded = std::make_unique<State>();
+  loaded->loaded = true;
+  loaded->settings = newYork();
+  cache::fromFiveDays(*back, loaded->cache);
+  EXPECT_STREQ(loaded->cache.placeName, "New York");
+  EXPECT_EQ(loaded->cache.attemptAt, 1234);
+  EXPECT_EQ(loaded->cache.air.aqi, now.air.aqi);
+  for (int i = 5; i < ::cosmos::weather::Forecast::kDays; ++i) EXPECT_EQ(loaded->cache.forecast.days[i].weekday, -1) << i;
+  auto w = std::make_unique<Weather>();
+  ASSERT_TRUE(snapshot::makeWeather(*loaded, true, *w));
+  EXPECT_EQ(w->dayCount, 5);  // fewer rows until the next update
+  for (int i = 0; i < 5; ++i) EXPECT_EQ(w->days[i].high, now.forecast.days[i].high) << i;
+  EXPECT_EQ(w->temperature, now.forecast.temperature);
+}
+
 TEST(CosmosData, NextHoursStopAtTheFirstMissing) {
   const auto s = stateWithWeather();
   s->cache.forecast.next[2].hour = -1;

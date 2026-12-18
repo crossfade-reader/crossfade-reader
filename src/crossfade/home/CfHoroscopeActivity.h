@@ -9,6 +9,7 @@
 
 #include "activities/Activity.h"
 #include "crossfade/ui/CfUi.h"
+#include "util/PsramFirst.h"
 
 namespace cf::home {
 
@@ -43,13 +44,13 @@ class CfHoroscopeActivity final : public Activity {
     // Label: a section's name. Text: a paragraph. Scores: the score card (n = the five scores). Transit: a
     // transit's name (value = its strength). When: the small line under it. Tip: one of its tips.
     enum Kind : uint8_t { Label, Text, Scores, Transit, When, Tip } kind;
-    std::string text;
+    psram::String text;  // 7a-26: from PSRAM (util/PsramFirst.h)
     uint8_t value = 0;
     int8_t n[5] = {-1, -1, -1, -1, -1};
   };
   enum Hit : int16_t { HitUpdate = 1, HitSetUp };
   // sign: the one today's reading names (cosmos::Reading::kNoSign without one).
-  void build(std::vector<Line>& out, uint8_t& sign) const;
+  void build(psram::Vector<Line>& out, uint8_t& sign) const;
   void turn(int delta);
   void update(bool tapped = true);
   void openSetUp();
@@ -62,6 +63,10 @@ class CfHoroscopeActivity final : public Activity {
   int page_ = 0;
   int pages_ = 1;  // as the last frame laid it out
   bool cleanNext_ = true;
+  // 7a-26: the internal heap when the page opened, for one line once its first frame is laid out.
+  bool logBuilt_ = false;
+  uint32_t openFree_ = 0;
+  uint32_t openLargest_ = 0;
 };
 
 }  // namespace cf::home

@@ -68,9 +68,30 @@ void ActivityManager::begin() {
   // (~3.5KB on Xtensa) with the scan converter's FT_RENDER_POOL_SIZE (4KB)
   // stack-resident band pool on top — a measured ~8KB peak that trips the
   // canary on an 8KB stack. Vector-font boards all have PSRAM-class RAM.
-  constexpr uint32_t renderTaskStackBytes = 16384;
+  // 6t-3 TEST ONLY: 10 KB (was 16). The 6t-1 census saw at most 6.3 KB used; the ~8 KB FreeType peak above leaves
+  // little over it, so this must not ship before a TrueType run.
+  constexpr uint32_t renderTaskStackBytes = 10240;
 #else
   constexpr uint32_t renderTaskStackBytes = 8192;
+#endif
+#if !defined(SIMULATOR) && (defined(BOARD_HAS_PSRAM) || CONFIG_SPIRAM)
+  // 7a-24 (CrossFade, item 1): the render task's stack in PSRAM: 10.5 KB of internal RAM back while the earbuds,
+  // Wi-Fi and a station share what is left (7a-23's census: about 8 KB free). And at its full 16 KB again there, so the
+  // FreeType peak above has room (the 10 KB internal stack was a 6t-3 test only). A task with its stack in PSRAM must
+  // not reach code that turns the flash cache off (flash or NVS writes and reads, OTA, partition reads): render()
+  // draws from RAM and the SD card only; the one NVS read a render could reach (the device secret, a protected book's
+  // cover) is made at start-up first (main.cpp). Never deleted (a task made WithCaps does not delete itself cleanly).
+  // Without PSRAM (or short of it) the stack is internal, as before.
+  constexpr uint32_t renderTaskPsramStackBytes = 16384;
+  if (xTaskCreatePinnedToCoreWithCaps(&renderTaskTrampoline, "ActivityManagerRender", renderTaskPsramStackBytes, this,
+                                      1, &renderTaskHandle, renderTaskCore,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    renderTaskHandle = nullptr;
+  }
+  if (renderTaskHandle) {
+    LOG_INF("ACT", "Render task stack in PSRAM (%u bytes)", static_cast<unsigned>(renderTaskPsramStackBytes));
+    return;
+  }
 #endif
   xTaskCreatePinnedToCore(&renderTaskTrampoline, "ActivityManagerRender",
                           renderTaskStackBytes,  // Stack size

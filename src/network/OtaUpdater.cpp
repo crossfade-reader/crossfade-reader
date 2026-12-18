@@ -60,6 +60,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
   ReleaseJsonParser& releaseParser = *releaseParserPtr;
   releaseParser.setFirmwareAssetName("");
+  releaseParser.setChecksumsAssetName(cardupdate::kSumsAssetName);
   // Each board updates from crossfade-<version>-<device>.bin. The combined
   // C3 image uses x3-x4; other asset suffixes match their firmware board tag.
   const bool isX4 = board_tag::boardNameLen() == 2 && memcmp(board_tag::boardName(), "x4", 2) == 0;
@@ -68,7 +69,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
     snprintf(assetSuffix, sizeof(assetSuffix), "-%.*s", static_cast<int>(board_tag::boardNameLen()),
              board_tag::boardName());
   }
-  char assetName[48] = {};
+  char assetFile[48] = {};
   bool assetNameSet = false;
 #if CROSSFADE_AUDIO
   const HttpDownloader::AgentOverride agent(cf::about::userAgent());  // CrossFade's own releases
@@ -79,9 +80,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
       releaseParser.feed(reinterpret_cast<const char*>(data + offset), 1);
       offset++;
       if (releaseParser.foundTag()) {
-        snprintf(assetName, sizeof(assetName), "%s%s%s.bin", kCrossFadeAssetPrefix,
+        snprintf(assetFile, sizeof(assetFile), "%s%s%s.bin", kCrossFadeAssetPrefix,
                  versionOfTag(releaseParser.getTagName()), assetSuffix);
-        releaseParser.setFirmwareAssetName(assetName);
+        releaseParser.setFirmwareAssetName(assetFile);
         assetNameSet = true;
       }
     }
@@ -107,17 +108,20 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   }
 
   if (!releaseParser.foundFirmware()) {
-    LOG_INF("OTA", "No %s asset in latest release", assetName);
+    LOG_INF("OTA", "No %s asset in latest release", assetFile);
     return NO_UPDATE;
   }
 
   latestVersion = versionOfTag(releaseParser.getTagName());
   otaUrl = releaseParser.getFirmwareUrl();
+  assetName = assetFile;
+  checksumsUrl = releaseParser.foundChecksums() ? releaseParser.getChecksumsUrl() : "";
   otaSize = releaseParser.getFirmwareSize();
   totalSize = otaSize;
   updateAvailable = true;
 
-  LOG_DBG("OTA", "Found update: tag=%s size=%zu", latestVersion.c_str(), otaSize);
+  LOG_DBG("OTA", "Found update: tag=%s size=%zu checksums=%s", latestVersion.c_str(), otaSize,
+          checksumsUrl.empty() ? "no" : "yes");
   LOG_DBG("OTA", "Firmware URL: %s", otaUrl.c_str());
   return OK;
 }
@@ -172,14 +176,29 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return UPDATE_OLDER_ERROR;
   }
 
+  if (usesCard()) {
+    cardupdate::Source source;
+    source.url = otaUrl;
+    source.size = otaSize;
+    source.version = latestVersion;
+    if (checksumsUrl.empty()) {
+      LOG_INF("OTA", "Release has no %s: the image's own checks only", cardupdate::kSumsAssetName);
+    } else {
+      cardError = expectedSha(source);
+      if (cardError != cardupdate::Error::None) return CARD_UPDATE_ERROR;
+    }
+    return installFrom(source, onProgress, ctx);
+  }
+
   // esp_https_ota is hardwired to esp-tls/mbedTLS, whose precompiled build on this
   // package can't negotiate TLS 1.3 (see SecureClient.h). Drive the OTA partition
   // ourselves and stream the firmware through HttpDownloader, which runs over
   // wolfSSL when FREEINK_NET_WOLFSSL is set, reusing its redirect handling for the
   // GitHub -> CDN hop.
   const esp_partition_t* updatePartition = esp_ota_get_next_update_partition(nullptr);
-  if (!updatePartition) {
-    LOG_ERR("OTA", "No OTA partition available");
+  const esp_partition_t* runningPartition = esp_ota_get_running_partition();
+  if (!updatePartition || (runningPartition && updatePartition->address == runningPartition->address)) {
+    LOG_ERR("OTA", "No second OTA partition, and no update by way of the card in this build");
     return INTERNAL_UPDATE_ERROR;
   }
 
@@ -273,5 +292,61 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   }
 
   LOG_INF("OTA", "Update completed");
+  return OK;
+}
+
+// The image's line in the release's SHA256SUMS.txt (small: one line per asset).
+cardupdate::Error OtaUpdater::expectedSha(cardupdate::Source& source) const {
+  constexpr size_t kMaxSums = 16 * 1024;
+  std::string sums;
+#if CROSSFADE_AUDIO
+  const HttpDownloader::AgentOverride agent(cf::about::userAgent());
+#endif
+  const bool ok = HttpDownloader::fetchUrl(checksumsUrl, [&sums](const uint8_t* data, size_t len) {
+    if (sums.size() + len > kMaxSums) return false;
+    sums.append(reinterpret_cast<const char*>(data), len);
+    return true;
+  });
+  if (!ok) {
+    LOG_ERR("OTA", "%s did not download (HTTP %d)", cardupdate::kSumsAssetName, HttpDownloader::lastStatus());
+    return cardupdate::Error::Download;
+  }
+  if (!cardupdate::findSum(sums.data(), sums.size(), assetName.c_str(), source.sha)) {
+    LOG_ERR("OTA", "%s does not list %s", cardupdate::kSumsAssetName, assetName.c_str());
+    return cardupdate::Error::NoSums;
+  }
+  source.haveSha = true;
+  char hex[cardupdate::kShaHexLen + 1];
+  cardupdate::toHex(source.sha, cardupdate::kShaLen, hex);
+  LOG_INF("OTA", "%s lists %s as %s", cardupdate::kSumsAssetName, assetName.c_str(), hex);
+  return cardupdate::Error::None;
+}
+
+OtaUpdater::OtaUpdaterError OtaUpdater::installFrom(const cardupdate::Source& source, ProgressCallback onProgress,
+                                                    void* ctx) {
+  struct Relay {
+    OtaUpdater* self;
+    ProgressCallback onProgress;
+    void* ctx;
+  };
+  Relay relay{this, onProgress, ctx};
+  cardupdate::ProgressSink sink;
+  sink.ctx = &relay;
+  sink.fn = [](void* p, const cardupdate::Phase phase, const size_t done, const size_t total) {
+    auto* r = static_cast<Relay*>(p);
+    r->self->cardPhase = phase;
+    r->self->processedSize = done;
+    r->self->totalSize = total;
+    if (r->onProgress) r->onProgress(r->ctx);
+  };
+  cardPending = false;
+  cardPhase = cardupdate::Phase::Download;
+  processedSize = 0;
+  totalSize = source.size;
+  LOG_INF("OTA", "Update by way of the SD card: version '%s'", source.version.c_str());
+  cardError = cardupdate::prepare(source, sink);
+  if (cardError == cardupdate::Error::WrongDevice) return WRONG_DEVICE_ERROR;
+  if (cardError != cardupdate::Error::None) return CARD_UPDATE_ERROR;
+  cardPending = true;
   return OK;
 }

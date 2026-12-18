@@ -11,8 +11,9 @@
 
 namespace cf::settings {
 
-// Settings > System > the About card's "Device info", in the CrossFade look: the firmware (CrossFade's version and
-// the CrossPoint release it is based on), the device, the SD card and the hardware under section labels, a Licences
+// Settings > System > About > "Device info", in the CrossFade look: CrossFade's mark and name with its whole version
+// and "Community built, on CrossPoint." at the top (what the About card carried), the CrossPoint release it is based
+// on, the device, the SD card and the hardware under section labels, a Licences
 // row, and the project's statement as text. Label at the left, value at the right; a value too wide for that goes
 // on the line under its label. Paged with the "1 of N" footer. The labels are plain English on every unit, as on
 // CrossPoint's About page (support reads these screens in any language). CrossPoint's own About page
@@ -30,7 +31,7 @@ class CfDeviceInfoActivity final : public Activity {
 
  private:
   enum Hit : int16_t { HitLicences = 1, HitFooter };
-  enum class Kind : uint8_t { Value, Link, Text };
+  enum class Kind : uint8_t { Brand, Value, Link, Text };
   struct Block {
     Kind kind;
     const char* heading;  // the section it starts; nullptr = the section of the block before

@@ -269,9 +269,11 @@ bool AppCanvas::drawBmpFile(const char* path, const int x, const int y, const in
   HalFile file;
   if (!path || !Storage.openFileForRead("APPS", path, file)) return false;
   Bitmap bitmap(file);
-  const bool drawn =
-      bitmap.parseHeaders() == BmpReaderError::Ok && gfx_.drawBitmap(bitmap, originX_ + x, originY_ + y, w, h);
-  return drawn;
+  if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
+  // A picture smaller than its box (a wide station logo fitted into a square) sits in the middle of it.
+  const int dx = bitmap.getWidth() < w ? (w - bitmap.getWidth()) / 2 : 0;
+  const int dy = bitmap.getHeight() < h ? (h - bitmap.getHeight()) / 2 : 0;
+  return gfx_.drawBitmap(bitmap, originX_ + x + dx, originY_ + y + dy, w, h);
 }
 
 }  // namespace apps

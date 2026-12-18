@@ -164,6 +164,24 @@ bool makeThumb(const recent::Item& item, const int slot) {
 
 bool thumbPutOff() { return putOff; }
 
+namespace {
+// The sign for an item without a picture: what it is. 7a: a radio station (a Music entry) has the radio sign, as
+// the music sleep screen draws it.
+audio::blankart::Kind signFor(const recent::Item& item) {
+  switch (item.kind) {
+    case recent::Kind::Book:
+      return audio::blankart::Kind::Book;
+    case recent::Kind::Episode:
+      return audio::blankart::Kind::Podcast;
+    case recent::Kind::Audiobook:
+      return audio::blankart::Kind::Audiobook;
+    case recent::Kind::Album:
+    default:
+      return recent::isStation(item) ? audio::blankart::Kind::Radio : audio::blankart::Kind::Music;
+  }
+}
+}  // namespace
+
 void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, const int x, const int y,
                 const int size) {
   const bool inverted = display.isInverted();
@@ -192,11 +210,7 @@ void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, 
   const int tx = x + (size - tw) / 2;
   const int ty = y + (size - th) / 2;
   fill(r, tx, ty, tw, th, kBlankTile);
-  const audio::blankart::Kind sign = book                                    ? audio::blankart::Kind::Book
-                                     : item.kind == recent::Kind::Episode   ? audio::blankart::Kind::Podcast
-                                     : item.kind == recent::Kind::Audiobook ? audio::blankart::Kind::Audiobook
-                                                                            : audio::blankart::Kind::Music;
-  audio::blankart::drawSign(sign, tx, ty + (th - tw) / 2, tw, [&](const int px, const int py) {
+  audio::blankart::drawSign(signFor(item), tx, ty + (th - tw) / 2, tw, [&](const int px, const int py) {
     pixel(r, px, py, kPaper);
     if (inverted) r.drawPixel(px, py, true);
   });
@@ -243,11 +257,7 @@ void fitWithSign(const GfxRenderer& r, const Thumb& t, const audio::blankart::Ki
 
 void drawFit(const GfxRenderer& r, const Thumb& t, const recent::Item& item, const int x, const int y, const int w,
              const int h) {
-  const audio::blankart::Kind sign = item.kind == recent::Kind::Book        ? audio::blankart::Kind::Book
-                                     : item.kind == recent::Kind::Episode   ? audio::blankart::Kind::Podcast
-                                     : item.kind == recent::Kind::Audiobook ? audio::blankart::Kind::Audiobook
-                                                                            : audio::blankart::Kind::Music;
-  fitWithSign(r, t, sign, x, y, w, h);
+  fitWithSign(r, t, signFor(item), x, y, w, h);
 }
 
 void drawBookFit(const GfxRenderer& r, const Thumb& t, const int x, const int y, const int w, const int h,

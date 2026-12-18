@@ -286,6 +286,7 @@ void Player::volumeStep(const int delta) {
 // --- Books ------------------------------------------------------------------
 
 bool Player::playBook(const char* bookPath, const bool startPaused) {
+  leaveRadio();
   ensureOutput();
   if (source_ == Source::Book && book_ && strcmp(book_->path(), bookPath) == 0 && state_ != PlayState::Stopped) {
     if (state_ == PlayState::Paused && !startPaused) resume();
@@ -332,6 +333,7 @@ bool Player::playBook(const char* bookPath, const bool startPaused) {
 // --- Podcasts -----------------------------------------------------------------
 
 bool Player::playEpisode(const EpisodeToPlay& e, const bool startPaused) {
+  leaveRadio();
   ensureOutput();
   if (source_ == Source::Podcast && episode_ && strcmp(episode_->path, e.path) == 0 && state_ != PlayState::Stopped) {
     if (state_ == PlayState::Paused && !startPaused) resume();
@@ -408,7 +410,8 @@ void Player::leWaitMark() {
 
 void Player::leWaitArm() {
   leWaiting_ = Output::get().route() == OutputRoute::LeAudio &&
-               (source_ == Source::Book || source_ == Source::Music || source_ == Source::Podcast);
+               (source_ == Source::Book || source_ == Source::Music || source_ == Source::Podcast ||
+                source_ == Source::Radio);
 }
 
 void Player::startFile(const int file, const uint32_t positionMs, const bool paused) {
@@ -430,8 +433,26 @@ void Player::startFile(const int file, const uint32_t positionMs, const bool pau
   bump();
 }
 
+void Player::refreshBook(const char* bookPath) {
+  if (source_ != Source::Book || !book_ || !bookPath || strcmp(book_->path(), bookPath) != 0) return;
+  if (state_ == PlayState::Playing) return;  // nothing downloads while a book plays
+  BookMeta* fresh = new (std::nothrow) BookMeta();
+  if (!fresh || !fresh->load(bookPath) || fresh->fileCount() < book_->fileCount()) {
+    delete fresh;
+    return;
+  }
+  delete book_;
+  book_ = fresh;
+  chapter_ = book_->chapterAt(item_, positionMs_);
+  if (state_ != PlayState::Stopped) queueNext();
+  log::line("book: %s now has %d of %d chapters on the card", book_->title(), book_->chaptersOnCard(),
+            book_->chapterCount());
+  bump();
+}
+
 void Player::playChapter(const int chapter) {
   if (!book_ || chapter < 0 || chapter >= book_->chapterCount()) return;
+  if (!book_->onCard(chapter)) return;  // 7a: known from a download's list, its file not on the card yet
   const BookChapter& ch = book_->chapter(chapter);
   EngineStatus st;
   Engine::get().status(st);
@@ -504,8 +525,9 @@ void Player::saveNow() {
 
 // --- Music ------------------------------------------------------------------
 
-void Player::playSongs(const std::vector<uint32_t>& ids, const int start, const bool shuffle, const bool everySong) {
+void Player::playSongs(const SongIds& ids, const int start, const bool shuffle, const bool everySong) {
   if (ids.empty()) return;
+  leaveRadio();
   everySong_ = everySong;
   songStarts_.fetch_add(1);
   ensureOutput();
@@ -650,6 +672,28 @@ void Player::togglePause() {
 void Player::pause() {
   leWaiting_ = false;
   if (state_ != PlayState::Playing) return;
+  if (source_ == Source::Radio && radioEngineOn_ && radioLive_) {
+    // 7a-2: the engine waits on the stream and the service keeps buffering (radio/RadioDevice.cpp): play goes on
+    // from here at once, a little behind the station.
+    Engine::get().pause();
+    state_ = PlayState::Paused;
+    pausedAt_ = millis();
+    log::line("radio: paused, the stream is kept");
+    bump();
+    return;
+  }
+  if (source_ == Source::Radio) {
+    // Not playing yet: the stream ends, and play opens it again.
+    Engine::get().stop();
+    radioEngineOn_ = false;
+    radioLive_ = false;
+    state_ = PlayState::Paused;
+    pausedAt_ = millis();
+    if (radioHooks.stop) radioHooks.stop();
+    log::line("radio: stopped");
+    bump();
+    return;
+  }
   Engine::get().pause();
   state_ = PlayState::Paused;
   pausedAt_ = millis();
@@ -674,6 +718,30 @@ void Player::resume() {
   leWaiting_ = false;
   leWaitMark();  // 4c.3: a resume the earbuds are not ready for waits for the link's next word, not an old one
   ensureOutput();
+  if (source_ == Source::Radio && radioEngineOn_ && state_ == PlayState::Paused) {
+    OutputStatus os;
+    Output::get().status(os);
+    EngineStatus es;
+    Engine::get().status(es);
+    if (os.streamRate != 0 && es.loaded && !es.failed && !es.stalled && es.serial == serialBase_) {
+      Engine::get().resume();
+      state_ = PlayState::Playing;
+      log::line("radio: play, from the kept stream");
+      bump();
+      return;
+    }
+    Engine::get().stop();  // the output or the engine went meanwhile: the station is opened again
+  }
+  if (source_ == Source::Radio) {
+    state_ = PlayState::Playing;
+    failed_ = false;
+    radioLive_ = false;
+    radioEngineOn_ = false;
+    if (radioHooks.start) radioHooks.start();
+    log::line("radio: play");
+    bump();
+    return;
+  }
   if (source_ == Source::Book && book_) {
     if (state_ == PlayState::Stopped) {
       startFile(item_, positionMs_, false);
@@ -717,6 +785,15 @@ void Player::resume() {
 void Player::stop() {
   leWaiting_ = false;
   if (source_ == Source::None) return;
+  if (source_ == Source::Radio) {
+    Engine::get().stop();
+    radioEngineOn_ = false;
+    radioLive_ = false;
+    state_ = PlayState::Stopped;
+    if (radioHooks.stop) radioHooks.stop();
+    bump();
+    return;
+  }
   saveNow();
   Engine::get().stop();
   state_ = PlayState::Stopped;
@@ -725,6 +802,10 @@ void Player::stop() {
 }
 
 void Player::skip(const int direction) {
+  if (source_ == Source::Radio) {
+    if (radioHooks.skip) radioHooks.skip(direction);
+    return;
+  }
   if (source_ == Source::Podcast) {
     jump(direction < 0 ? -15 : 30);
     return;
@@ -736,7 +817,7 @@ void Player::skip(const int direction) {
     if (direction < 0) {
       if (into <= kRestartItemAfterMs && chapter_ > 0) target = chapter_ - 1;
     } else {
-      if (chapter_ + 1 >= book_->chapterCount()) return;
+      if (chapter_ + 1 >= book_->chapterCount() || !book_->onCard(chapter_ + 1)) return;
       target = chapter_ + 1;
     }
     playChapter(target);
@@ -800,7 +881,157 @@ void Player::seekInItem(const uint32_t ms) {
   bump();
 }
 
+// --- Radio (7a) -------------------------------------------------------------
+
+RadioHooks radioHooks;
+
+namespace {
+RadioNow* g_radio = nullptr;  // PSRAM, made with the first station
+}
+
+// The radio's Wi-Fi stays on for a few minutes after a station or its lists were last used, and holds about 21 KB of
+// internal RAM. 7a-11: it is not let go here (earbuds that stream already need none of it, and back on the station a
+// minute later the join took 17 s): an earbud stream that has to start and finds too little asks for it
+// (leaudio::memoryAsked(), answered by radio::device::loop()).
+void Player::leaveRadio() {
+  if (source_ != Source::Radio) return;
+  Engine::get().stop();
+  radioEngineOn_ = false;
+  radioLive_ = false;
+  source_ = Source::None;
+  state_ = PlayState::Stopped;
+  if (radioHooks.stop) radioHooks.stop();
+  log::line("radio: left for something else");
+}
+
+void Player::playRadio(const RadioNow& what) {
+  if (!g_radio) {
+    void* mem = psramAlloc(sizeof(RadioNow));
+    if (!mem) return;
+    g_radio = new (mem) RadioNow();
+  }
+  ensureOutput();
+  if (source_ != Source::Radio) {
+    saveNow();
+    if (state_ == PlayState::Playing) pause();
+    Engine::get().stop();
+  } else {
+    Engine::get().stop();
+  }
+  const bool fresh = volume_ < 0;
+  *g_radio = what;
+  source_ = Source::Radio;
+  state_ = PlayState::Playing;
+  sleep_ = SleepTimer::Off;
+  sleepRequest_ = false;
+  speed_ = 1.0f;
+  failed_ = false;
+  radioEngineOn_ = false;
+  radioLive_ = false;
+  positionMs_ = 0;
+  durationMs_ = 0;
+  leWaiting_ = false;
+  leWaitMark();
+  if (fresh) applyStartingVolume(Source::Music);
+#ifdef SIMULATOR
+  radioLive_ = true;  // no network or sound there: the screen as it is while a station plays
+#endif
+  log::line("radio: %s", what.name);
+  bump();
+}
+
+void Player::radioStreamReady(const char* codec) {
+  if (source_ != Source::Radio || state_ != PlayState::Playing) return;
+  char path[16];
+  snprintf(path, sizeof(path), "radio:%s", codec && strcmp(codec, "mp3") == 0 ? "mp3" : "aac");
+  serialBase_ = Engine::get().play(path, 0, 1.0f, true);
+  itemAtBase_ = 0;
+  item_ = 0;
+  radioEngineOn_ = true;
+  radioLive_ = false;
+  failed_ = false;
+  bump();
+}
+
+void Player::radioInfo(const RadioNow& what) {
+  if (source_ != Source::Radio || !g_radio) return;
+  *g_radio = what;
+  bump();
+}
+
+unsigned long Player::radioHeldMs() const { return millis() - pausedAt_; }
+
+void Player::radioDrop() {
+  if (!radioHeld()) return;
+  Engine::get().stop();
+  radioEngineOn_ = false;
+  radioLive_ = false;
+  log::line("radio: paused too long, the stream is let go");
+  bump();
+}
+
+void Player::radioRebuffer(const bool waiting) {
+  if (source_ != Source::Radio || state_ != PlayState::Playing || !radioEngineOn_) return;
+  if (waiting) {
+    Engine::get().pause();
+    radioLive_ = false;
+  } else {
+    Engine::get().resume();
+  }
+  bump();
+}
+
+void Player::radioFailed() {
+  if (source_ != Source::Radio) return;
+  Engine::get().stop();
+  radioEngineOn_ = false;
+  radioLive_ = false;
+  failed_ = true;
+  state_ = PlayState::Paused;
+  pausedAt_ = millis();
+  log::line("radio: the station could not be played");
+  bump();
+}
+
+// The engine on a station's stream. The stream's own trouble (a dropout, a station that goes away) is the service's:
+// it fills the source again or calls radioFailed(). Here only the output's.
+void Player::onRadioEngine() {
+  if (!radioEngineOn_ || state_ != PlayState::Playing) return;
+  EngineStatus st;
+  Engine::get().status(st);
+  if (st.serial != serialBase_) return;  // the play command has not reached the decode task yet
+  if (st.failed || st.stalled) {
+    const bool noOutput = st.stalled || strcmp(st.error, "no output") == 0;
+    log::line("radio: %s", noOutput ? "no output to play into" : st.error);
+    Engine::get().stop();
+    radioEngineOn_ = false;
+    radioLive_ = false;
+    failed_ = !noOutput;
+    state_ = PlayState::Paused;
+    pausedAt_ = millis();
+    if (radioHooks.stop) radioHooks.stop();
+    // The earbuds are looked for: play goes on when they stream. 7a-11: one that comes back asks for the radio's idle
+    // Wi-Fi itself if its stream start is short of internal RAM; play joins Wi-Fi again after (earbudsFirst()).
+    if (noOutput) leWaitArm();
+    bump();
+    return;
+  }
+  if (st.ended) {
+    // Nothing came for the decoder's wait: the service connects again and calls radioStreamReady(), or gives up.
+    radioEngineOn_ = false;
+    radioLive_ = false;
+    bump();
+    return;
+  }
+  positionMs_ = st.positionMs;
+  if (!radioLive_ && st.running && st.positionMs > 0) {
+    radioLive_ = true;
+    bump();
+  }
+}
+
 void Player::playTestSound() {
+  leaveRadio();
   ensureOutput();
   if (source_ == Source::Test) return;
   testResume_ = active() ? source_ : Source::None;
@@ -811,6 +1042,27 @@ void Player::playTestSound() {
   }
   if (volume_ < 0) applyStartingVolume(Source::Book);
   serialBase_ = Engine::get().play("tone:", 0, 1.0f, true);
+  itemAtBase_ = item_;
+  source_ = Source::Test;
+  state_ = PlayState::Playing;
+  failed_ = false;
+  bump();
+}
+
+// 6t-8 test: the live station of the Wi-Fi test, played as the test sound is: what was playing is paused, and comes
+// back when the stream ends (Engine "radio:", audio/RadioSource.h).
+void Player::playRadioTest() {
+  leaveRadio();
+  ensureOutput();
+  if (source_ == Source::Test) return;
+  testResume_ = active() ? source_ : Source::None;
+  if (testResume_ != Source::None) {
+    testResumeMs_ = positionMs_;
+    testResumeItem_ = item_;
+    if (state_ == PlayState::Playing) pause();
+  }
+  if (volume_ < 0) applyStartingVolume(Source::Music);
+  serialBase_ = Engine::get().play("radio:", 0, 1.0f, true);
   itemAtBase_ = item_;
   source_ = Source::Test;
   state_ = PlayState::Playing;
@@ -850,6 +1102,10 @@ bool Player::takeSleepRequest() {
 }
 
 void Player::onEngine() {
+  if (source_ == Source::Radio) {
+    onRadioEngine();
+    return;
+  }
   EngineStatus st;
   Engine::get().status(st);
   if (st.failed && !failed_ && state_ != PlayState::Stopped) {
@@ -927,7 +1183,15 @@ void Player::onEngine() {
       return;
     }
     log::line("finished");
-    if (source_ == Source::Book && book_) {
+    if (source_ == Source::Book && book_ && book_->chaptersOnCard() < book_->chapterCount()) {
+      // 7a-17: the end of what is on the card of a book still coming in: not finished. The place stays at the end of
+      // its last chapter there, where the next one goes on once it has come (playBook() opens it there).
+      log::line("book: chapter %d of %d is not on the card yet: stopped there", book_->chaptersOnCard() + 1,
+                book_->chapterCount());
+      positionMs_ = durationMs_;
+      state_ = PlayState::Stopped;
+      saveNow();
+    } else if (source_ == Source::Book && book_) {
       bookState_.finished = 1;
       item_ = 0;
       positionMs_ = 0;
@@ -1085,6 +1349,16 @@ void Player::snapshot(NowPlaying& out) const {
     out.durationMs = durationMs_;
     out.cover = g_trackCover;
     copyTrunc(out.bookPath, sizeof(out.bookPath), g_track.path);
+  } else if (source_ == Source::Radio && g_radio) {
+    copyTrunc(out.title, sizeof(out.title), g_radio->name);
+    copyTrunc(out.artist, sizeof(out.artist), g_radio->song);
+    copyTrunc(out.album, sizeof(out.album), g_radio->line);
+    out.index = g_radio->index;
+    out.count = g_radio->count;
+    out.positionMs = positionMs_;
+    out.cover = g_radio->logo;
+    out.radioLive = radioLive_;
+    out.radioFavourite = g_radio->favourite;
   }
 }
 

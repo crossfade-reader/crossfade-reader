@@ -74,6 +74,8 @@ class HalStorage {
   bool exists(const char* path);
   bool remove(const char* path);
   bool rename(const char* from, const char* to);
+  // A folder and everything under it (as the device's and the simulator's removeDir).
+  bool removeDir(const char* path);
 
   // --- Test helpers ---
   void reset() {

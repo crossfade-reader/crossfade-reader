@@ -229,7 +229,7 @@ const std::string& MusicLibrary::playlistName(const int i) {
   return playlists_[i];
 }
 
-void MusicLibrary::playlistTracks(const int i, std::vector<uint32_t>& ids) {
+void MusicLibrary::playlistTracks(const int i, std::vector<uint32_t, psram::Allocator<uint32_t>>& ids) {
   ids.clear();
   if (!open_ || i < 0 || i >= playlistCount()) return;
   char path[300];
@@ -239,7 +239,7 @@ void MusicLibrary::playlistTracks(const int i, std::vector<uint32_t>& ids) {
   if (!f.open(path)) return;
   struct Ctx {
     MusicLibrary* lib;
-    std::vector<uint32_t>* ids;
+    std::vector<uint32_t, psram::Allocator<uint32_t>>* ids;
   } ctx{this, &ids};
   parseM3u(
       f, kPlaylistDir,

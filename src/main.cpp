@@ -12,6 +12,7 @@
 #include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
+#include <DeviceSecret.h>
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
 #include <I18n.h>
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -50,9 +52,12 @@
 #include "activities/ActivityManager.h"
 #include "activities/boot_sleep/CfBootArt.h"
 #include "activities/network/UsbDriveActivity.h"
+#include "activities/settings/OtaUpdateActivity.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/CardUpdater.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #if CROSSFADE_AUDIO
@@ -62,12 +67,19 @@
 #include "network/NetSession.h"
 #include "apps/AudioSleep.h"
 #include "audio/AudioLog.h"
+#if CROSSFADE_AUDIO_LE
+#include "audio/LeAudioLink.h"
+#endif
 #include "util/BackgroundService.h"
 #endif
 #if CROSSFADE_AUDIO_LE
 #include "leaudio/LeAudioRadio.h"
+#include "network/WifiEarbudTest.h"
 #endif
+#include "radio/RadioConsole.h"
+#include "radio/RadioService.h"
 #include "util/ButtonNavigator.h"
+#include "util/MemCensus.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
@@ -89,7 +101,9 @@
 // where CONFIG_ARDUINO_LOOP_STACK_SIZE from sdkconfig is baked in and ignored.
 // Vector-font boards only: without TTF the stock loop stack has always sufficed,
 // and non-PSRAM boards need the 16KB back in DRAM.
-SET_LOOP_TASK_STACK_SIZE(24 * 1024)
+// 6t-3 TEST ONLY: 16 KB (was 24). The 6t-1 census saw at most 10.7 KB used without a TrueType font; FreeType is
+// not measured, so this must not ship before it is.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024)
 #endif
 
 GfxRenderer renderer(display);
@@ -827,8 +841,26 @@ void setupDisplayAndFonts(bool seamless = false) {
 
   display.begin(seamless);
   renderer.begin();
+  // 7a-24: the device secret (NVS) read, or made, here on the main task: the render task's stack is in PSRAM
+  // (ActivityManager.cpp), where an NVS read or write (the flash cache off) must not happen, and a protected book's
+  // cover drawn there would otherwise ask for it first. Kept in RAM from now on (DeviceSecret.cpp).
+  {
+    uint8_t secret[32];
+    deviceSecret(secret);
+    memset(secret, 0, sizeof(secret));
+  }
+#if CROSSFADE_AUDIO_LE
+  // rc2: the remembered earbuds (NVS) read here as well, for the same reason. The link reads them at its first
+  // status() before its task runs, and Settings' Audio row and Settings > Audio ask that on the render task (rc1: the
+  // crash on opening Settings after a wake). Read once per start-up; every later status() answers from RAM.
+  if (audio::LeLink* link = audio::defaultLeLink()) {
+    audio::LeLinkStatus st;
+    link->status(st);
+  }
+#endif
   activityManager.begin();
   LOG_DBG("MAIN", "Display initialized");
+  memcensus::step("screen, renderer, activity manager");
 
   // Initialize font decompressor for compressed reader fonts
   if (!fontDecompressor.init()) {
@@ -853,7 +885,32 @@ void setupDisplayAndFonts(bool seamless = false) {
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 
   LOG_DBG("MAIN", "Fonts setup");
+  memcensus::step("fonts");
 }
+
+#if CF_CARD_INSTALLER && CF_TEST_TOOLS
+void startConsoleUpdate(const char* words) {
+  cardupdate::ConsoleRequest request;
+  if (!cardupdate::parseConsole(words, request)) {
+    logSerial.printf(
+        "[CARDUPD] CMD:UPDATE URL <http(s) address> [<sha256>] | CMD:UPDATE FILE </path/on/card> [<sha256>]\n");
+    return;
+  }
+  if (!cardupdate::possible()) {
+    logSerial.printf("[CARDUPD] this reader cannot update by way of the card (app slot, factory slot or installer)\n");
+    return;
+  }
+  cardupdate::Source source;
+  (request.fromCard ? source.cardPath : source.url) = request.where;
+  source.haveSha = request.haveSha;
+  memcpy(source.sha, request.sha, sizeof(source.sha));
+  source.version = "console";
+  // The address itself is logged once, without its user and password, when the download starts (CardUpdater.cpp).
+  LOG_INF("CARDUPD", "console: update from %s%s%s", request.fromCard ? "card file " : "an address",
+          request.fromCard ? request.where : "", request.haveSha ? ", with its SHA-256" : "");
+  activityManager.pushActivity(std::make_unique<OtaUpdateActivity>(renderer, mappedInputManager, std::move(source)));
+}
+#endif
 
 void setup() {
   BoardConfig::holdPowerRails();
@@ -874,6 +931,7 @@ void setup() {
   LOG_INF("MAIN", "Starting CrossFade version %s", cf::about::crossfadeVersion());
   LOG_INF("MAIN", "CrossPoint base version %s", cf::about::crosspointVersion());
 #endif
+  memcensus::step("start of setup");  // 6t-1: [MEMSTEP] lines, development builds only (util/MemCensus.h)
 
   HalSystem::begin();
   // checkPanic() clears the watchdog capture marker after a successful SD
@@ -893,6 +951,7 @@ void setup() {
 
   gpio.begin();
   powerManager.begin();
+  memcensus::step("system, buttons, power");
 
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
   // applied on every STA/AP start rather than at each place that brings WiFi up.
@@ -933,6 +992,7 @@ void setup() {
 
   halTiltSensor.begin();
   halClock.begin();
+  memcensus::step("tilt sensor, clock");
 
 #if FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3
   LOG_INF("MAIN", "Hardware detect: %s", gpio.deviceIsX3() ? "X3" : "X4");
@@ -951,6 +1011,12 @@ void setup() {
 
   HalSystem::checkPanic();
 
+  // 7a-23: the card's four content folders (the transfer pages' destinations, CrossPointWebServer.cpp), made when
+  // missing so a new card shows them at first start. The apps still make theirs on use; there is no /radio.
+  for (const char* dir : {"/books", "/music", "/audiobooks", "/podcasts"}) {
+    if (!Storage.exists(dir)) Storage.mkdir(dir);
+  }
+
   APP_STATE.loadFromFile();
   // 5j: the last run was reset while a book was loading: that book is not "open" (ReaderOpenGuard.h).
   if (readerOpenGuard::takeInterrupted() && !APP_STATE.openEpubPath.empty()) {
@@ -959,6 +1025,9 @@ void setup() {
     APP_STATE.saveToFile();
   }
   LOG_INF("STORE", "SD card: %lu MB", static_cast<unsigned long>(Storage.sdTotalBytes() / (1024ull * 1024ull)));
+  // 7b: what the card installer left after an update by way of the card (network/CardUpdater.h).
+  const cardupdate::BootReport cardUpdateReport = cardupdate::takeBootReport();
+  memcensus::step("SD card, app state");
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
 
@@ -980,6 +1049,7 @@ void setup() {
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
   pluginevents::refreshSubscriptions();
+  memcensus::step("settings and stores");
   // Seed the system clock from the battery-backed RTC: on RTC boards it is the
   // only real clock across power-off, and time() is what plugin event
   // timestamps, TLS and file dates read. Placed before trustedtime::init(),
@@ -996,6 +1066,7 @@ void setup() {
   // timestamps, loan-expiry checks).
   trustedtime::init();
   bleturner::begin(pageturner::host, SETTINGS.ble);
+  memcensus::step("clock floor, page turner");
 
   switch (wakeupReason) {
     case HalGPIO::WakeupReason::PowerButton:
@@ -1050,6 +1121,7 @@ void setup() {
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
   Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
+  memcensus::step("front light");
   // No light to toggle: drop the action so single clicks do not wait for a double click.
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
@@ -1132,6 +1204,10 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+  } else if (cardUpdateReport.showFailure) {
+    // 7b: an update by way of the card did not install; the reader runs the firmware it had. Back goes Home.
+    activityManager.replaceActivity(
+        std::make_unique<OtaUpdateActivity>(renderer, mappedInputManager, cardUpdateReport));
 #if CROSSFADE_AUDIO
   } else if (const net::WifiPage wifiPage = net::takeBootWifiPage(); wifiPage != net::WifiPage::None) {
     // 6o: a Wi-Fi page asked for this restart (too little memory for Wi-Fi after the earbuds): straight into it.
@@ -1206,6 +1282,9 @@ void setup() {
   } else if (net::bootHas() && net::bootScreen() == net::Screen::Library) {
     // ... or from the Library: back on it, at the place it was left.
     activityManager.goToLibrary(/*returnToPlace=*/true);
+  } else if (net::bootHas() && net::bootScreen() == net::Screen::Audiobooks) {
+    // 7a-21: the quiet restart when the last download finished, made in Audiobooks: back into it.
+    if (!apps::audio_apps::open("audiobooks")) activityManager.goHome();
   } else if (net::bootHas() && net::bootScreen() == net::Screen::Podcasts) {
     // A Wi-Fi session started in Podcasts: back into it, as Home's own row opens it (the app replaces the screen;
     // its Back goes Home). The other screens are reached through Home (it opens the Weather or Calendar page).
@@ -1252,7 +1331,112 @@ void setup() {
 
   mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
+  memcensus::step("end of setup (first screen chosen)");
+  memcensus::brief("start-up");  // 7a-20: where the heap's blocks sit before anything has run
 }
+
+#if CF_TEST_TOOLS && !defined(SIMULATOR)
+// CMD:EPDWIN <step> [x y w h [flag]]: can the panel's controller refresh just a small rectangle? A development probe
+// of the Picco SE0400NQW47's 0x83 window (freeink-sdk Ssd2677Driver::debugWindowProbe), one step per command so the
+// screen can be looked at and photographed in between:
+//   1 baseline: the normal full-frame mode3 refresh, the rectangle inverted
+//   2 window = the rectangle (flag 01 by default), only its bytes sent: it should turn back
+//   3 the same (flag 00 by default): it should invert again; with flag 01 it is the white -> black test
+//   4 "to black" stripes written beside the rectangle without a refresh, then a window refresh of it (flag: 1 or 0,
+//     default 1): a stripe that darkens means the window does not limit what is driven
+//   6 cycle: N (default 4) times a window invert then a window restore, each with the flag (default 1), timing each
+//     refresh; ends restored: CMD:EPDWIN 6 [x y w h [flag [N]]]
+//   5 clean-up: the init window back and a full repaint of the screen
+// Coordinates are panel pixels as the controller scans them (800 x 480 landscape rows, not the screen as held), x and
+// w multiples of 8. The rectangle is the one given last; at first 48 x 44 mid-panel, about one key. Every step holds
+// the render lock; the rails stay on after 1-4. Other panels, and screens with gray on them, are refused.
+static void epdWindowProbe(const char* args) {
+  static uint16_t rect[4] = {376, 218, 48, 44};
+  int v[7] = {0, rect[0], rect[1], rect[2], rect[3], -1, 4};  // flag -1: the step's default
+  const int got = sscanf(args, "%d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+  if (got != 1 && got != 5 && got != 6 && got != 7) {
+    logSerial.printf("[EPDWIN] usage: CMD:EPDWIN <step 1-6> [x y w h [flag 1|0 [cycles, step 6, 1-12]]]  "
+                     "(flag default: step 2 = 1, step 3 = 0, step 4 = 1, step 6 = 1)\n");
+    return;
+  }
+  if (got >= 5) {
+    for (int i = 1; i <= 4; i++) {
+      if (v[i] < 0 || v[i] > 2000) {
+        logSerial.printf("[EPDWIN] not a rectangle: %d %d %d %d\n", v[1], v[2], v[3], v[4]);
+        return;
+      }
+    }
+    for (int i = 0; i < 4; i++) rect[i] = static_cast<uint16_t>(v[i + 1]);
+  }
+  freeink::PanelWindowProbe p;
+  p.step = static_cast<uint8_t>(v[0] < 0 || v[0] > 255 ? 0 : v[0]);
+  p.x = rect[0];
+  p.y = rect[1];
+  p.w = rect[2];
+  p.h = rect[3];
+  p.flag = v[5] < 0 ? (p.step == 3 ? 0x00 : 0x01) : (v[5] ? 0x01 : 0x00);
+  p.cycles = static_cast<uint8_t>(v[6] < 1 ? 1 : v[6] > 12 ? 12 : v[6]);
+  static const char* const kSteps[] = {"?", "baseline (full frame, mode3)", "window (restore)",
+                                       "window (invert again)", "stripes, then window", "clean-up",
+                                       "cycle (window invert + restore)"};
+  logSerial.printf("[EPDWIN] step %u, %s: flag %02X, rectangle x %u y %u w %u h %u", static_cast<unsigned>(p.step),
+                   kSteps[p.step <= 6 ? p.step : 0], static_cast<unsigned>(p.flag), static_cast<unsigned>(p.x),
+                   static_cast<unsigned>(p.y), static_cast<unsigned>(p.w), static_cast<unsigned>(p.h));
+  if (p.step == 6) logSerial.printf(", %u cycles", static_cast<unsigned>(p.cycles));
+  logSerial.printf("\n");
+  bool ran;
+  bool repainted = false;
+  unsigned long repaintMs = 0;
+  {
+    RenderLock lock;
+    ran = display.debugWindowProbe(p);
+    // Step 5: the frame the screen should show, as a full refresh that first cleans the glass (the driver was told
+    // the glass is unknown), so the driver's old plane is true again.
+    if (ran && p.step == 5 && display.getFrameBuffer()) {
+      const unsigned long t0 = millis();
+      display.displayBuffer(HalDisplay::FULL_REFRESH, true);
+      repaintMs = millis() - t0;
+      repainted = true;
+    }
+  }
+  if (!ran) {
+    logSerial.printf("[EPDWIN] step %u not run: %s\n", static_cast<unsigned>(p.step), p.note);
+    return;
+  }
+  if (p.windowSent) {
+    unsigned b[9];
+    for (int i = 0; i < 9; i++) b[i] = p.window[i];
+    logSerial.printf("[EPDWIN] 0x83 sent: %02X %02X %02X %02X %02X %02X %02X %02X %02X (x %u..%u, gates %u..%u, "
+                     "flag %02X), then the init value again\n",
+                     b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], (b[0] << 8) | b[1], (b[2] << 8) | b[3],
+                     (b[4] << 8) | b[5], (b[6] << 8) | b[7], b[8]);
+  }
+  for (unsigned i = 0; i < p.stripeCount; i++) {
+    logSerial.printf("[EPDWIN] stripe %u: x %u y %u w %u h %u\n", i + 1, static_cast<unsigned>(p.stripes[i][0]),
+                     static_cast<unsigned>(p.stripes[i][1]), static_cast<unsigned>(p.stripes[i][2]),
+                     static_cast<unsigned>(p.stripes[i][3]));
+  }
+  for (uint8_t i = 0; i < p.burstCount; i++) {
+    logSerial.printf("[EPDWIN] data, %s: %lu bytes, pack %lu us, SPI %lu us\n", p.bursts[i].what,
+                     static_cast<unsigned long>(p.bursts[i].bytes), static_cast<unsigned long>(p.bursts[i].packUs),
+                     static_cast<unsigned long>(p.bursts[i].spiUs));
+  }
+  if (p.refreshed) {
+    logSerial.printf("[EPDWIN] refresh mode3: LUT 535 bytes %lu us, power on %lu ms, BUSY %lu ms\n",
+                     static_cast<unsigned long>(p.lutUs), static_cast<unsigned long>(p.powerOnMs),
+                     static_cast<unsigned long>(p.busyMs));
+  }
+  for (uint8_t i = 0; i < p.cycleRefreshes; i++) {
+    logSerial.printf("[EPDWIN] cycle refresh %u (%s): SPI %lu us, BUSY %lu ms\n", i + 1, (i & 1) ? "restore" : "invert",
+                     static_cast<unsigned long>(p.cycleSpiUs[i]), static_cast<unsigned long>(p.cycleBusyMs[i]));
+  }
+  if (p.cycleRefreshes)
+    logSerial.printf("[EPDWIN] cycle total: %u refreshes, %lu ms\n", static_cast<unsigned>(p.cycleRefreshes),
+                     static_cast<unsigned long>(p.cycleTotalMs));
+  if (repainted) logSerial.printf("[EPDWIN] full repaint (clean, then full): %lu ms\n", repaintMs);
+  logSerial.printf("[EPDWIN] step %u done: %s\n", static_cast<unsigned>(p.step), p.note);
+}
+#endif
 
 void loop() {
   static unsigned long maxLoopDuration = 0;
@@ -1315,6 +1499,7 @@ void loop() {
   // While the screen sleeps with sound on, its own loop runs instead of the rest (input, sleep, navigation).
   switch (apps::audio_sleep::loop()) {
     case apps::audio_sleep::Pass::Asleep:
+      radio::Service::get().loop();  // a station's stream is read on, and its song reaches the sleep screen
       return;
     case apps::audio_sleep::Pass::Woke:
       lastInputTime = millis();
@@ -1370,12 +1555,19 @@ void loop() {
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
       }
-#if CROSSFADE_AUDIO && CF_DEV_TOOLS  // test commands: development builds only (audio/AudioConfig.h)
+#if CROSSFADE_AUDIO && CF_TEST_TOOLS  // test commands: development builds only (audio/AudioConfig.h)
       // CMD:GREY ONE|TWO|DITHER: how the CrossFade screens' greys are drawn, until the next restart (CfGfx.h).
+      // CMD:FADE EIGHTHS|SIX|PAIRS: the Home words of the Fade theme (7a-23: EIGHTHS, the 4x4 pattern "F", by default).
       if (cmd.startsWith("FADE")) {
-        cf::home::setMenuSixSteps(cmd.endsWith("SIX"));
+        using cf::home::MenuFade;
+        const MenuFade fade = cmd.endsWith("EIGHTHS") ? MenuFade::Eighths
+                              : cmd.endsWith("SIX")   ? MenuFade::Six
+                                                      : MenuFade::Pairs;
+        cf::home::setMenuFade(fade);
         logSerial.printf("[CF] Home words: %s (takes effect on the next Home drawn)\n",
-                         cmd.endsWith("SIX") ? "six steps" : "pairs");
+                         fade == MenuFade::Eighths ? "eighths, the 4x4 pattern F"
+                         : fade == MenuFade::Six   ? "six steps"
+                                                   : "pairs");
       }
       if (cmd.startsWith("WIPE")) {
         cf::home::setCarouselWipe(cmd.endsWith("ON"));
@@ -1389,9 +1581,41 @@ void loop() {
         logSerial.printf("[CF] greys: %s (takes effect on the next screen drawn)\n",
                          mode == cf::GreyMode::TwoPass ? "two passes" : mode == cf::GreyMode::Dither ? "dither" : "one pass");
       }
+      // CMD:MEMMAP: tasks and internal RAM blocks, and what changed since the last one (util/MemCensus.h), 6t-1.
+      if (cmd == "MEMMAP") memcensus::print();
+#endif
+#if CF_TEST_TOOLS && !defined(SIMULATOR)
+      // CMD:EPDWIN <step> [x y w h [flag]]: the panel window probe (epdWindowProbe above).
+      if (cmd.startsWith("EPDWIN")) epdWindowProbe(cmd.substring(6).c_str());
+#endif
+#if CF_TEST_TOOLS
+      // CMD:KBD MODE stock|one|area: how the on-screen keyboard shows a key press, until restart, to compare them by
+      // feel (KeyboardEntryActivity::KeyFeedback): stock = upstream CrossPoint (a full refresh at finger-down and
+      // another for the letter), one = a full refresh per key at lift, area = the key at finger-down and the letter
+      // at lift, each in its own small-area refresh (the default where the panel can).
+      if (cmd.startsWith("KBD")) {
+        String mode = cmd.substring(3);
+        mode.trim();
+        if (mode.startsWith("MODE")) mode = mode.substring(4);
+        mode.trim();
+        if (mode.equalsIgnoreCase("stock")) {
+          KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::Stock);
+        } else if (mode.equalsIgnoreCase("one")) {
+          KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::One);
+        } else if (mode.equalsIgnoreCase("area")) {
+          KeyboardEntryActivity::setFeedbackOverride(KeyboardEntryActivity::KeyFeedback::Area);
+        } else {
+          logSerial.printf("[KBD] usage: CMD:KBD MODE stock|one|area\n");
+        }
+      }
+#endif
+#if CF_CARD_INSTALLER && CF_TEST_TOOLS
+      // CMD:UPDATE URL <address> [<sha256>] | FILE <path> [<sha256>]: an update by way of the card from anywhere,
+      // whatever its version, on the update screens (network/CardUpdatePlan.h), 7b. Best started from Home.
+      if (cmd.startsWith("UPDATE")) startConsoleUpdate(cmd.substring(6).c_str());
 #endif
     }
-#if CROSSFADE_AUDIO_LE && CF_DEV_TOOLS
+#if CROSSFADE_AUDIO_LE && CF_TEST_TOOLS
     // CMD:TXPWR <dBm>: the earbud links' transmit power (9, 12, 15, 18 or 20; 0, 3, 6 too), until the next restart.
     if (line.startsWith("CMD:TXPWR")) {
       String v = line.substring(9);
@@ -1399,8 +1623,12 @@ void loop() {
       const int dbm = v.toInt();
       if (!leaudio::setTxPower(dbm)) logSerial.printf("[LEA] CMD:TXPWR %s: not a level (0 3 6 9 12 15 18 20)\n", v.c_str());
     }
+    // CMD:WIFITEST [<http url>] | BURST ON|OFF | STOP: 6t, a radio stream over Wi-Fi beside the earbud stream.
+    if (line.startsWith("CMD:WIFITEST")) wifitest::command(line.substring(12).c_str());
+    // CMD:RADIO <words>: the radio from the cable (radio/RadioConsole.h), 7a-5.
+    if (line.startsWith("CMD:RADIO")) radio::console(line.substring(9).c_str());
 #endif
-#if CROSSFADE_AUDIO_LE && CF_DEV_TOOLS  // test sessions only: development builds (audio/AudioConfig.h)
+#if CROSSFADE_AUDIO_LE && CF_TEST_TOOLS  // test sessions only: development builds (audio/AudioConfig.h)
     // "LEA <command>": the earbud link's console for test sessions (LEA ? lists the commands).
     if (line.length() >= 3 && line.substring(0, 3).equalsIgnoreCase("LEA") &&
         (line.length() == 3 || line[3] == ' ' || line[3] == '\r')) {
@@ -1410,6 +1638,12 @@ void loop() {
     }
 #endif
   }
+#if CROSSFADE_AUDIO_LE && CF_TEST_TOOLS
+  wifitest::loop();  // 6t test: nothing unless CMD:WIFITEST started it
+#endif
+#if CROSSFADE_AUDIO
+  radio::Service::get().loop();  // 7a: the station that plays (nothing while none does)
+#endif
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
@@ -1420,7 +1654,7 @@ void loop() {
   }
 #endif
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed;
+                         halTiltSensor.hadActivity() || remoteActed || radio::consoleAwake();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {
@@ -1481,6 +1715,10 @@ void loop() {
     enterDeepSleep(true);
     return;
   }
+#endif
+#if CROSSFADE_AUDIO
+  // 7a-20: the heap's tidy-up after the radio's Wi-Fi, at an idle moment on Home (network/NetSession.h).
+  net::restartTick(activityManager.isForegroundHomeShown(), millis() - lastInputTime);
 #endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);

@@ -22,6 +22,8 @@ bool simOpen(const char* page);
 namespace crossfade::sleephub {
 bool simShow(const char* words);
 }
+// src/activities/util/KeyboardEntryActivity.cpp: the keyboard's press feedback ("kbd <stock|one|area>").
+bool simKeyboardFeedback(const char* mode);
 
 namespace {
 struct Cmd {
@@ -156,6 +158,15 @@ void tick() {
     sx = num(c, 0); sy = num(c, 1);
     phase = Phase::Hold;
     nextAt = now + 90;
+  } else if (c.op == "down") {
+    // The finger stays down until "up": a shot in between shows what the screen does under a held finger.
+    if (c.args.size() < 2) return fail(c, "needs x y");
+    gpio.simTouchDown(num(c, 0), num(c, 1));
+    nextAt = now + 20;
+  } else if (c.op == "up") {
+    // No settle after it either: down / wait / up / wait type as fast as the script says (a shot settles).
+    gpio.simTouchUp();
+    nextAt = now + 20;
   } else if (c.op == "long") {
     if (c.args.size() < 2) return fail(c, "needs x y [ms]");
     gpio.simTouchDown(num(c, 0), num(c, 1));
@@ -179,7 +190,7 @@ void tick() {
   } else if (c.op == "shot") {
     if (c.args.empty()) return fail(c, "needs a file");
     pendingShot = c.args[0];
-    beginSettle(500);
+    beginSettle(num(c, 1, 500));
   } else if (c.op == "open") {
     if (c.args.empty() || !cf::calendar::simOpen(c.args[0].c_str())) return fail(c, "needs calendar|calendar-settings|boot|sleep");
     beginSettle(500);
@@ -188,6 +199,9 @@ void tick() {
     for (const std::string& a : c.args) words += (words.empty() ? "" : " ") + a;
     if (!crossfade::sleephub::simShow(words.c_str())) return fail(c, "needs tiles|wide [playing] [noclock] ...");
     beginSettle(500);
+  } else if (c.op == "kbd") {
+    // As the device's CMD:KBD MODE: the on-screen keyboard's press feedback from its next full frame.
+    if (c.args.empty() || !simKeyboardFeedback(c.args[0].c_str())) return fail(c, "needs stock|one|area");
   } else if (c.op == "quit") {
     display.requestQuit();
     active = false;

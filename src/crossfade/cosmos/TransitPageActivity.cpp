@@ -21,6 +21,7 @@
 #include <new>
 
 #include "CosmosData.h"
+#include "network/LeaveAfterUpdate.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "TransitPages.h"
@@ -261,8 +262,10 @@ class TransitPageActivity final : public Activity {
       updating_ = true;
     }
     requestUpdateAndWait();
-    const RefreshResult result = refresh(kFetchAll, nullptr, kReturnToTransit);
+    // 7b2: the stops' feeds only (the page's own part); Back or Home while it runs ends it and leaves the page.
+    const RefreshResult result = refresh(kFetchArrivals, nullptr, kReturnToTransit);
     LOG_INF("TRANSIT", "Update: %s", resultText(result));
+    if (leaveAfterUpdate(*this)) return;
     {
       RenderLock lock(*this);
       updating_ = false;

@@ -176,7 +176,10 @@ void calendarStatusText(int index, char* out, int cap);
 // not start, stop or check Wi-Fi, and never restarts the device. Each feed goes to a temporary file on the card and
 // is parsed from there as a stream. A calendar that fails keeps the events it had; when all fail nothing changes.
 // The result is kept for lastResult() / resultText().
-FetchResult fetchAll();
+// keepGoing (7b2, optional): asked before each calendar and as one comes in; false stops the fetch there. A calendar cut
+// short is never taken (its temporary file goes), the ones not reached keep their events and states, and the ones that
+// came are kept (Partial). Stopped before any came: nothing changes, Busy is returned.
+FetchResult fetchAll(bool (*keepGoing)(void* context) = nullptr, void* context = nullptr);
 // For the Wi-Fi session: an update was asked for, but the session could not get on the network, so fetchAll() never
 // ran. Kept as "Could not update" (and every calendar switched on as CouldNotFetch) when calendars are set up.
 void noteNotFetched();

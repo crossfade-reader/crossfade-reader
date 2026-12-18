@@ -112,6 +112,8 @@ int thumbSlot() { return ui::homeScale().px(kCarouselH); }
 constexpr uint8_t kMenuPairs[6] = {kInk, kInk, kGrey, kGrey, kLight, kLight};
 // Six steps with the 3 pixel pattern: black, then 8, 7, 6, 5 and 4 ninths (5e, to try on the Picco).
 constexpr uint8_t kMenuSix[6] = {kInk, ninths(8), ninths(7), ninths(6), ninths(5), ninths(4)};
+// 7a-23, the default (the owner's "F", 2026-12-16): the plain 4x4 pattern at 16, 14, 12, 10, 8 and 6 sixteenths.
+constexpr uint8_t kMenuEighths[6] = {kInk, eighths(7), eighths(6), eighths(5), eighths(4), eighths(3)};
 constexpr uint8_t kMenuSteps[6] = {inkFor(0x00), inkFor(0x1f), inkFor(0x3d), inkFor(0x5c), inkFor(0x7a), inkFor(0x94)};
 #ifdef SIMULATOR
 // Simulator only: CF_PREVIEW_PAIRS=1 shows the pairs without a rebuild.
@@ -124,7 +126,7 @@ constexpr const uint8_t* kMenuInk = kMenuSteps;
 
 std::atomic<bool> g_carouselWipe{false};
 std::atomic<bool> g_fullCleanNext{false};  // a player screen has just closed: Home's next frame is a full refresh
-std::atomic<bool> g_menuSix{true};  // the Home words in six steps (CMD:FADE SIX) or three tones in pairs (CMD:FADE PAIRS)
+std::atomic<MenuFade> g_menuFade{MenuFade::Eighths};  // the Home words (CMD:FADE EIGHTHS|SIX|PAIRS)
 bool carouselWipe() { return g_carouselWipe.load(); }
 
 uint8_t menuLevel(const GfxRenderer& r, const int i) {
@@ -143,7 +145,15 @@ uint8_t menuLevel(const GfxRenderer& r, const int i) {
 #endif
   if (SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_SOLID) return kInk;
   if (trueGreys(r)) return kMenuPairs[i];
-  return g_menuSix.load() ? kMenuSix[i] : kMenuInk[i];
+  switch (g_menuFade.load()) {
+    case MenuFade::Eighths:
+      return kMenuEighths[i];
+    case MenuFade::Six:
+      return kMenuSix[i];
+    case MenuFade::Pairs:
+      break;
+  }
+  return kMenuInk[i];
 }
 
 const char* menuLabel(const int i) {
@@ -205,8 +215,9 @@ void CfHomeActivity::onEnter() {
   calendar::setUpdateHandler([]() { calendar::fetchAll(); });
 #else
   // A Wi-Fi session (network/NetSession.h) that comes back to the Calendar page after its restart.
+  // 7b2: the calendars only (the Calendar page's and Settings > Calendars' own part).
   calendar::setUpdateHandler(
-      []() { cosmos::refresh(cosmos::kFetchAll, nullptr, static_cast<uint8_t>(net::Screen::Calendar)); });
+      []() { cosmos::refresh(cosmos::kFetchCalendars, nullptr, static_cast<uint8_t>(net::Screen::Calendar)); });
 #endif
   if (SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_INDEX) index::shortcuts();
   memset(tilePage_, 0, sizeof(tilePage_));
@@ -226,12 +237,18 @@ void CfHomeActivity::onExit() {
 void CfHomeActivity::buildList() {
   count_ = 0;
   if (!items_) return;
+  // 7a: each provider's whole list is looked at (seen) and one of each kind of audio place kept from it (audio).
+  // The music provider has the most: 8 albums and 6 stations.
+  constexpr int kSeen = 16;
   // Books, as CrossPoint's recents keep them (most recently opened first, missing files skipped).
   auto* books = static_cast<recent::Item*>(heap_caps_calloc(kMaxItems, sizeof(recent::Item), MALLOC_CAP_SPIRAM));
-  auto* audio = static_cast<recent::Item*>(heap_caps_calloc(kMaxItems, sizeof(recent::Item), MALLOC_CAP_SPIRAM));
-  if (!books || !audio) {
+  auto* audio =
+      static_cast<recent::Item*>(heap_caps_calloc(recent::kAudioPlaces, sizeof(recent::Item), MALLOC_CAP_SPIRAM));
+  auto* seen = static_cast<recent::Item*>(heap_caps_calloc(kSeen, sizeof(recent::Item), MALLOC_CAP_SPIRAM));
+  if (!books || !audio || !seen) {
     free(books);
     free(audio);
+    free(seen);
     LOG_ERR("CFHOME", "OOM: recent lists");
     return;
   }
@@ -276,16 +293,17 @@ void CfHomeActivity::buildList() {
   int na = 0;
   const bool booksOnly = SETTINGS.homeCarousel == CrossPointSettings::HOME_CAROUSEL_BOOKS;
   if (!booksOnly) {
-    for (int p = 0; p < recent::providerCount() && na < kMaxItems; ++p) {
+    for (int p = 0; p < recent::providerCount() && na < recent::kAudioPlaces; ++p) {
       recent::AudioProvider* provider = recent::provider(p);
       if (!provider->available()) continue;
-      // Room for every kind: at most 4 albums, 3 audiobooks and 3 podcast shows of the 12 places, so two are
-      // always left for books however much has been played.
-      const int cap = provider->kind() == recent::Kind::Album ? 4 : 3;
-      na += provider->list(audio + na, std::min(cap, kMaxItems - na));
+      // 7a: one of each kind, the latest used: music's album and its Shuffle Songs entry, the radio's chosen and its
+      // browsed station, an audiobook and a podcast; six places at most (RecentMerge.h).
+      const int got = provider->list(seen, kSeen);
+      na += recent::pickAudio(seen, got, audio + na, recent::kAudioPlaces - na);
     }
   }
-  count_ = recent::merge(books, nb, audio, na, booksOnly, items_, kMaxItems);
+  // Books take the places audio leaves (four at least); the cut comes before the merge, so audio is never pushed out.
+  count_ = recent::homeList(books, nb, audio, na, booksOnly, items_, kMaxItems);
   // The Index theme's progress line under Continue: known for a book only.
   continuePercent_ = -1;
   for (int i = 0; i < nb && count_ > 0 && items_[0].kind == recent::Kind::Book; ++i) {
@@ -297,6 +315,7 @@ void CfHomeActivity::buildList() {
 #endif
   free(books);
   free(audio);
+  free(seen);
   recent::saveLedger();
   for (int i = 0; i < kMaxItems; ++i) {
     thumbs_[i].release();
@@ -1208,6 +1227,7 @@ void CfHomeActivity::tapTile(const int index) {
       const cosmos::RefreshResult result = cosmos::refresh();
       tiles::setUpdating(false);
       LOG_INF("CFHOME", "widgets refresh: %s", cosmos::resultText(result));
+      (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
       cleanNext_ = true;
       requestUpdate();
       break;
@@ -1240,6 +1260,7 @@ void CfHomeActivity::tapTile(const int index) {
           // to Home.
           const cosmos::RefreshResult result = cosmos::refresh();
           LOG_INF("CFHOME", "calendar tile refresh: %s", cosmos::resultText(result));
+          (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
 #endif
           tiles::setUpdating(false);
           calendarVersion_ = calendar::version();
@@ -1291,7 +1312,7 @@ bool CfHomeActivity::swipeTile(const int x, const int y, const int delta) {
 
 void setCarouselWipe(const bool on) { g_carouselWipe = on; }
 void fullCleanOnNextHome() { g_fullCleanNext = true; }
-void setMenuSixSteps(const bool on) { g_menuSix = on; }
+void setMenuFade(const MenuFade fade) { g_menuFade = fade; }
 
 }  // namespace cf::home
 

@@ -6,12 +6,14 @@
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <PngToBmpConverter.h>
+#include <PsramAlloc.h>
 #include <strings.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 #include "CoverArt.h"
 
@@ -21,9 +23,11 @@
 
 #include <Controls.h>
 
+#include "AudioEngine.h"
 #include "AudioLog.h"
 #include "AudioOutput.h"
 #include "AudioPlayer.h"
+#include "radio/RadioHandoff.h"
 
 namespace audio::cover {
 
@@ -58,9 +62,13 @@ struct Work {
   uint32_t waitedMs = 0;      // spent waiting for the ring before card writes
   bool putOff = false;        // the ring did not refill: the job stops, to be tried again
   const char* putOffAt = "";  // the step it stopped before
+  size_t leanReserve = 0;     // 7a-15: a lean decode (leanMay()): the internal RAM it keeps free; 0: the usual one
 };
 
 bool g_putOff = false;  // the last thumbnail() call was put off
+// 7a-5: a station's logo is made before its stream starts: the player says "playing" while it connects and the ring
+// is empty, so the wait for a ring three quarters full could only run out (7a-4: "put off ... ring 0 ms now").
+bool g_gateOff = false;
 
 // A thumbnail on the card with every row its header promises (CoverGate's neighbour thumbnailWhole(), Controls.h).
 bool onCardWhole(const char* path) {
@@ -77,13 +85,45 @@ uint32_t ringMsNow() {
   return static_cast<uint32_t>(static_cast<uint64_t>(Output::get().ring().available()) * 1000 / (48000u * 4u));
 }
 
+// Sound is read from the card now: what the ring gate protects. A station plays from memory (CoverGate::guards()).
+bool cardSoundPlays() {
+  const Player& player = Player::get();
+  return CoverGate::guards(player.playing(), player.source() == Source::Radio);
+}
+
+// A radio station's logo (radio/RadioDevice.cpp keeps them there), or 7a-14 a show's small picture fetched for
+// Podcasts' Find (apps/podcasts/FindNet.cpp): both are made beside Wi-Fi and the earbud link.
+// 7a-16: and the Library's Find (crossfade/library/CfFindBooks.cpp): a book's cover fitted whole (a book is taller
+// than wide: cut to a square it would lose its title), made beside Wi-Fi and the earbuds as Find's pictures are.
+// 7a-17: and Audiobooks' Find (apps/audiobooks/AudiobooksFind.cpp): archive.org's square tile of a LibriVox book.
+bool isLogo(const CoverRef& ref) {
+  return strncmp(ref.path, "/.crosspoint/radio/logos/", 25) == 0 ||
+         strncmp(ref.path, "/.crosspoint/podcast-find/", 26) == 0 ||
+         strncmp(ref.path, "/.crosspoint/book-find/", 23) == 0 ||
+         strncmp(ref.path, "/.crosspoint/audiobook-find/", 28) == 0;
+}
+
+// 7a-15: a lean decode. Beside Wi-Fi and the earbud link about 11 KB of internal RAM is free, under the JPEG
+// converter's 12 KB (7a-14: every Find cover was refused, "Not enough heap for JPEG decoder"). The pictures made
+// there - logos, Find's pictures and the Podcasts lists' show covers (and an episode's own, under /podcasts) - are
+// then decoded with every allocation in PSRAM (psram::Scope), keeping kLeanInternal free; with the usual floor
+// free they are made as before.
+constexpr size_t kUsualInternal = 20 * 1024;
+constexpr size_t kLeanInternal = 8 * 1024;
+// 7a-17: and the covers of audiobooks, which a download brings in beside Wi-Fi and the earbuds (the list shows a book
+// once its first chapter is on the card).
+bool leanMay(const CoverRef& ref) {
+  return isLogo(ref) || strncmp(ref.path, "/podcasts/", 10) == 0 || strncmp(ref.path, "/audiobooks/", 12) == 0;
+}
+
 // Before a step that writes to the card: waits (the decoder task refills the ring meanwhile) until the ring is
-// three quarters full, at most CoverGate::kMaxWaitMs. False: put off.
+// three quarters full, at most CoverGate::kMaxWaitMs. False: put off. No wait while a station plays.
 bool ringReady(Work& w, const char* step) {
+  if (g_gateOff) return true;
   uint32_t waited = 0;
   for (;;) {
     Output& out = Output::get();
-    const auto d = CoverGate::decide(Player::get().playing(), out.ring().available(), out.ringCapacity(), waited);
+    const auto d = CoverGate::decide(cardSoundPlays(), out.ring().available(), out.ringCapacity(), waited);
     if (d == CoverGate::Decision::Go) break;
     if (d == CoverGate::Decision::PutOff) {
       w.waitedMs += waited;
@@ -266,8 +306,20 @@ bool make(const CoverRef& ref, const int size, const char* outPath, char* why, c
     const unsigned long t = millis();
     HalFile in = Storage.open(source, O_RDONLY);
     if (in) {
-      ok = ref.type == CoverType::Png ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(in, bmp, size, size)
-                                      : JpegToBmpConverter::jpegFileTo1BitBmpStreamScaled(in, bmp, size, size);
+      // 7a-15: a lean decode takes all its memory from PSRAM (the scope), and the JPEG converter is told so.
+      std::optional<psram::Scope> psramFirst;
+      if (w.leanReserve) psramFirst.emplace();
+      const size_t reserve = w.leanReserve;
+      // A station's logo is fitted whole: a wide one cut to a square loses its name, and the cut
+      // picture (311 x 150 for Capital FM's) did not fit the buffer below either.
+      if (isLogo(ref)) {
+        ok = ref.type == CoverType::Png ? PngToBmpConverter::pngFileTo1BitBmpStreamFit(in, bmp, size, size)
+                                        : JpegToBmpConverter::jpegFileTo1BitBmpStreamFit(in, bmp, size, size, reserve);
+      } else {
+        ok = ref.type == CoverType::Png
+                 ? PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(in, bmp, size, size)
+                 : JpegToBmpConverter::jpegFileTo1BitBmpStreamScaled(in, bmp, size, size, reserve);
+      }
     }
     ok = ok && bmp.ok();
     ms[1] += millis() - t;
@@ -328,8 +380,8 @@ bool make(const CoverRef& ref, const int size, const char* outPath, char* why, c
 
 // Enough memory to decode a picture now? The image decoders take their working memory from PSRAM and some from
 // internal RAM; a decode that runs out part-way fails like a bad picture would. why: what was short.
-bool decoderMemoryOk(char* why = nullptr, const size_t whyCap = 0) {
-  constexpr size_t kMinInternal = 20 * 1024;
+bool decoderMemoryOk(char* why = nullptr, const size_t whyCap = 0, const size_t minInternal = 0) {
+  const size_t kMinInternal = minInternal ? minInternal : 20 * 1024;
   constexpr size_t kMinPsram = 64 * 1024;
   const size_t internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   const size_t psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -346,16 +398,51 @@ bool decoderMemoryOk(char* why = nullptr, const size_t whyCap = 0) {
 
 bool wasPutOff() { return g_putOff; }
 
+namespace {
+uint32_t g_stepEndMs = 0;
+bool g_heldBack = false;
+}  // namespace
+
+bool pacedNow(const bool pageCover) {
+  const Player& player = Player::get();
+  const uint32_t strain = sinceStrainMs();
+  if (!radio::handoff::coverMayGo(player.playing(), player.source() == Source::Radio, pageCover, strain,
+                                  static_cast<uint32_t>(millis()) - g_stepEndMs)) {
+    if (player.playing() && strain < radio::handoff::kCoverStrainQuietMs && !g_heldBack) {
+      g_heldBack = true;
+      log::line("covers held back: the sound strained %lu ms ago (a slow decode chunk or late earbud frames)",
+                static_cast<unsigned long>(strain));
+    }
+    return false;
+  }
+  if (strain >= radio::handoff::kCoverStrainQuietMs) g_heldBack = false;
+  return true;
+}
+
+void stepDone(const char* what, const uint32_t ms) {
+  g_stepEndMs = static_cast<uint32_t>(millis());
+  if (Player::get().playing()) {
+    log::line("cover beside the sound: %s in %lu ms; the next %s", what, static_cast<unsigned long>(ms),
+              Player::get().source() == Source::Radio ? "when the station's sound in hand allows a borrow"
+                                                      : "in 4 s at the earliest");
+  }
+}
+
 bool cardWorkAllowed(uint32_t* ringMs, uint32_t* needMs) {
   Output& out = Output::get();
   if (ringMs) *ringMs = ringMsNow();
   if (needMs) *needMs = CoverGate::gateBytes(out.ringCapacity()) / (48u * 4u);
-  return CoverGate::open(Player::get().playing(), out.ring().available(), out.ringCapacity());
+  return CoverGate::open(cardSoundPlays(), out.ring().available(), out.ringCapacity());
 }
 
-bool thumbnail(const CoverRef& ref, const int size, char* outPath, const size_t cap, const bool create) {
+bool thumbnail(const CoverRef& ref, const int size, char* outPath, const size_t cap, const bool create,
+               const size_t minInternal) {
   g_putOff = false;
   if (!ref.valid()) return false;
+  struct GateOff {
+    explicit GateOff(const bool off) { g_gateOff = off; }
+    ~GateOff() { g_gateOff = false; }
+  } gateOff(minInternal != 0);
   snprintf(outPath, cap, "%s/%08lx_%d.bmp", kDir, static_cast<unsigned long>(keyOf(ref)), size);
   // 6q: one that is not whole (its header without its rows) counts as missing, and is made again over it.
   if (Storage.exists(outPath)) {
@@ -369,17 +456,24 @@ bool thumbnail(const CoverRef& ref, const int size, char* outPath, const size_t 
   if (!create || Storage.exists(failMark)) return false;
   // Too little memory now is not the picture's fault: no mark, so it is tried again when the screen next opens.
   char memWhy[112];
-  if (!decoderMemoryOk(memWhy, sizeof(memWhy))) {
+  // A logo is small and its decoders work from PSRAM: Home may make one while the station plays (about 13 KB free).
+  // 7a-15: so may Find's pictures and the podcasts' show covers (leanMay()).
+  const size_t need = minInternal ? minInternal : leanMay(ref) ? kLeanInternal : 0;
+  if (!decoderMemoryOk(memWhy, sizeof(memWhy), need)) {
     log::line("cover: not made now for %s: %s", ref.path, memWhy);
     return false;
   }
   if (!Storage.exists(kDir)) Storage.mkdir(kDir);
   const unsigned long t0 = millis();
   Work w;
+  const size_t internalAtStart = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  if (leanMay(ref) && internalAtStart < kUsualInternal) w.leanReserve = need;
   uint32_t ms[3] = {0, 0, 0};
   char why[240];
   bool ok = make(ref, size, outPath, why, sizeof(why), w, ms);
-  if (!ok && !w.putOff && ref.length > 0) {
+  // 7a-15: not for a logo: its "folder" holds the other stations' logos (7a-11: one refused for memory was shown with
+  // another station's).
+  if (!ok && !w.putOff && ref.length > 0 && !isLogo(ref)) {
     // The picture in the tags was refused: the folder's own picture, if it has one.
     CoverRef alt;
     const size_t used = strlen(why);
@@ -418,9 +512,14 @@ bool thumbnail(const CoverRef& ref, const int size, char* outPath, const size_t 
     return false;
   }
   // The parts, to find where a slow one goes: copying the tags' picture to a file, decoding, writing the thumbnail.
-  log::line("cover %dpx made in %lu ms (picture copied %lu, decoded %lu, written %lu; %lu of it waiting for the ring)",
-            size, millis() - t0, static_cast<unsigned long>(ms[0]), static_cast<unsigned long>(ms[1]),
-            static_cast<unsigned long>(ms[2]), static_cast<unsigned long>(w.waitedMs));
+  char lean[64] = "";
+  if (w.leanReserve) {
+    snprintf(lean, sizeof(lean), "; decoded from PSRAM, internal RAM %u free", static_cast<unsigned>(internalAtStart));
+  }
+  log::line(
+      "cover %dpx made in %lu ms (picture copied %lu, decoded %lu, written %lu; %lu of it waiting for the ring%s)",
+      size, millis() - t0, static_cast<unsigned long>(ms[0]), static_cast<unsigned long>(ms[1]),
+      static_cast<unsigned long>(ms[2]), static_cast<unsigned long>(w.waitedMs), lean);
   return true;
 }
 
@@ -444,7 +543,7 @@ void whyNone(const CoverRef& ref, char* out, const size_t cap) {
     return;
   }
   char memWhy[112];
-  if (!decoderMemoryOk(memWhy, sizeof(memWhy))) {
+  if (!decoderMemoryOk(memWhy, sizeof(memWhy), leanMay(ref) ? kLeanInternal : 0)) {
     snprintf(out, cap, "out of memory for the decoder: %s", memWhy);
     return;
   }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AudioCore.h>
+#include <PsramAlloc.h>
 
 #include <cstdint>
 #include <mutex>
@@ -65,8 +66,9 @@ class MusicLibrary {
   // --- Playlists ---
   int playlistCount();
   const std::string& playlistName(int i);  // without .m3u
-  // Track ids of the songs in playlist i that are in the library.
-  void playlistTracks(int i, std::vector<uint32_t>& ids);
+  // Track ids of the songs in playlist i that are in the library. The list is audio::SongIds (AudioPlayer.h), in
+  // PSRAM, as the player's queue it is handed to.
+  void playlistTracks(int i, std::vector<uint32_t, psram::Allocator<uint32_t>>& ids);
 
   // The index entry for a track id.
   bool track(uint32_t id, IndexTrack& out) { return open_ && reader_.getTrackById(id, out); }

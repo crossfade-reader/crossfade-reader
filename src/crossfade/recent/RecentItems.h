@@ -1,7 +1,7 @@
 #pragma once
 
 // Recent items for the CrossFade Home carousel: books (CrossPoint's recent books) next to what was played lately in
-// the audio apps (albums, audiobooks, podcast episodes).
+// the audio apps (albums and radio stations, audiobooks, podcast episodes).
 //
 // Each audio app supplies its items through an AudioProvider registered at start (addProvider, from a static
 // initialiser as AudioApps.cpp registers its service). Home asks every provider when it opens, merges the lists with
@@ -14,10 +14,20 @@
 // Plain data, no firmware types: the merge and the host tests use it as it is.
 
 #include <cstdint>
+#include <cstring>
 
 namespace cf::recent {
 
 enum class Kind : uint8_t { Book, Album, Audiobook, Episode };
+
+// The Music app's provider gives every entry as an Album. Most are albums ("album\x1fartist": an album, artist or
+// playlist picked in the Music app adds the album of the song it started on); these keys are its other entries.
+// Shuffle Songs' one entry:
+constexpr char kShuffleKey[] = "\x01shuffle-songs";
+// 7a-5, the radio: a station looked for by name or kept as a favourite is "\x02radio:" and its id; the one entry of
+// the station last chosen from a list to look around in (Popular, a genre, a country) is kRadioBrowseKey.
+constexpr char kRadioKeyStart[] = "\x02radio";
+constexpr char kRadioBrowseKey[] = "\x02radio-browse";
 
 // The picture: a book's thumbnail BMP template (the firmware's "[HEIGHT]" form), or an audio picture (the fields of
 // audio::CoverRef: a whole image file when length is 0, else `length` bytes at `offset` inside an audio file).
@@ -37,6 +47,11 @@ struct Item {
   Cover cover;
   uint32_t stamp = 0;  // ledger order, larger = used more recently; 0 = not known (after every known one)
 };
+
+// A radio station (either kind of station entry): Home draws the radio sign for one without a logo.
+inline bool isStation(const Item& item) {
+  return item.kind == Kind::Album && strncmp(item.key, kRadioKeyStart, sizeof(kRadioKeyStart) - 1) == 0;
+}
 
 // A source of recent audio items. Calls come from the main task.
 class AudioProvider {

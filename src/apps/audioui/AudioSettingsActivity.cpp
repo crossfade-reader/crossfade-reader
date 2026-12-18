@@ -1,4 +1,5 @@
 #include "network/NetSession.h"
+#include "audio/AudioConfig.h"  // CF_TEST_TOOLS
 #include "AudioSettingsActivity.h"
 
 #if CROSSFADE_AUDIO
@@ -166,7 +167,7 @@ void AudioSettingsActivity::refresh() {
   rows.reserve(7);
   add(tr(STR_AUDIO_OUTPUT), Row::Output, tr(STR_AUDIO_SECTION_OUTPUT)).value = shown.output.c_str();
   add(tr(STR_AUDIO_START_VOLUME_MUSIC), Row::Volume).value = shown.volume.c_str();
-#if CF_DEV_TOOLS  // a test tool: development builds only (audio/AudioConfig.h)
+#if CF_TEST_TOOLS  // a test tool: development builds only (audio/AudioConfig.h)
   add(tr(STR_AUDIO_TEST_SOUND), Row::TestSound);
 #endif
 #if CROSSFADE_AUDIO_LE
@@ -183,7 +184,7 @@ void AudioSettingsActivity::refresh() {
   }
 #endif
   add(tr(STR_APP_MUSIC), Row::Music, tr(STR_AUDIO_SECTION_MORE));
-#if CF_DEV_TOOLS  // Audio Check is a test tool: development builds only (audio/AudioConfig.h)
+#if CF_TEST_TOOLS  // Audio Check is a test tool: development builds only (audio/AudioConfig.h)
   add(tr(STR_APP_AUDIO_CHECK), Row::AudioCheck);
 #endif
   if (nav.selected >= static_cast<int>(rows.size())) nav.selected = static_cast<int>(rows.size()) - 1;
@@ -262,7 +263,7 @@ void AudioSettingsActivity::activateIndex(const int index) {
       requestUpdate();
       return;
     case Row::TestSound:
-#if CF_DEV_TOOLS
+#if CF_TEST_TOOLS
       audio::Player::get().playTestSound();
 #endif
       break;
@@ -285,7 +286,7 @@ void AudioSettingsActivity::activateIndex(const int index) {
       audio_apps::openOver(*this, "music");
       return;
     case Row::AudioCheck:
-#if CF_DEV_TOOLS
+#if CF_TEST_TOOLS
       audio_apps::openOver(*this, "audiocheck");
 #endif
       return;

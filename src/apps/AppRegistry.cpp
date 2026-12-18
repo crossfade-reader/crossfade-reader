@@ -35,7 +35,7 @@ constexpr AppEntry kApps[] = {
     {StrId::STR_APP_MUSIC, &make<music::MusicApp>, "music"},
     {StrId::STR_APP_AUDIOBOOKS, &make<audiobooks::AudiobooksApp>, "audiobooks"},
     {StrId::STR_APP_PODCASTS, &make<podcasts::PodcastsApp>, "podcasts"},
-#if CF_DEV_TOOLS  // a test tool: development builds only (audio/AudioConfig.h)
+#if CF_TEST_TOOLS  // a test tool: development builds only (audio/AudioConfig.h)
     {StrId::STR_APP_AUDIO_CHECK, &make<audiocheck::AudioCheckApp>, "audiocheck"},
 #endif
     // Apps and games (Home > More > Apps lists every entry that is not an audio app, the games last)

@@ -32,12 +32,19 @@
 #include "crossfade/about/CfVersion.h"
 #include "network/NetSession.h"
 #include "crossfade/calendar/CalendarData.h"
+#include "crossfade/calendar/CalendarPages.h"
+#include "network/NetPlan.h"
 #include "CosmosRules.h"
 #include "CosmosStations.h"
 #include "CosmosStore.h"
 #include "CosmosText.h"
 #include "network/HttpDownloader.h"
 #include "network/WifiPowerSaveGuard.h"
+#include "radio/RadioTypes.h"
+#if CF_RADIO
+#include "radio/CardDownload.h"
+#include "radio/RadioHandoff.h"
+#endif
 
 namespace cf::cosmos {
 
@@ -91,6 +98,20 @@ bool tlsMemoryOk() {
          heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= HttpDownloader::MIN_TLS_MAX_ALLOC;
 }
 
+#if CF_RADIO
+// 7a-23: the requests go through the radio's connections (their TLS memory in PSRAM, RadioDevice.cpp) on the radio's
+// Wi-Fi session beside the audio (net::widgetsOnRadioWifi()), and whenever the internal RAM is short of the general
+// client's floor: a refusal becomes a request. 7a-24: a request beside a station waits for its sound in hand inside
+// the borrow (RadioHandoff.h updateBorrowPlan(): 12 s at most), once; it is not asked again here.
+bool radioRoute() { return net::widgetsOnRadioWifi() || (radio::card::available() && !tlsMemoryOk()); }
+#endif
+
+// 7b2: the parts are the session's (network/NetPlan.h kPart*, the same bits).
+static_assert(kFetchWeather == net::kPartWeather && kFetchArrivals == net::kPartStops &&
+                  kFetchReading == net::kPartReading && kFetchCalendars == net::kPartCalendars &&
+                  kFetchAll == net::kPartsAll,
+              "CosmosData.h kFetch* and NetPlan.h kPart* are one set of bits");
+
 // The work of one refresh, in PSRAM: copies of the settings and caches, changed in place and committed at the end.
 struct Work {
   Settings settings;
@@ -131,6 +152,9 @@ class Fetcher {
     if (!keepGoing()) return false;
     char host[64];
     hostOf(url, host, sizeof(host));
+#if CF_RADIO
+    if (radioRoute()) return viaRadio(method, url, host, body, headers, maxBytes, onData);
+#endif
     if (!tlsMemoryOk()) {
       LOG_ERR("COSMOS", "%s: not enough internal RAM for TLS (free %u, largest %u)", host,
               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
@@ -166,7 +190,15 @@ class Fetcher {
       }
       return true;
     };
-    const auto shouldAbort = [this] { return cancelled_; };
+    // 7b2: asked as the client waits and reads: the hooks too (they read Back and Home), at most every 50 ms.
+    unsigned long askedAt = 0;
+    const auto shouldAbort = [this, &askedAt] {
+      if (cancelled_) return true;
+      const unsigned long now = millis();
+      if (askedAt != 0 && now - askedAt < 50) return false;
+      askedAt = now ? now : 1;
+      return !keepGoing();
+    };
     const unsigned long t0 = millis();
     const int status =
         http.sendRequest(method, reinterpret_cast<const uint8_t*>(body.data()), body.size(), sink, shouldAbort);
@@ -175,6 +207,65 @@ class Fetcher {
             millis() - t0, tooBig ? ", too big" : "", stopped && !tooBig ? ", stopped" : "");
     return status >= 200 && status < 300 && complete && !tooBig && !stopped;
   }
+
+#if CF_RADIO
+  // 7a-23: request() on the radio's connections (radio/CardDownload.h fetch()): the same headers and body, the answer
+  // streamed into onData as it comes. A POST (it carries the key) is never redirected; nothing of the headers is
+  // logged, and the key's copy is wiped after.
+  template <typename OnData>
+  bool viaRadio(const char* method, const char* url, const char* host, const std::string& body,
+                const std::vector<std::pair<const char*, const char*>>& headers, const size_t maxBytes, OnData& onData) {
+    char extra[400];
+    size_t n = 0;
+    bool fits = true;
+    for (const auto& h : headers) {
+      const int w = snprintf(extra + n, sizeof(extra) - n, "%s: %s\r\n", h.first, h.second);
+      if (w < 0 || static_cast<size_t>(w) >= sizeof(extra) - n) {
+        fits = false;
+        break;
+      }
+      n += static_cast<size_t>(w);
+    }
+    extra[n] = '\0';
+    struct Sink {
+      Fetcher* self;
+      OnData* onData;
+      bool stopped = false;
+    } sink{this, &onData};
+    radio::card::Fetch f;
+    f.url = url;
+    f.maxBytes = maxBytes;
+    f.ctx = &sink;
+    f.cancel = [](void* ctx) { return !static_cast<Sink*>(ctx)->self->keepGoing(); };
+    f.body = [](void* ctx, const uint8_t* p, const size_t len) {
+      Sink& k = *static_cast<Sink*>(ctx);
+      if (!(*k.onData)(p, len) || !k.self->keepGoing()) {
+        k.stopped = true;
+        return false;
+      }
+      return true;
+    };
+    f.extra = extra;
+    const bool post = strcmp(method, "POST") == 0;
+    f.method = post ? "POST" : nullptr;
+    f.send = reinterpret_cast<const uint8_t*>(body.data());
+    f.sendLen = body.size();
+    const unsigned long t0 = millis();
+    radio::card::Outcome o;
+    if (fits) {
+      o = radio::card::fetch(f);
+    } else {
+      snprintf(o.reason, sizeof(o.reason), "its headers do not fit");
+    }
+    memset(extra, 0, sizeof(extra));
+    const bool ok = o.result == radio::card::Result::Done && !sink.stopped;
+    LOG_INF("COSMOS", "%s %s: HTTP %d, %u bytes in %lu ms (the radio's Wi-Fi%s%s)%s", method, host, o.httpStatus,
+            static_cast<unsigned>(o.bytes), millis() - t0, ok ? "" : ", ", ok ? "" : radio::card::resultName(o.result),
+            o.result == radio::card::Result::TooLarge ? ", too big" : sink.stopped ? ", stopped" : "");
+    if (!ok && o.reason[0] && o.result != radio::card::Result::Cancelled) LOG_ERR("COSMOS", "%s: %s", host, o.reason);
+    return ok;
+  }
+#endif
 
   template <typename Parser>
   bool getJson(const char* url, Parser& parser) {
@@ -367,27 +458,15 @@ RefreshResult finish(const RefreshResult result, const int64_t at) {
   return result;
 }
 
-// What of `what` a fetch would ask the network for now.
-struct Wanted {
-  bool weather = false;
-  bool stop[kStops] = {false, false};
-  bool reading = false;
-  bool calendar = false;
-  bool any() const { return weather || stop[0] || stop[1] || reading || calendar; }
-};
+// What of `what` a fetch would ask the network for now (rules::wanted(), host-tested).
+using Wanted = rules::Wanted;
 
 Wanted wanted(const Work& work, const uint8_t what, const rules::Clock& clock) {
-  const Settings& s = work.settings;
-  Wanted w;
-  w.weather = (what & kFetchWeather) && rules::wantsWeather(s);
-  for (int i = 0; i < kStops; ++i) w.stop[i] = (what & kFetchArrivals) && rules::wantsStop(s, i);
-  w.reading = (what & kFetchReading) && rules::readingDue(s, work.reading, work.haveKey, clock);
   // The calendars ride on the same Wi-Fi session (cf::calendar::fetchAll() neither starts nor stops Wi-Fi).
   // (Read again here: the file may have been put on the card since the device started.)
   calendar::load();
   calendar::reloadSubscriptions();
-  w.calendar = (what == kFetchAll) && calendar::configured();
-  return w;
+  return rules::wanted(work.settings, work.reading, work.haveKey, clock, what, calendar::configured());
 }
 
 }  // namespace
@@ -405,16 +484,16 @@ bool wantsNetwork(const uint8_t what) {
   return any;
 }
 
-void noteNotFetched(const RefreshResult why) {
+void noteNotFetched(const RefreshResult why, const uint8_t what) {
   load();
   const int64_t now = store::nowUtc();
   // An attempt that reached for the network counts (saved, so it is not retried at once); one that had nothing to
-  // fetch does not.
+  // fetch does not. Only the parts asked for say it (7b2: a page's Update asked for its own).
   if (why != RefreshResult::NothingToFetch && why != RefreshResult::Busy) {
     store::noteAttempt(now);
-    store::failConfiguredStops();
+    if (what & kFetchArrivals) store::failConfiguredStops();
     // The calendars ride on the same session: their pages say it too.
-    calendar::noteNotFetched();
+    if (what & kFetchCalendars) calendar::noteNotFetched();
   }
   finish(why, why == RefreshResult::NothingToFetch ? 0 : now);
 }
@@ -454,30 +533,48 @@ RefreshResult fetchConnected(const uint8_t what, const RefreshHooks* hooks) {
   int got = 0;
   bool weatherOk = false, airOk = false, stopOk[kStops] = {false, false}, readingOk = false, readingTried = false;
   {
-    if (wantWeather) {
+    const auto doWeather = [&]() {
+      if (!wantWeather) return;
       ++asked;
       f.step(Kind::Weather);
       weatherOk = f.fetchWeather(airOk);
       got += weatherOk ? 1 : 0;
-    }
-    for (int i = 0; i < kStops; ++i) {
-      if (!wantStop[i]) continue;
-      ++asked;
-      if (i == 0 || !wantStop[0]) f.step(Kind::Arrivals);
-      stopOk[i] = f.fetchStop(i);
-      got += stopOk[i] ? 1 : 0;
-    }
-    if (wantReading && f.keepGoing()) {
+    };
+    const auto doStops = [&]() {
+      for (int i = 0; i < kStops; ++i) {
+        if (!wantStop[i]) continue;
+        ++asked;
+        if (i == 0 || !wantStop[0]) f.step(Kind::Arrivals);
+        stopOk[i] = f.fetchStop(i);
+        got += stopOk[i] ? 1 : 0;
+      }
+    };
+    const auto doReading = [&]() {
+      if (!wantReading || !f.keepGoing()) return;
       ++asked;
       f.step(Kind::Reading);
       readingOk = f.fetchReading(clock.localDay, now, readingTried);
       got += readingOk ? 1 : 0;
-    }
-    if (wantCalendar && f.keepGoing()) {
-      // Its own result and events file; not counted in this refresh's parts.
-      const calendar::FetchResult cal = calendar::fetchAll();
+    };
+    const auto doCalendars = [&]() {
+      if (!wantCalendar || !f.keepGoing()) return;
+      // Their own result and events file. Counted as this refresh's part only when they are all it asked for (the
+      // Calendar page's Update: its outcome is theirs). Beside a station each feed borrows the network as the other
+      // parts do (RadioHandoff.h updateBorrowPlan()); one that cannot be had in that time is left for the next update
+      // (CalendarFetch.cpp). Back or Home ends them as it ends the rest (the fetch asks f.keepGoing()).
+      const calendar::FetchResult cal = calendar::fetchAll(
+          [](void* ctx) { return static_cast<Fetcher*>(ctx)->keepGoing(); }, &f);
       LOG_INF("COSMOS", "Refresh: calendars, result %d", static_cast<int>(cal));
-    }
+      if (what == kFetchCalendars) {
+        ++asked;
+        got += cal == calendar::FetchResult::Ok || cal == calendar::FetchResult::Partial ? 1 : 0;
+      }
+    };
+    // 7b2: a page's Update asks for its own part only, so nothing waits behind it; Home's takes them in this order.
+    doWeather();
+    doStops();
+    doReading();
+    doCalendars();
   }
 
   // The fetch times: the clock now (an SNTP sync may have set it meanwhile); without one, the subway feed's own
@@ -513,15 +610,20 @@ RefreshResult fetchConnected(const uint8_t what, const RefreshHooks* hooks) {
 }
 
 // Every refresh is a Wi-Fi session's widget job: the session hands the radio over, takes whatever else waits
-// (podcast downloads, a feed update) along, and ends with the quiet restart back to `returnTo`.
-RefreshResult refresh(const uint8_t /*what*/, const RefreshHooks* hooks, const uint8_t returnTo) {
+// (podcast downloads, a feed update) along, and ends with the quiet restart back to `returnTo` (beside the audio:
+// on the radio's Wi-Fi, no restart). 7b2: `what` is the part asked for (a page's own, or all for Home).
+RefreshResult refresh(const uint8_t what, const RefreshHooks* hooks, const uint8_t returnTo) {
   load();
+  (void)net::takeLeave();  // nothing left over from an earlier session
   if (refreshing() || net::running()) return RefreshResult::Busy;
   net::Hooks h;
   h.context = hooks ? hooks->context : nullptr;
   h.keepGoing = hooks ? hooks->keepGoing : nullptr;
-  net::request(net::kJobWidgets, net::Trigger::User);
-  net::run(returnTo < net::kScreenCount ? static_cast<net::Screen>(returnTo) : net::Screen::Home, hooks ? &h : nullptr);
+  net::request(net::kJobWidgets, net::Trigger::User, (what & kFetchAll) ? what : kFetchAll);
+  const bool ran =
+      net::run(returnTo < net::kScreenCount ? static_cast<net::Screen>(returnTo) : net::Screen::Home, hooks ? &h : nullptr);
+  // A tap made meanwhile is dropped, not run after this (7b2); Back or Home in it still counts.
+  if (ran) net::quietInputAfter();
   return lastResult();
 }
 

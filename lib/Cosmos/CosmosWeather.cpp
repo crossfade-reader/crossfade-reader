@@ -111,7 +111,7 @@ bool forecastUrl(const double latitude, const double longitude, const char units
       "wind_direction_10m"
       "&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m,uv_index"
       "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
-      "&temperature_unit=%s&wind_speed_unit=%s&timezone=auto&forecast_days=6",
+      "&temperature_unit=%s&wind_speed_unit=%s&timezone=auto&forecast_days=10",
       latitude, longitude, celsius ? "celsius" : "fahrenheit", celsius ? "kmh" : "mph");
   return written > 0 && static_cast<size_t>(written) < outSize;
 }
@@ -180,7 +180,7 @@ int nextSlot(const int item, const int currentHour) {
   const int ahead = item - currentHour;
   return ahead >= 1 && ahead <= Forecast::kNext ? ahead - 1 : -1;
 }
-// Daily items 1-5 (item 0 is today) -> slots 0-4.
+// Daily items 1-9 (item 0 is today) -> slots 0-8 (Forecast::kDays).
 int daySlot(const int item) { return item >= 1 && item <= Forecast::kDays ? item - 1 : -1; }
 int8_t percent(const double value) { return static_cast<int8_t>(value < 0 ? 0 : (value > 100 ? 100 : value)); }
 

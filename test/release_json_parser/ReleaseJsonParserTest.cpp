@@ -597,6 +597,45 @@ TEST(ReleaseJsonParser, ConfiguredFirmwareNameRejectsDifferentVersion) {
   EXPECT_FALSE(p.foundFirmware());
 }
 
+// The release's checksum list, found beside the firmware asset in either order (update by way of the card).
+TEST(ReleaseJsonParser, ChecksumsAssetBesideTheFirmware) {
+  const char* json = R"({
+      "tag_name": "1.0.1",
+      "assets": [
+        {"name": "SHA256SUMS.txt", "browser_download_url": "https://sums", "size": 900},
+        {"name": "crossfade-1.0.1-picco.bin", "browser_download_url": "https://picco", "size": 9703152},
+        {"name": "SHA256SUMS.txt.sig", "browser_download_url": "https://sig", "size": 64}
+      ]
+    })";
+
+  ReleaseJsonParser p;
+  p.setFirmwareAssetName("crossfade-1.0.1-picco.bin");
+  p.setChecksumsAssetName("SHA256SUMS.txt");
+  p.feed(json, strlen(json));
+
+  EXPECT_TRUE(p.foundFirmware());
+  EXPECT_STREQ(p.getFirmwareUrl(), "https://picco");
+  EXPECT_TRUE(p.foundChecksums());
+  EXPECT_STREQ(p.getChecksumsUrl(), "https://sums");
+}
+
+TEST(ReleaseJsonParser, NoChecksumsAssetUnlessAsked) {
+  const char* json =
+      R"({"tag_name": "1.0.1", "assets": [{"name": "SHA256SUMS.txt", "browser_download_url": "https://sums"}]})";
+
+  ReleaseJsonParser p;
+  p.feed(json, strlen(json));
+  EXPECT_FALSE(p.foundChecksums());
+
+  ReleaseJsonParser q;
+  q.setChecksumsAssetName("SHA256SUMS.txt");
+  const char* without =
+      R"({"tag_name": "1.0.1", "assets": [{"name": "LICENSE", "browser_download_url": "https://l"}]})";
+  q.feed(without, strlen(without));
+  EXPECT_FALSE(q.foundChecksums());
+  EXPECT_STREQ(q.getChecksumsUrl(), "");
+}
+
 TEST(ReleaseJsonParser, LargeSize) {
   // 16MB firmware (maximum flash size)
   const char* json =

@@ -19,19 +19,21 @@ namespace {
 
 class DoubleCodec : public audio::AacCodec {
  public:
-  bool open(uint32_t coreRate, int channels) override {
+  bool open(uint32_t coreRate, int channels, bool plain) override {
     if (coreRate == 0 || channels < 1 || channels > 2) return false;
     rate_ = coreRate;
     ch_ = channels;
+    plain_ = plain;
     g_units = 0;
     return true;
   }
 
   bool decode(uint8_t*, uint32_t size, int16_t* pcm, int& frames, int& channels, uint32_t& rate) override {
     if (size == 0) return false;
-    frames = g_sbr ? 2048 : 1024;
+    const bool sbr = g_sbr && !plain_;
+    frames = sbr ? 2048 : 1024;
     channels = ch_;
-    rate = g_sbr ? rate_ * 2 : rate_;
+    rate = sbr ? rate_ * 2 : rate_;
     const int16_t v = aacDoubleSampleValue(g_units++);
     for (int i = 0; i < frames * ch_; i++) pcm[i] = v;
     return true;
@@ -42,6 +44,7 @@ class DoubleCodec : public audio::AacCodec {
  private:
   uint32_t rate_ = 0;
   int ch_ = 2;
+  bool plain_ = false;
 };
 
 }  // namespace

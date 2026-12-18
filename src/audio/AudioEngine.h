@@ -53,4 +53,10 @@ class Engine {
   Engine() = default;
 };
 
+// 7a-20: the sound under strain: a decode chunk over 100 ms, or earbud frames that went out late (7a-19: twelve slow
+// chunks and "late 2" while Find's covers came in over a station). Work beside the sound (the covers) holds back for a
+// while after one. Any task.
+void noteStrain();
+uint32_t sinceStrainMs();  // since the last strain; 0xFFFFFFFF: none since the start-up
+
 }  // namespace audio

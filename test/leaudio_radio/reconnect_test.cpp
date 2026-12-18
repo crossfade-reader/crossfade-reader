@@ -361,14 +361,42 @@ static void wiredRefusesConnectAndSearchButNotForget() {
 static void theSecondEarbudNeedsLessMemoryThanTheFirst() {
   CHECK(!leaudio::streamRamEnough(19648, 10228, false));  // a first stream into 19.6 KB: refused, as before
   CHECK(leaudio::streamRamEnough(20480, 8192, false));
+  CHECK(leaudio::streamRamEnough(33948, 7156, false));   // 7a-22: 7a-20's refused play (34 KB free, pieces of 7 KB)
+  CHECK(!leaudio::streamRamEnough(33948, 4095, false));  // still a floor: no 4 KB block
   CHECK(leaudio::streamRamEnough(19648, 10228, true));    // 6a's right earbud, the left one streaming: starts
   CHECK(leaudio::streamRamEnough(20700, 11764, true));    // 6b's
   CHECK(!leaudio::streamRamEnough(12287, 11764, true));   // still a floor: under 12 KB, or no 4 KB block
   CHECK(!leaudio::streamRamEnough(16000, 4095, true));
 }
 
+// 7a-11: memory is asked back (the radio's idle Wi-Fi) only for the first earbud, and only when some is held.
+static void onlyTheFirstEarbudAsksForMemoryBack() {
+  CHECK(leaudio::memoryWorthAsking(false, true));    // nothing streams yet: the play would not be heard
+  CHECK(!leaudio::memoryWorthAsking(false, false));  // nothing held that could be given back: refused at once
+  CHECK(!leaudio::memoryWorthAsking(true, true));    // a second earbud joining: the first one plays meanwhile
+  CHECK(!leaudio::memoryWorthAsking(true, false));
+}
+
+// 7a-15: the Bluetooth radio's start asks for the radio's idle Wi-Fi only when it would be refused for memory and some
+// is held; the console's "no check" never asks. 7a-14 log: 76304 free of 76800 needed, largest 32756 of 12288.
+static void theRadioStartAsksForMemoryOnlyWhenShortAndSomeIsHeld() {
+  using leaudio::RadioStart;
+  using leaudio::radioStartPlan;
+  constexpr uint32_t kNeed = 76800, kLargest = 12288;
+  CHECK(radioStartPlan(76304, 32756, kNeed, kLargest, true, true) == RadioStart::Ask);      // the 7a-14 case
+  CHECK(radioStartPlan(76304, 32756, kNeed, kLargest, true, false) == RadioStart::Refuse);  // nothing held: as before
+  CHECK(radioStartPlan(80000, 11000, kNeed, kLargest, true, true) == RadioStart::Ask);      // short of a block
+  CHECK(radioStartPlan(80000, 11000, kNeed, kLargest, true, false) == RadioStart::Refuse);
+  CHECK(radioStartPlan(kNeed, kLargest, kNeed, kLargest, true, true) == RadioStart::Go);  // exactly enough
+  CHECK(radioStartPlan(97000, 32756, kNeed, kLargest, true, true) == RadioStart::Go);     // after Wi-Fi let go
+  CHECK(radioStartPlan(1000, 100, kNeed, kLargest, false, true) == RadioStart::Go);       // LEA RAMMIN 0
+  CHECK(radioStartPlan(1000, 100, kNeed, kLargest, false, false) == RadioStart::Go);
+}
+
 int main() {
   theSecondEarbudNeedsLessMemoryThanTheFirst();
+  onlyTheFirstEarbudAsksForMemoryBack();
+  theRadioStartAsksForMemoryOnlyWhenShortAndSomeIsHeld();
   aPlayDoesNotBringTheEarbudsBackOnceWiredIsChosen();
   wiredRefusesConnectAndSearchButNotForget();
   theIdleSwitchOffIsNotFooledByANewerFrameTime();

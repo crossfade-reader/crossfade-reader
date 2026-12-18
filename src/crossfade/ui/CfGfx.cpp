@@ -50,6 +50,7 @@ constexpr bool previewBlack() { return false; }
 constexpr uint8_t kThree[3][3] = {{0, 7, 3}, {6, 5, 2}, {4, 1, 8}};
 
 inline bool inked(const int x, const int y, const uint8_t level) {
+  if (level >= kEighthsBase) return kBayer[y & 3][x & 3] < 2 * (level - kEighthsBase);  // 7a-23: unsnapped
   if (level >= kNinthsBase) return kThree[y % 3][x % 3] < level - kNinthsBase;
   if (previewCut() > 0) return level >= previewCut();
   // Only 25, 50 and 75 % are drawn: at those levels this matrix repeats every 2 pixels (one in four, a
@@ -70,6 +71,7 @@ inline bool inked(const int x, const int y, const uint8_t level) {
 // plain renderer calls would stay grey, so ink over a grey ground goes through this file's calls, which unmark it.
 enum class Band : uint8_t { Paper, Light, Dark, Ink };
 constexpr Band bandOf(const uint8_t level) {
+  if (level >= kEighthsBase) return bandOf(static_cast<uint8_t>(2 * (level - kEighthsBase)));  // as sixteenths
   if (level >= kNinthsBase) return level - kNinthsBase >= 8 ? Band::Ink : level - kNinthsBase >= 5 ? Band::Dark : Band::Light;
   return level >= 14 ? Band::Ink : level >= 8 ? Band::Dark : level >= 1 ? Band::Light : Band::Paper;
 }

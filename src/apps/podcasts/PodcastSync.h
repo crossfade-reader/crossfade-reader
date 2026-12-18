@@ -28,10 +28,44 @@ void keepSummaryForRestart();
 
 }  // namespace sync
 
+// 7a-18, builds with the radio's network code (radio::card::available()): the episodes queued in the Downloading group
+// and Update run on the download task (radio/BackgroundTask.h), whatever screen is open: no screen of its own, the
+// app's list keeps working (and the app may be left), and it reads how they stand on its ticks. Audio playing stops
+// the downloads at their next piece (play wins: they wait for it to pause); its pause starts what waited, without
+// opening anything. Update pauses what plays, as a tap on it always did, and lets it play on at its end. The podcast
+// index is changed on the main task only (radio::bg::onMain()): the list reads it outside any lock. The other builds
+// keep the session below (PodcastSyncActivity, net::run()).
+namespace work {
+
+// Main task: the jobs (net::kJobDownloads, net::kJobFeeds) run in the background now, or after the ones running.
+void start(uint8_t jobs);
+// rc3: the user tapped Update (Podcasts' own button only): an earbud search that is on gets 5 s, then stops for the
+// update unless an earbud was found (EarbudTurn.h). Main task, before start().
+void updateTapped();
+// rc3b: the earbud search was stopped for the update and the player screen's connect is held until its jobs end
+// (EarbudTurn.h SearchHold). Main task.
+bool searchHeld();
+// The download task works on Podcasts' jobs (joining, a transfer, between two).
+bool running();
+// What it is doing: the job (0 while joining), the episode coming in and its percentage.
+net::Progress progress();
+// The X on the episode coming in: it stops at its next piece (its part goes, downloads::cancelRunning()).
+void stopRunning();
+// The episode coming in: its time left at the speed measured (radio/DownloadRules.h), once known.
+bool timeLeft(uint32_t& seconds);
+// Counts what the list shows that the download task changed (an episode came or stopped, the index, the end).
+uint32_t version();
+// The app's look at each change of the index or the Downloading group (main task, the render lock held). nullptr
+// (the app closing): none.
+void watch(void (*fn)(void* ctx), void* ctx);
+
+}  // namespace work
+
 // The driver of a session started from the Podcasts app. It has no page of its own: the app's list stays on screen
 // and keeps working while episodes download (6i): every touch, Back and the home gesture go to the app between two
-// chunks of the transfer (the download runs on this task, in the session's net::run(); no task of its own), so the
-// user pages, changes tabs, opens shows and rows, queues and cancels downloads. The app answers with what the session
+// chunks of the transfer (the download runs on this task, in the session's net::run(), or 7a-15 net::runOnRadio() on
+// builds with the radio's network code, which needs no restart; no task of its own), so the user pages, changes
+// tabs, opens shows and rows, queues and cancels downloads. The app answers with what the session
 // should do (Ask): stop the episode coming in (its X), or stop the whole session (the app was left, or a play was
 // asked for: audio wins).
 class PodcastSyncActivity final : public Activity {

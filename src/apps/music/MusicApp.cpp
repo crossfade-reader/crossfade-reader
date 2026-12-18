@@ -14,6 +14,9 @@
 #include <cstring>
 
 #include "MusicApp.h"
+#include "activities/ActivityResult.h"
+#include "activities/util/KeyboardEntryActivity.h"
+#include "MappedInputManager.h"
 #include "apps/AudioApps.h"
 #include "apps/audioui/AudioUi.h"
 #include "apps/audioui/WheelUi.h"
@@ -26,6 +29,10 @@
 #endif
 #include "audio/MusicLibrary.h"
 #include "crossfade/settings/CfAudioStatus.h"
+
+// The firmware's renderer and input, defined in main.cpp (the keyboard screen needs them).
+extern GfxRenderer renderer;
+extern MappedInputManager mappedInputManager;
 
 namespace apps::music {
 
@@ -49,12 +56,18 @@ constexpr unsigned long kPauseRedrawMs = 280;       // Now Playing: the seek onc
 constexpr uint32_t kTimesEveryMs = 5000;
 constexpr int kNpCover = 150;  // drawn and made at the same size
 
-enum MenuItem : int { kPlaylists, kArtists, kAlbums, kSongs, kShuffleSongs, kSettings, kNowPlaying, kMenuCount };
+enum MenuItem : int { kPlaylists, kArtists, kAlbums, kSongs, kRadio, kShuffleSongs, kSettings, kNowPlaying, kMenuCount };
+// The menu's row i as an item: without radio in the build the Radio row is left out.
+int menuItem(const int i) { return !radio::Service::available() && i >= kRadio ? i + 1 : i; }
 enum SettingItem : int { kSetWheel, kSetShuffle, kSetRepeat, kSetStartVolume, kSetRescan, kSettingCount };
 constexpr int kStartVolumes[] = {10, 15, 20, 25, 30, 40};
 
 // Wheel-off tap targets.
-enum Target : int { kRowTarget = 1, kNpPrev = 40, kNpPlay, kNpNext, kNpShuffle, kNpRepeat };
+enum Target : int { kRowTarget = 1, kNpPrev = 40, kNpPlay, kNpNext, kNpShuffle, kNpRepeat, kNpFavourite };
+constexpr unsigned long kHoldMs = 650;
+// Now Playing for a station: the star at the right of the "Live" line, and the room a finger gets around it.
+constexpr int kStarX = 438, kStarY = 289, kStarSize = 22;
+constexpr int kStarTapX = 300, kStarTapY = 270, kStarTapH = 56;
 
 const char* menuLabel(const int i) {
   switch (i) {
@@ -66,6 +79,8 @@ const char* menuLabel(const int i) {
       return tr(STR_MUSIC_ALBUMS);
     case kSongs:
       return tr(STR_MUSIC_SONGS);
+    case kRadio:
+      return "Radio";
     case kShuffleSongs:
       return tr(STR_MUSIC_SHUFFLE_SONGS);
     case kSettings:
@@ -111,12 +126,32 @@ void MusicApp::init(const int width, const int height) {
   openOnPlayer_ = audio_apps::takeOpenOnPlayer("music");
   fromHome_ = false;
   full_ = true;
+  // 7a-11: opened on the player (Home's carousel or now-playing bar, the sleep screen woken) with music or a station
+  // loaded: the player is the first screen drawn. The card's listing ("Checking...": 0.5 to 1.7 s for 377 songs in
+  // 7a-9, before the station even showed) waits until the app's own lists are shown (checkIfOwed()). The player needs
+  // none of it: a station needs no library, and songs only its index, opened here as the listing would leave it
+  // (Home's resume has opened it already; opening it again does nothing).
+  if (openOnPlayer_ && (np_.source == audio::Source::Music || radioPlaying())) {
+    if (np_.source == audio::Source::Music) MusicLibrary::get().open();
+    openOnPlayer_ = false;
+    busy_ = Busy::None;
+    checkOwed_ = true;
+    push(Level::NowPlaying, 0);
+    fromHome_ = true;
+  }
+}
+
+void MusicApp::checkIfOwed() {
+  if (!checkOwed_ || cur().level == Level::NowPlaying) return;
+  checkOwed_ = false;
+  busy_ = Busy::Check;  // the usual "Checking" screen, then the listing (tick())
+  busyShown_ = false;
 }
 
 void MusicApp::enterPlayerIfAsked() {
   if (!openOnPlayer_) return;
   openOnPlayer_ = false;
-  if (noMusic_ || np_.source != audio::Source::Music) return;
+  if (blank() || (np_.source != audio::Source::Music && !radioPlaying())) return;
   push(Level::NowPlaying, 0);
   fromHome_ = true;
 }
@@ -182,6 +217,8 @@ const char* MusicApp::levelTitle() const {
       return tr(STR_SETTINGS_TITLE);
     case Level::NowPlaying:
       return tr(STR_MUSIC_NOW_PLAYING);
+    case Level::Radio:
+      return radio_.title();
   }
   return "";
 }
@@ -222,7 +259,9 @@ int MusicApp::rowCount() const {
   MusicLibrary& lib = MusicLibrary::get();
   switch (cur().level) {
     case Level::Menu:
-      return kMenuCount;
+      return radio::Service::available() ? kMenuCount : kMenuCount - 1;
+    case Level::Radio:
+      return 0;  // RadioPane's
     case Level::Playlists:
       return lib.playlistCount();
     case Level::Artists:
@@ -252,7 +291,9 @@ void MusicApp::rowLabel(const int i, char* out, const size_t cap) {
   audio::IndexReader& idx = lib.index();
   switch (cur().level) {
     case Level::Menu:
-      snprintf(out, cap, "%s", menuLabel(i));
+      snprintf(out, cap, "%s", menuLabel(menuItem(i)));
+      return;
+    case Level::Radio:
       return;
     case Level::Playlists:
       snprintf(out, cap, "%s", lib.playlistName(i).c_str());
@@ -328,11 +369,53 @@ void MusicApp::back() {
     depth_--;
     full_ = true;
   }
+  checkIfOwed();  // out of a player opened first: the lists need the listing
+}
+
+void MusicApp::radioRoom() { radio_.setRoom(kListTop, wheel_ ? kWheelTop : d_.height() - 2); }
+
+// What a press on the radio's lists asked of the app.
+void MusicApp::radioAct(const RadioPane::Act act) {
+  switch (act) {
+    case RadioPane::Act::Leave:
+      back();
+      break;
+    case RadioPane::Act::NowPlaying:
+      Player::get().snapshot(np_);
+      push(Level::NowPlaying, 0);
+      break;
+    case RadioPane::Act::Keyboard:
+      if (!pendingScreen_) {
+        pendingScreen_ = new (std::nothrow) KeyboardEntryActivity(renderer, mappedInputManager, "Search", "", 60, InputType::Text);
+      }
+      break;
+    case RadioPane::Act::None:
+      break;
+  }
+  full_ = true;
+}
+
+Activity* MusicApp::takeScreen() {
+  Activity* s = pendingScreen_;
+  pendingScreen_ = nullptr;
+  return s;
+}
+
+void MusicApp::screenDone(const ActivityResult& result) {
+  full_ = true;
+  if (result.isCancelled) return;
+  const auto* text = std::get_if<KeyboardResult>(&result.data);
+  if (text && cur().level == Level::Radio) radio_.searchFor(text->text.c_str());
 }
 
 void MusicApp::moveCursor(const int delta) {
   Frame& f = cur();
   if (f.level == Level::NowPlaying) return;
+  if (f.level == Level::Radio) {
+    radioRoom();
+    radio_.move(delta);
+    return;
+  }
   const int n = rowCount();
   if (n <= 0) return;
   f.cursor = std::max(0, std::min(n - 1, f.cursor + delta));
@@ -352,8 +435,17 @@ void MusicApp::select() {
   Frame& f = cur();
   MusicLibrary& lib = MusicLibrary::get();
   switch (f.level) {
+    case Level::Radio:
+      radioRoom();
+      radioAct(radio_.select());
+      return;
     case Level::Menu:
-      switch (f.cursor) {
+      switch (menuItem(f.cursor)) {
+        case kRadio:
+          push(Level::Radio, 0);
+          radioRoom();
+          radio_.enter();
+          return;
         case kPlaylists:
           push(Level::Playlists, 0);
           return;
@@ -375,7 +467,7 @@ void MusicApp::select() {
           push(Level::Settings, 0);
           return;
         case kNowPlaying:
-          if (np_.source == audio::Source::Music) push(Level::NowPlaying, 0);
+          if (np_.source == audio::Source::Music || radioPlaying()) push(Level::NowPlaying, 0);
           return;
         default:
           return;
@@ -402,7 +494,7 @@ void MusicApp::select() {
       const int at = f.cursor;
       loadIds();
       if (ids_.empty()) return;
-      std::vector<uint32_t> songs = ids_;
+      audio::SongIds songs = ids_;
       push(Level::NowPlaying, 0);
       ids_ = std::move(songs);
       playFrom(at, audio::settings().shuffle != 0);
@@ -451,8 +543,9 @@ void MusicApp::select() {
 // --- Drawing -----------------------------------------------------------------
 
 void MusicApp::drawTitleBar(const char* title) {
-  const bool playing = np_.source == audio::Source::Music && np_.state == PlayState::Playing;
-  const bool paused = np_.source == audio::Source::Music && np_.state == PlayState::Paused;
+  const bool ours = np_.source == audio::Source::Music || radioPlaying();
+  const bool playing = ours && np_.state == PlayState::Playing;
+  const bool paused = ours && np_.state == PlayState::Paused;
   if (playing) icon(d_, Icon::Play, 14, 12, 26);
   if (paused) icon(d_, Icon::Pause, 14, 12, 26);
   textCenter(d_, sansLarge(), width_ / 2, 10, title, 300);
@@ -468,7 +561,8 @@ void MusicApp::drawList() {
   if (f.cursor >= n) f.cursor = std::max(0, n - 1);
   if (f.top > f.cursor) f.top = f.cursor;
   if (n == 0) {
-    const char* empty = cur().level == Level::Playlists ? tr(STR_MUSIC_NO_PLAYLISTS) : tr(STR_MUSIC_EMPTY);
+    const char* empty = noMusic_ ? tr(STR_MUSIC_NO_MUSIC)
+                                 : cur().level == Level::Playlists ? tr(STR_MUSIC_NO_PLAYLISTS) : tr(STR_MUSIC_EMPTY);
     const Face fc = sansBody();
     d_.setFace(fc.id, fc.style);
     auto lines = d_.wrapText(empty, width_ - 60, 6);
@@ -490,36 +584,126 @@ void MusicApp::drawList() {
   }
 }
 
+// 7a, Now Playing for a station (design Radio-NowPlaying): its logo or the radio sign, its name, what it says is on,
+// its genre and country; "Live" where a song has its bar and times; the volume as for a song.
+void MusicApp::drawRadioPlaying() {
+  char buf[200];
+  if (np_.count > 0) {
+    snprintf(buf, sizeof(buf), "Radio \xC2\xB7 %d of %d", np_.index + 1, np_.count);
+  } else {
+    snprintf(buf, sizeof(buf), "Radio");
+  }
+  textFrom(d_, sansBody(), 20, 56, buf);
+  if (!cover(d_, np_.cover, 20, 96, kNpCover, false, audio::blankart::Kind::Radio)) covers_.want(np_.cover, kNpCover);
+  const int columnW = width_ - 20 - 188;
+  textOwn(d_, sansLarge(), 188, columnW, 100, np_.title, true, 276);
+  // What the station says is on, "Artist - Title" as most stations write it (split at the first " - "; with none, all of
+  // it is the title). The title takes up to two lines, wrapped at words and ended with "..." if still too long; then the
+  // artist, then the genre and country, one line each. Each line sits straight under the one before: no blank gaps.
+  const int lineW = std::min(276, columnW);
+  char line1[200];
+  char line2[200];
+  line1[0] = line2[0] = '\0';
+  snprintf(buf, sizeof(buf), "%s", np_.artist);
+  const char* title = buf;
+  const char* artist = "";
+  char* dash = strstr(buf, " - ");
+  if (dash) {
+    *dash = '\0';
+    title = dash + 3;
+    artist = buf;
+  }
+  if (title[0]) {
+    const Face fb = sansBody();
+    d_.setFace(fb.id, fb.style);
+    if (d_.getTextWidth(title) <= lineW) {
+      snprintf(line1, sizeof(line1), "%s", title);
+    } else {
+      // The longest start that fits: ending at a space, or, for a first word wider than the line, at a letter.
+      const size_t len = strlen(title);
+      size_t cut = 0;
+      size_t hard = 0;
+      for (size_t i = 1; i <= len; i++) {
+        if (i < len && (static_cast<uint8_t>(title[i]) & 0xC0) == 0x80) continue;  // inside a UTF-8 letter
+        if (d_.getTextWidth(title, i) > lineW) break;
+        hard = i;
+        if (i == len || title[i] == ' ') cut = i;
+      }
+      if (cut == 0) cut = hard > 0 ? hard : std::min<size_t>(len, 1);
+      snprintf(line1, sizeof(line1), "%.*s", static_cast<int>(cut), title);
+      const char* rest = title + cut;
+      while (*rest == ' ') rest++;
+      snprintf(line2, sizeof(line2), "%s", rest);
+    }
+  }
+  int y = 140;
+  if (line1[0]) {
+    textOwn(d_, sansBody(), 188, columnW, y, line1, true, lineW);
+    y += 32;
+  }
+  if (line2[0]) {
+    textOwn(d_, sansBody(), 188, columnW, y, line2, true, lineW);  // cut off with "..." if it is still too long
+    y += 32;
+  }
+  if (artist[0]) {
+    textOwn(d_, sansBody(), 188, columnW, y, artist, true, lineW);
+    y += 32;
+  }
+  if (np_.album[0]) textOwn(d_, sansSmall(), 188, columnW, y + (y > 140 ? 6 : 0), np_.album, true, lineW);
+  d_.fillRect(20, 270, 440, 3, true);
+  const char* state = np_.failed                            ? "Not available"
+                      : np_.state != PlayState::Playing     ? "Stopped"
+                      : np_.radioLive                       ? "Live"
+                      // The station answered and its sound is being collected (the start, or a refill).
+                      : radio::Service::get().phase() == radio::Phase::Buffering ? "Buffering\xE2\x80\xA6"
+                                                            : "Connecting\xE2\x80\xA6";
+  int x = 20;
+  if (np_.state == PlayState::Playing && np_.radioLive) {
+    d_.fillCircle(27, 301, 7, true);
+    x = 44;
+  }
+  text(d_, sansLarge(), x, 286, state);
+  // The star: tapped, the station becomes a favourite or stops being one. Filled with the word when it is one.
+  RadioPane::drawHeart(d_, kStarX, kStarY, kStarSize, true, !np_.radioFavourite);
+  if (np_.radioFavourite) textRight(d_, sansBodyBold(), kStarX - 8, 288, "Favorite");
+  d_.addTarget(kStarTapX, kStarTapY, width_ - kStarTapX, kStarTapH, kNpFavourite);
+}
+
 void MusicApp::drawNowPlaying() {
-  if (np_.source != audio::Source::Music) {
+  if (radioPlaying()) {
+    drawRadioPlaying();
+  } else if (np_.source != audio::Source::Music) {
     textCenter(d_, sansBody(), width_ / 2, 150, tr(STR_MUSIC_NOTHING_PLAYING), width_ - 40);
     return;
   }
   char buf[96];
-  // "2 of 12": right to left at the right. The cover, the controls and the bars keep their places; the lines beside
-  // the cover sit by their own direction (AudioUi.h textOwn).
-  snprintf(buf, sizeof(buf), tr(STR_MUSIC_N_OF_M_FORMAT), np_.index + 1, np_.count);
-  const int countW = textFrom(d_, sansBody(), 20, 56, buf);
-  if (!cover(d_, np_.cover, 20, 96, kNpCover, false))
-    covers_.want(np_.cover, kNpCover);  // made on a tick, then redrawn
-  noteNoCover(d_, np_, kNpCover);
-  const int columnW = width_ - 20 - 188;
-  textOwn(d_, sansLarge(), 188, columnW, 100, np_.title, true, 276);
-  textOwn(d_, sansBody(), 188, columnW, 140, np_.artist, true, 276);
-  textOwn(d_, sansBody(), 188, columnW, 172, np_.album, true, 276);
-  snprintf(buf, sizeof(buf), "%s %s \xC2\xB7 %s %s", tr(STR_MUSIC_SHUFFLE),
-           np_.shuffle ? tr(STR_STATE_ON) : tr(STR_STATE_OFF), tr(STR_MUSIC_REPEAT), repeatLabel(np_.repeat));
-  textOwn(d_, sansSmall(), 188, columnW, 210, buf, true, 276);
-  // c.9.9: while the ring scrubs, the bar and times show where the seek will land (it runs when the ring rests).
-  const uint32_t pos = scrubSteps_ != 0 && np_.durationMs > 0
-                           ? audio::scrubTarget(np_.positionMs, scrubSteps_, np_.durationMs)
-                           : np_.positionMs;
-  const int permille = np_.durationMs ? static_cast<int>(static_cast<uint64_t>(pos) * 1000 / np_.durationMs) : 0;
-  pill(d_, 20, 272, 440, 20, permille);
-  clock(pos, buf, sizeof(buf));
-  text(d_, sansLarge(), 20, 298, buf);
-  remaining(np_.durationMs > pos ? np_.durationMs - pos : 0, buf, sizeof(buf));
-  textRight(d_, sansLarge(), 460, 298, buf);
+  int countW = 110;
+  if (!radioPlaying()) {
+    // "2 of 12": right to left at the right. The cover, the controls and the bars keep their places; the lines beside
+    // the cover sit by their own direction (AudioUi.h textOwn).
+    snprintf(buf, sizeof(buf), tr(STR_MUSIC_N_OF_M_FORMAT), np_.index + 1, np_.count);
+    countW = textFrom(d_, sansBody(), 20, 56, buf);
+    if (!cover(d_, np_.cover, 20, 96, kNpCover, false))
+      covers_.want(np_.cover, kNpCover);  // made on a tick, then redrawn
+    noteNoCover(d_, np_, kNpCover);
+    const int columnW = width_ - 20 - 188;
+    textOwn(d_, sansLarge(), 188, columnW, 100, np_.title, true, 276);
+    textOwn(d_, sansBody(), 188, columnW, 140, np_.artist, true, 276);
+    textOwn(d_, sansBody(), 188, columnW, 172, np_.album, true, 276);
+    snprintf(buf, sizeof(buf), "%s %s \xC2\xB7 %s %s", tr(STR_MUSIC_SHUFFLE),
+             np_.shuffle ? tr(STR_STATE_ON) : tr(STR_STATE_OFF), tr(STR_MUSIC_REPEAT), repeatLabel(np_.repeat));
+    textOwn(d_, sansSmall(), 188, columnW, 210, buf, true, 276);
+    // c.9.9: while the ring scrubs, the bar and times show where the seek will land (it runs when the ring rests).
+    const uint32_t pos = scrubSteps_ != 0 && np_.durationMs > 0
+                             ? audio::scrubTarget(np_.positionMs, scrubSteps_, np_.durationMs)
+                             : np_.positionMs;
+    const int permille = np_.durationMs ? static_cast<int>(static_cast<uint64_t>(pos) * 1000 / np_.durationMs) : 0;
+    pill(d_, 20, 272, 440, 20, permille);
+    clock(pos, buf, sizeof(buf));
+    text(d_, sansLarge(), 20, 298, buf);
+    remaining(np_.durationMs > pos ? np_.durationMs - pos : 0, buf, sizeof(buf));
+    textRight(d_, sansLarge(), 460, 298, buf);
+  }
   // Volume: speaker, one solid bar, the percentage.
   constexpr int kVolY = 366;  // the bar's centre line
   icon(d_, Icon::Speaker, 18, kVolY - 13, 26);
@@ -571,12 +755,14 @@ void MusicApp::drawNowPlaying() {
     d_.addTarget(60, 420, 90, 90, kNpPrev);
     d_.addTarget(180, 405, 120, 120, kNpPlay);
     d_.addTarget(330, 420, 90, 90, kNpNext);
-    circle(d_, 160, 560, 64, np_.shuffle);
-    icon(d_, Icon::Shuffle, 160 + 16, 576, 32, !np_.shuffle);
-    circle(d_, 256, 560, 64, np_.repeat != audio::Repeat::Off);
-    icon(d_, Icon::Repeat, 256 + 16, 576, 32, np_.repeat == audio::Repeat::Off);
-    d_.addTarget(160, 560, 64, 64, kNpShuffle);
-    d_.addTarget(256, 560, 64, 64, kNpRepeat);
+    if (!radioPlaying()) {
+      circle(d_, 160, 560, 64, np_.shuffle);
+      icon(d_, Icon::Shuffle, 160 + 16, 576, 32, !np_.shuffle);
+      circle(d_, 256, 560, 64, np_.repeat != audio::Repeat::Off);
+      icon(d_, Icon::Repeat, 256 + 16, 576, 32, np_.repeat == audio::Repeat::Off);
+      d_.addTarget(160, 560, 64, 64, kNpShuffle);
+      d_.addTarget(256, 560, 64, 64, kNpRepeat);
+    }
   }
 }
 
@@ -638,11 +824,15 @@ void MusicApp::draw() {
     busyShown_ = true;
     busyDrawn_ = millis();
     drawBusy();
-  } else if (noMusic_) {
+  } else if (blank()) {
     drawNoMusic();
   } else if (cur().level == Level::NowPlaying) {
     drawTitleBar(tr(STR_MUSIC_NOW_PLAYING));
     drawNowPlaying();
+  } else if (cur().level == Level::Radio) {
+    drawTitleBar(radio_.title());
+    radioRoom();
+    radio_.draw(d_, width_, wheel_ ? -1 : kRowTarget);
   } else {
     drawTitleBar(levelTitle());
     drawList();
@@ -721,7 +911,7 @@ bool MusicApp::tick() {
     busy_ = Busy::None;
     if (pendingQueue_ < 0) {
       // Shuffle Songs: every song, mixed.
-      std::vector<uint32_t> all(lib.isOpen() ? lib.index().trackCount() : 0);
+      audio::SongIds all(lib.isOpen() ? lib.index().trackCount() : 0);
       for (size_t i = 0; i < all.size(); i++) all[i] = static_cast<uint32_t>(i);
       if (!all.empty()) {
         const int start = static_cast<int>(random(static_cast<long>(all.size())));
@@ -739,13 +929,29 @@ bool MusicApp::tick() {
   if (volumeKeys_.takeRedraw()) {
     Player::get().snapshot(np_);
     // Now Playing shows the volume itself; elsewhere a card does.
-    cardShown_ =
-        !(busy_ == Busy::None && !noMusic_ && cur().level == Level::NowPlaying && np_.source == audio::Source::Music);
+    cardShown_ = !(busy_ == Busy::None && !blank() && cur().level == Level::NowPlaying &&
+                   (np_.source == audio::Source::Music || radioPlaying()));
     return true;
   }
   if (cardShown_ && volumeKeys_.cardTimeUp()) {
     cardShown_ = false;
     return true;
+  }
+  // 7a-2: the finger has stayed where it came down: a long press, acted on while it is still down.
+  if (busy_ == Busy::None && pressLive_ && !dragMoved_ && millis() - pressMs_ >= kHoldMs) {
+    pressLive_ = false;
+    if (radioHold(pressX_, pressY_)) {
+      heldDone_ = true;
+      return true;
+    }
+  }
+  // 7a: the radio's lists (one that needs the network is fetched here, after the frame that says "Loading").
+  if (busy_ == Busy::None && cur().level == Level::Radio) {
+    radio::Service::get().browsing();
+    if (radio_.tick()) {
+      full_ = true;
+      return true;
+    }
   }
   // A missing cover: made once (one that cannot be made is not tried again, so no redraw loop).
   if (busy_ == Busy::None && covers_.tick()) return true;
@@ -767,7 +973,7 @@ bool MusicApp::tick() {
   if (changed) return true;
   // The song's times and bar: every 5 s while it plays (c.9.9; c.8.3 to c.9.8 only when the minute changed, so they
   // stood still between presses). A fast refresh changes only their pixels; the wheel is not drawn again.
-  if (cur().level == Level::NowPlaying && np_.state == PlayState::Playing && scrubSteps_ == 0 &&
+  if (cur().level == Level::NowPlaying && np_.source == audio::Source::Music && np_.state == PlayState::Playing && scrubSteps_ == 0 &&
       audio::timesDue(drawnPosMs_, np_.positionMs, kTimesEveryMs)) {
     drawnPosMs_ = np_.positionMs;  // asked for: a tick before the frame starts does not ask again
     topOnlyFrame_ = true;
@@ -784,7 +990,11 @@ bool MusicApp::handleInput(const AppButton button) {
   if (busy_ != Busy::None) return button != AppButton::Back;
   switch (button) {
     case AppButton::Back:
-      if (atRoot() || noMusic_) return false;
+      if (atRoot() || blank()) return false;
+      if (cur().level == Level::Radio) {
+        radioAct(radio_.back());
+        return true;
+      }
       if (fromHome_ && depth_ == 1 && cur().level == Level::NowPlaying) return false;  // back to Home
       back();
       return true;
@@ -797,8 +1007,11 @@ bool MusicApp::handleInput(const AppButton button) {
       // song on Now Playing.
       const int dir = button == AppButton::Left ? -1 : 1;
       if (cur().level == Level::NowPlaying) {
-        if (np_.source == audio::Source::Music) Player::get().skip(dir);
+        if (np_.source == audio::Source::Music || radioPlaying()) Player::get().skip(dir);
         Player::get().snapshot(np_);
+      } else if (cur().level == Level::Radio) {
+        radioRoom();
+        radio_.page(dir);
       } else {
         const int rows = std::max(1, visibleRows());
         Frame& f = cur();
@@ -811,7 +1024,7 @@ bool MusicApp::handleInput(const AppButton button) {
       return true;
     }
     case AppButton::Confirm:
-      if (!noMusic_) select();
+      if (!blank()) select();
       return true;
   }
   return true;
@@ -822,7 +1035,7 @@ void MusicApp::wheelTapAt(const int x, const int y) {
   const int dy = y - wheelCy();
   const float dist = sqrtf(static_cast<float>(dx * dx + dy * dy));
   if (dist <= kWheelInner) {
-    if (!noMusic_) select();
+    if (!blank()) select();
     return;
   }
   if (dist > wheelR()) return;
@@ -833,8 +1046,10 @@ void MusicApp::wheelTapAt(const int x, const int y) {
     // MENU: up a level, and out of the app from the top one (the wheel
     // screen has no header or bar; until c.8.3 MENU did nothing there and
     // the only ways out were edge swipes).
-    if (atRoot() || noMusic_) {
+    if (atRoot() || blank()) {
       closeRequested_ = true;
+    } else if (cur().level == Level::Radio) {
+      radioAct(radio_.back());
     } else {
       back();
     }
@@ -846,6 +1061,27 @@ void MusicApp::wheelTapAt(const int x, const int y) {
     p.skip(-1);
   }
   Player::get().snapshot(np_);
+}
+
+// A long press at (x, y): on a station's row, or on the centre with a station under the cursor or playing, the
+// station becomes a favourite or stops being one. True: it did, and the screen is drawn again.
+bool MusicApp::radioHold(const int x, const int y) {
+  const int dx = x - wheelCx();
+  const int dy = y - wheelCy();
+  const bool centre = wheel_ && y >= kWheelTop && sqrtf(static_cast<float>(dx * dx + dy * dy)) <= kWheelInner;
+  if (cur().level == Level::Radio) {
+    radioRoom();
+    if (!centre && !radio_.cursorTo(y)) return false;
+    if (!radio_.longPress()) return false;
+    full_ = true;
+    return true;
+  }
+  if (cur().level == Level::NowPlaying && radioPlaying() && centre) {
+    if (!RadioPane::toggleCurrentFavourite()) return false;
+    Player::get().snapshot(np_);
+    return true;
+  }
+  return false;
 }
 
 bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
@@ -862,6 +1098,11 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
   }
   switch (kind) {
     case AppTouch::Down:
+      pressMs_ = millis();
+      pressX_ = x;
+      pressY_ = y;
+      pressLive_ = true;
+      heldDone_ = false;
       dragging_ = dist > kWheelInner && dist <= wheelR() + 30 && y > kWheelTop;
       dragMoved_ = false;
       angleAcc_ = 0.0f;
@@ -869,6 +1110,7 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
       lastAngle_ = atan2f(static_cast<float>(dy), static_cast<float>(dx));
       return false;
     case AppTouch::Move: {
+      if (std::abs(x - pressX_) + std::abs(y - pressY_) > 18) pressLive_ = false;
       if (!dragging_) return false;
       const float a = atan2f(static_cast<float>(dy), static_cast<float>(dx));
       float delta = a - lastAngle_;
@@ -883,7 +1125,7 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
       if (std::fabs(delta) > 0.05f) turnDir_ = delta > 0.0f ? 1 : -1;
       lastAngle_ = a;
       angleAcc_ += delta;
-      const bool scrub = cur().level == Level::NowPlaying;
+      const bool scrub = cur().level == Level::NowPlaying && np_.source == audio::Source::Music;
       int steps = 0;
       while (angleAcc_ >= kStepRadians) {
         angleAcc_ -= kStepRadians;
@@ -914,6 +1156,7 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
       return false;
     }
     case AppTouch::Up:
+      pressLive_ = false;
       dragging_ = false;
       if (scrubSteps_ != 0) {
         applyScrub();
@@ -927,13 +1170,25 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
       }
       return false;
     case AppTouch::Tap:
-      if (dragMoved_) return false;
+      if (dragMoved_ || heldDone_) return false;
+      if (cur().level == Level::NowPlaying && radioPlaying() && x >= kStarTapX && y >= kStarTapY &&
+          y < kStarTapY + kStarTapH) {
+        if (!RadioPane::toggleCurrentFavourite()) return false;
+        Player::get().snapshot(np_);
+        return true;
+      }
       if (y >= kWheelTop) {
         wheelTapAt(x, y);
         return true;
       }
       // A tap on a row selects it, as the centre would.
-      if (cur().level != Level::NowPlaying && !noMusic_ && y >= kListTop && y < kWheelTop) {
+      if (cur().level == Level::Radio && y >= kListTop && y < kWheelTop) {
+        radioRoom();
+        if (!radio_.cursorTo(y)) return false;
+        select();
+        return true;
+      }
+      if (cur().level != Level::NowPlaying && !blank() && y >= kListTop && y < kWheelTop) {
         const int r = (y - kListTop) / kRowWheel;
         if (cur().top + r < rowCount()) {
           cur().cursor = cur().top + r;
@@ -951,6 +1206,11 @@ bool MusicApp::handleTouch(const AppTouch kind, const int x, const int y) {
 AppTap MusicApp::tapTarget(const int id, int, int, const bool held) {
   if (held || busy_ != Busy::None) return AppTap::None;
   Player& p = Player::get();
+  if (cur().level == Level::Radio && id >= kRowTarget && id < kRowTarget + 30) {
+    radioRoom();
+    if (radio_.cursorTo(kListTop + (id - kRowTarget) * (radio_.rowHeightNow()) + 1)) select();
+    return AppTap::Handled;
+  }
   if (id >= kRowTarget && id < kRowTarget + 30) {
     const int i = cur().top + id - kRowTarget;
     if (i < rowCount()) {
@@ -968,6 +1228,9 @@ AppTap MusicApp::tapTarget(const int id, int, int, const bool held) {
       break;
     case kNpNext:
       p.skip(1);
+      break;
+    case kNpFavourite:
+      RadioPane::toggleCurrentFavourite();
       break;
     case kNpShuffle:
       p.setShuffle(!np_.shuffle);

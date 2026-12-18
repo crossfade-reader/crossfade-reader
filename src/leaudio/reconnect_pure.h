@@ -241,11 +241,32 @@ struct StreamNeed {
   uint32_t largest;
 };
 inline StreamNeed streamNeed(const bool otherLaneStreams) {
-  return otherLaneStreams ? StreamNeed{12u * 1024u, 4u * 1024u} : StreamNeed{20u * 1024u, 8u * 1024u};
+  // 7a-22: the first earbud's block is 4 KB too (it was 8 KB, 4b's figure for the encoder task's 8 KB stack and the
+  // LC3 states; both are in PSRAM since 6f and 6t-2). After Wi-Fi's first use the heap had 34 KB free in pieces of
+  // 7.2-7.7 KB and every play was refused (7a-20 and 7a-21 hardware runs). The 20 KB free stays.
+  return otherLaneStreams ? StreamNeed{12u * 1024u, 4u * 1024u} : StreamNeed{20u * 1024u, 4u * 1024u};
 }
 inline bool streamRamEnough(const uint32_t free, const uint32_t largest, const bool otherLaneStreams) {
   const StreamNeed n = streamNeed(otherLaneStreams);
   return free >= n.free && largest >= n.largest;
+}
+
+// 7a-11: a stream start short of memory asks for some back (the radio's idle Wi-Fi, LeAudioRadio.h memoryHeld()) only
+// for the first earbud - nothing streams yet, so nothing would play - and only when something says it can give some
+// back at once. A second earbud joining needs far less and the first one plays meanwhile: it is refused as before.
+inline bool memoryWorthAsking(const bool otherLaneStreams, const bool heldElsewhere) {
+  return !otherLaneStreams && heldElsewhere;
+}
+
+// 7a-15: the same for the Bluetooth radio's start (manager.cpp ensureRadio()): it needs `need` bytes of internal RAM
+// free and a block of `largestNeed`; checkOn false is the console's "no check" (LEA RAMMIN 0). Short, with memory held
+// that can be given back at once (the radio's idle Wi-Fi), it asks for that first and looks again (Ask); short with
+// none held, it is refused at once (Refuse), as before.
+enum class RadioStart : uint8_t { Go, Ask, Refuse };
+inline RadioStart radioStartPlan(const uint32_t free, const uint32_t largest, const uint32_t need,
+                                 const uint32_t largestNeed, const bool checkOn, const bool heldElsewhere) {
+  if (!checkOn || (free >= need && largest >= largestNeed)) return RadioStart::Go;
+  return heldElsewhere ? RadioStart::Ask : RadioStart::Refuse;
 }
 
 }  // namespace leaudio

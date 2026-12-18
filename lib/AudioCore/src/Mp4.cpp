@@ -62,6 +62,12 @@ void parseIlstItem(Parser& p, const Mp4Atom& item) {
       case fourcc(0xA9, 'a', 'l', 'b'):
         readStr(p, pOff, pLen, t.album, sizeof(t.album));
         return;
+      case fourcc(0xA9, 'n', 'r', 't'):  // narrator
+        readStr(p, pOff, pLen, t.narrator, sizeof(t.narrator));
+        return;
+      case fourcc(0xA9, 'w', 'r', 't'):  // composer: the reader, as audiobook tools write it, unless ©nrt says
+        if (!t.narrator[0]) readStr(p, pOff, pLen, t.narrator, sizeof(t.narrator));
+        return;
       case fourcc(0xA9, 'g', 'e', 'n'):
         readStr(p, pOff, pLen, t.genre, sizeof(t.genre));
         return;

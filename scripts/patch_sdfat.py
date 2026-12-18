@@ -38,6 +38,11 @@ PATCHES = (
 )
 
 
+# Where the patches are: this project's scripts/sdfat_patches unless a caller sets it (card-installer/ builds
+# SdFat in a project of its own and takes the same patches from here).
+PATCH_DIR = None
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -75,7 +80,7 @@ def apply_patches(project_dir, dependency_dir):
         current = digest(target)
         if current not in (upstream, patched):
             raise RuntimeError("Unrecognized SdFat source: " + relative)
-        patch = project / "scripts" / "sdfat_patches" / name
+        patch = (Path(PATCH_DIR) if PATCH_DIR else project / "scripts" / "sdfat_patches") / name
         # Validate the entire set before changing any dependency files.
         command = ["git", "apply", "--check"]
         if current == patched:

@@ -17,11 +17,16 @@ ReleaseJsonParser::ReleaseJsonParser()
     : parser(JsonCallbacks{this, sOnKey, sOnString, sOnNumber, sOnBool, sOnNull, sOnObjectStart, sOnObjectEnd,
                            sOnArrayStart, sOnArrayEnd}) {
   safeCopy(firmwareAssetName, sizeof(firmwareAssetName), "firmware.bin", sizeof("firmware.bin") - 1);
+  checksumsAssetName[0] = '\0';
   reset();
 }
 
 void ReleaseJsonParser::setFirmwareAssetName(const char* name) {
   safeCopy(firmwareAssetName, sizeof(firmwareAssetName), name, strlen(name));
+}
+
+void ReleaseJsonParser::setChecksumsAssetName(const char* name) {
+  safeCopy(checksumsAssetName, sizeof(checksumsAssetName), name, strlen(name));
 }
 
 void ReleaseJsonParser::reset() {
@@ -38,6 +43,8 @@ void ReleaseJsonParser::reset() {
   currentAssetName[0] = '\0';
   currentAssetUrl[0] = '\0';
   currentAssetSize = 0;
+  checksumsUrl[0] = '\0';
+  checksumsFound = false;
 }
 
 void ReleaseJsonParser::feed(const char* data, size_t len) { parser.feed(data, len); }
@@ -47,12 +54,18 @@ bool ReleaseJsonParser::foundFirmware() const { return firmwareFound; }
 const char* ReleaseJsonParser::getTagName() const { return tagName; }
 const char* ReleaseJsonParser::getFirmwareUrl() const { return firmwareUrl; }
 size_t ReleaseJsonParser::getFirmwareSize() const { return firmwareSize; }
+bool ReleaseJsonParser::foundChecksums() const { return checksumsFound; }
+const char* ReleaseJsonParser::getChecksumsUrl() const { return checksumsUrl; }
 
 void ReleaseJsonParser::commitAsset() {
   if (strcmp(currentAssetName, firmwareAssetName) == 0) {
     memcpy(firmwareUrl, currentAssetUrl, sizeof(firmwareUrl));
     firmwareSize = currentAssetSize;
     firmwareFound = true;
+  }
+  if (checksumsAssetName[0] != '\0' && strcmp(currentAssetName, checksumsAssetName) == 0) {
+    memcpy(checksumsUrl, currentAssetUrl, sizeof(checksumsUrl));
+    checksumsFound = true;
   }
   currentAssetName[0] = '\0';
   currentAssetUrl[0] = '\0';

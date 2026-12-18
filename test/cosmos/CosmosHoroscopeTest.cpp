@@ -101,7 +101,7 @@ TEST(CosmosHoroscope, ReadsTheDocumentedResponse) {
   }
 }
 
-// A real V3 response (sample birth data: 15 May 1990 10:00, London), 24 KB.
+// A real V3 response (for made-up sample birth details), 24 KB.
 TEST(CosmosHoroscope, ReadsARealResponse) {
   std::string path = __FILE__;
   path = path.substr(0, path.find_last_of('/') + 1) + "freeastro-daily-sample.json";

@@ -62,7 +62,12 @@ TEST(CosmosLive, OpenMeteoForecast) {
     // The current hour is 15: slots at 18, 21, 0, 3, 6 and 9.
     const int want[weather::Forecast::kHours] = {18, 21, 0, 3, 6, 9};
     for (int i = 0; i < weather::Forecast::kHours; ++i) EXPECT_EQ(f.hours[i].hour, want[i]) << i;
+    // This answer was saved with forecast_days=6: five days after today; the slots for more stay empty (7b3).
     for (int i = 0; i < weather::Forecast::kDays; ++i) {
+      if (i >= 5) {
+        EXPECT_EQ(f.days[i].weekday, -1) << i;
+        continue;
+      }
       EXPECT_GE(f.days[i].weekday, 0) << i;
       EXPECT_GE(f.days[i].high, f.days[i].low) << i;
     }

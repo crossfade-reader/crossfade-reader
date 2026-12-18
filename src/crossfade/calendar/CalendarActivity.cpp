@@ -13,6 +13,7 @@
 
 #include "CalendarPages.h"
 #include "CalendarStore.h"
+#include "network/LeaveAfterUpdate.h"
 #include "CalendarUi.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
@@ -159,7 +160,9 @@ void CalendarActivity::update() {
     updating_ = true;
   }
   requestUpdateAndWait();  // "Updating…" on the panel before the main task is held
+  // 7b2: the calendars only (the handler asks for them alone); Back or Home while it runs ends it and leaves the page.
   handler();
+  if (leaveAfterUpdate(*this)) return;
   {
     RenderLock lock(*this);
     updating_ = false;

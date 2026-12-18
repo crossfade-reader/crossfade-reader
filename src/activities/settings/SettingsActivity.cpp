@@ -49,6 +49,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "network/CardUpdater.h"
 #include "util/PluginEvents.h"
 #if CROSSFADE_AUDIO
 #include "audio/AudioDevice.h"
@@ -233,8 +234,8 @@ void SettingsActivity::rebuildSettings() {
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
   // asset isn't published yet just report no update available. The Picco's
-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
-  // itself either way.
+  // stock layout has one app slot (partitions_picco.csv): it updates by way of
+  // the card below, or not at all.
 #if !defined(CF_SINGLE_APP_SLOT) || !CF_SINGLE_APP_SLOT
   // (CF_SINGLE_APP_SLOT: the CrossFade layout for the other 16 MB boards also has one app slot.)
   if (!BoardConfig::isPicco()) {
@@ -242,6 +243,11 @@ void SettingsActivity::rebuildSettings() {
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
 #endif
+  // A reader with one app slot updates by way of the SD card when the build carries the card installer
+  // (network/CardUpdater.h). The SD Card Firmware Update row stays away there: it writes into the slot that runs.
+  if (cardupdate::possible()) {
+    addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+  }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
 #if CROSSFADE_AUDIO
   // What the apps and the Home widgets need set up (city, calendars, star sign, transit stops).

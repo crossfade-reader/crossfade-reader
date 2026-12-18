@@ -50,18 +50,38 @@ struct Hooks {
 };
 
 // Adds jobs to what waits ("net: job queued (mask ..)"). They run with the next session, whoever starts it.
-void request(uint8_t jobs, Trigger trigger);
+// widgetParts (7b2, NetPlan.h kPart*): what kJobWidgets fetches; a page's Update asks for its own part only, Home
+// and anything automatic for all.
+void request(uint8_t jobs, Trigger trigger, uint8_t widgetParts = kPartsAll);
 uint8_t pending();
 // What may start now (0: nothing, or something plays and nobody tapped).
 uint8_t due();
 // The podcast episodes to download. A change here is followed by request(kJobDownloads, ..) by the caller.
 DownloadQueue& downloads();
 bool running();
+// 7b2: how the person left the screen while the last session ran (Back or Home, which ended it), once: the screen
+// leaves that way. A session started by a screen that passes no keepGoing hook reads the input itself.
+Leave takeLeave();
+// 7b2: after a session the screen started returned: the input that came since its last look is read and dropped
+// (Back or Home in it still counts for takeLeave()), and a finger still down is not taken as a tap when it lifts.
+// So a tap on Update made while one ran is ignored, not run again after it.
+void quietInputAfter();
 
 // Runs a session for everything that waits. Blocks; does not return when it ends in a restart. returnTo, show and
 // arg are what the restart comes back to (show: the Podcasts show on screen, "" or nullptr for its main list).
 // False: nothing ran (nothing waits, or a session is already running).
 bool run(Screen returnTo, const Hooks* hooks = nullptr, const char* show = nullptr, uint8_t arg = 0);
+
+// 7a-15: Podcasts' jobs (the feeds, the queued episodes) on the radio's Wi-Fi beside the earbud link
+// (radio/CardDownload.h), for builds that have it (radio::card::available()). Nothing is shut down and the device does
+// not restart: what plays is paused for the session and plays on as it ends (unless the screen's ending says not),
+// the earbuds stay connected, and the screen is still there afterwards. Other jobs (the widgets) are left waiting for
+// a session of their own. Blocks. False: nothing ran.
+bool runOnRadio(const Hooks* hooks);
+// 7a-23 (NetPlan.h widgetsBesideAudio()): run() takes the widgets' job on the radio's Wi-Fi beside the audio when
+// anything of it is up; while it does, this is true and the widgets' requests go through the radio's connections
+// (crossfade/cosmos/CosmosFetch.cpp, crossfade/calendar/CalendarFetch.cpp). Main task.
+bool widgetsOnRadioWifi();
 
 // --- Wi-Fi pages (6o; NetPlan.h) ---
 // The screens that keep Wi-Fi on while they are open start it themselves, through wifiMayStart() (WifiStart.h).
@@ -116,6 +136,27 @@ bool bootPagePending();
 bool bootJobsDue(Screen host);
 // After the first paint: what was playing goes on (once; nothing when the jobs are still to run).
 void bootResume();
+
+// 7a-20 (NetPlan.h IdleRestart): main loop, every pass. Once the radio's Wi-Fi has been used and is off, and the reader
+// is idle on Home, it restarts quietly (back on Home as it was; does not return then). homeShown: Home is the painted
+// screen; sinceInputMs: since the last button, touch or tilt.
+void restartTick(bool homeShown, uint32_t sinceInputMs);
+// 7a-21 (NetPlan.h FinishRestart): a download queue ended with nothing left to do (audiobooks, Podcasts, a Library
+// book): the quiet restart is made at the next still moment, back to the screen on show. Any task.
+void downloadsFinished(const char* what);
+// 7a-21: the screens a record comes back to say so on every pass (Home is told by restartTick()). arg and show: the
+// screen's own (Podcasts: its tab and show; Audiobooks: kAudiobooksArgDownloads on its Downloads page). Main task.
+void returnPoint(Screen screen, uint8_t arg = 0, const char* show = "");
+// 7a-21 (NetPlan.h playRestartDue()): a play still refused for memory after the one free-and-retry: pause, a quiet
+// restart, and it plays on from the record. False (and nothing done): not allowed now (a start-up made for a play
+// already, within 60 s of a quiet restart, or nothing to carry): the refusal shows. Does not return otherwise.
+bool restartForPlay(const char* why);
+// 7a-21: once, after a restart back to Audiobooks' Downloads page.
+bool takeBootAudiobooksDownloads();
+
+// 6t test, development builds (CF_TEST_TOOLS) only: join a saved network the way a session does, with nothing
+// around it (network/WifiEarbudTest.cpp). Main task.
+bool joinForTest();
 
 }  // namespace net
 

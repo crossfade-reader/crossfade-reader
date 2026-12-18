@@ -26,6 +26,15 @@ bool wifiRefusedForMemory();
 // 6n: before Wi-Fi is touched: shuts the earbud link down (waits for it), then checks the memory. False: do not
 // start Wi-Fi (wifiRefusedForMemory() is then true). Use net::wifiMayStart() (network/WifiStart.h).
 bool prepareForWifi();
+// 6t test, development builds (CF_DEV_TOOLS) only: while on, Wi-Fi starts beside the earbud link instead of shutting
+// it down, with fewer buffers and its own memory from PSRAM first (network/WifiEarbudTest.cpp). Set it before Wi-Fi
+// is set up and clear it once Wi-Fi is off.
+void setWifiBesideLink(bool on);
+// 6t-5 test: the core for Wi-Fi's own task at its next set-up; -1 = as the framework sets it.
+void setWifiTestCore(int core);
+// 7a-18 TEST (radio/FastWifiTest.cpp), development builds only: shown each set-up beside the link (a wifi_init_config_t
+// and the one Wi-Fi's caller gave) after the 6t values are in; it may change them. nullptr: none.
+void setWifiInitTest(void (*hook)(void* cfg, const void* given));
 
 // A serial line "LEA <command>" (main.cpp): the diagnostic console for test sessions.
 void consoleLine(const char* line);
@@ -46,6 +55,14 @@ void pageTurnerDown(bool down);
 
 // A search or a connection is being set up.
 bool busy();
+
+// 7a-11: internal RAM for the first earbud's stream (20 KB free and an 8 KB block, reconnect_pure.h streamNeed()).
+// Memory that can be given back at once (the radio's Wi-Fi, idle but kept for a few minutes) is said to be held
+// every main-loop pass. A first earbud's start that finds too little then asks for it (memoryAsked()) and waits up to
+// about 5 s for memoryGivenBack() before it checks again; with none held it is refused at once, as before. Main task.
+void memoryHeld(bool canGiveBack);
+bool memoryAsked();
+void memoryGivenBack(bool freed);
 
 // Settings > Audio: look for the earbuds, connect and pair them, and stop there - no stream is set up (never
 // blocks); shut the link down (never blocks). What the link is doing is read through

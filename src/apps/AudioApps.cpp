@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "AppRegistry.h"
+#include "podcasts/PodcastSync.h"
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/apps/AppActivity.h"
@@ -157,8 +158,12 @@ bool isPlayer(const char* id) {
 const char* openAppId() { return g_openApp; }
 void noteOpenApp(const char* id) {
   g_openApp = id;
+  tellPlayerScreen();
+}
+
+void tellPlayerScreen() {
 #if CROSSFADE_AUDIO_LE
-  leaudio::playerScreen(isPlayer(id));
+  leaudio::playerScreen(isPlayer(g_openApp) && !apps::podcasts::work::searchHeld());
 #endif
 }
 

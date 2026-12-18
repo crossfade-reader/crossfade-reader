@@ -22,6 +22,13 @@ class HalDisplay {
   void setReaderRefresh(bool) {}
   void setOverlayFullTone(bool) {}
   bool displayRetainedGrayscaleOverlay(uint16_t, uint16_t, uint16_t, uint16_t, bool) { return false; }
+  // Small-area refresh (lib/hal/HalDisplay.h): the simulator presents just the rectangle, so a screenshot shows what
+  // the glass would, including anything drawn outside it and never refreshed. Not while inverted, as on the device.
+  bool canDisplayRegion() const { return !inverted_; }
+  bool displayRegion(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t* bytesSent);
+  void prepareRegion() {}
+  void releaseRegionPower() {}
+  void redriveRegionOnNextRefresh(uint16_t, uint16_t, uint16_t, uint16_t) {}
 
   HalDisplay();
   ~HalDisplay();

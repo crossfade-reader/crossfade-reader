@@ -3,11 +3,16 @@
 // Settings › Audio (c.9.6): the one line that says what the Bluetooth LE output is doing. Pure, host-tested
 // (test/audio_engine/LeAudioTest.cpp); the screen maps it to its words. The steps and reasons go to serial only.
 
+#include <atomic>
 #include <cstdint>
 
 #include "LeAudioLink.h"
 
 namespace audio {
+
+// 7a-20: a play refused for memory is first answered by the reader itself (radio/RadioDevice.cpp: what can be freed is
+// freed, then the play is asked again once); meanwhile the refusal is not shown. Main task.
+inline std::atomic<bool> g_leRefusalRetry{false};
 
 enum class LeLine : uint8_t {
   Unavailable,     // "Bluetooth is not available" (the radio refused to start, or no radio in this build)
@@ -85,7 +90,9 @@ inline const char* leStatusReason(const LeLinkStatus& st, const LeLine line) {
     case LeLine::Connected:
     case LeLine::ConnectedLeft:
     case LeLine::ConnectedRight:
-      return st.startRefused;  // 4b: connected, but the last play was refused (too little internal RAM); else ""
+      // 4b: connected, but the last play was refused (too little internal RAM); else "". 7a-20: not while the reader
+      // frees what it can and asks again.
+      return g_leRefusalRetry.load() ? "" : st.startRefused;
     default:
       return "";
   }
@@ -146,7 +153,7 @@ inline LeHint leStatusHint(const LeLinkStatus& st, const LeLine line) {
     case LeLine::Connected:
     case LeLine::ConnectedLeft:
     case LeLine::ConnectedRight:
-      if (st.startRefused[0]) return LeHint::LowMemory;
+      if (st.startRefused[0] && !g_leRefusalRetry.load()) return LeHint::LowMemory;
       return st.single ? LeHint::None : LeHint::Sides;
     case LeLine::Looking:
     case LeLine::Connecting:

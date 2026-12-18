@@ -96,6 +96,37 @@ bool readBlob(const char* path, const Blob kind, const uint16_t version, void* o
   return ok;
 }
 
+// cache.bin: this build's, or (7b3) one saved before the 10-day forecast, widened (its five days, the rest absent until
+// the next update). Anything else is ignored, as readBlob() does.
+bool readCache(Cache& out) {
+  HalFile file;
+  if (!Storage.exists(kCachePath) || !Storage.openFileForRead("COSMOS", kCachePath, file)) return false;
+  blob::Header h{};
+  bool ok = file.read(&h, sizeof(h)) == static_cast<int>(sizeof(h));
+  bool fiveDays = false;
+  if (ok && blob::accepts(h, Blob::Cache, kCacheVersion, sizeof(Cache))) {
+    ok = file.read(&out, sizeof(Cache)) == static_cast<int>(sizeof(Cache));
+  } else if (ok && blob::accepts(h, Blob::Cache, blob::kCacheVersionFiveDays, sizeof(CacheFiveDays))) {
+    fiveDays = true;
+    CacheFiveDays* old = psramNew<CacheFiveDays>();
+    ok = old && file.read(old, sizeof(CacheFiveDays)) == static_cast<int>(sizeof(CacheFiveDays));
+    if (ok) cache::fromFiveDays(*old, out);
+    if (old) {
+      old->~CacheFiveDays();
+      free(old);
+    }
+  } else {
+    ok = false;
+  }
+  file.close();
+  if (!ok) {
+    LOG_INF("COSMOS", "%s: not this build's format, ignored", kCachePath);
+  } else if (fiveDays) {
+    LOG_INF("COSMOS", "%s: saved before the 10-day forecast: read, five days until the next update", kCachePath);
+  }
+  return ok;
+}
+
 // Written beside the file and moved over it, so a failed write never leaves half a file.
 bool writeFileAtomic(const char* dir, const char* path, const void* head, const size_t headSize, const void* data,
                      const size_t size) {
@@ -563,7 +594,7 @@ void load() {
   if (Storage.exists(kSettingsPath) && Storage.readFileToString("COSMOS", kSettingsPath, kSettingsMax, text)) {
     text::parseSettings(text.data(), text.size(), s.settings);
   }
-  readBlob(kCachePath, Blob::Cache, kCacheVersion, &s.cache, sizeof(Cache));
+  readCache(s.cache);
   g_placeZone[0] = '\0';
   if (Storage.exists(kZonePath) && Storage.readFileToString("COSMOS", kZonePath, sizeof(g_placeZone) - 1, text)) {
     size_t n = 0;

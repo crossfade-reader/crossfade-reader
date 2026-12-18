@@ -11,6 +11,7 @@
 
 #include "CalendarPages.h"
 #include "CalendarUi.h"
+#include "network/LeaveAfterUpdate.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 
@@ -42,6 +43,7 @@ void CalendarSettingsActivity::update() {
   }
   requestUpdateAndWait();
   handler();
+  if (leaveAfterUpdate(*this)) return;
   {
     RenderLock lock(*this);
     updating_ = false;

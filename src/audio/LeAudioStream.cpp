@@ -3,6 +3,7 @@
 #if CROSSFADE_AUDIO && CROSSFADE_AUDIO_LE
 
 #include "LeAudioStream.h"
+#include "AudioEngine.h"
 
 #include <cstring>
 
@@ -234,8 +235,11 @@ int LeStream::encodePass(LeFrameEncoder& enc, const bool playing) {
   } else if (evDiff(next_, now + 1) < 0) {
     const uint32_t skipped = static_cast<uint32_t>(evDiff(now + 1, next_));
     next_ = now + 1;
-    SpinLock::Guard guard(statsLock_);
-    stats_.lateSkips += skipped;
+    {
+      SpinLock::Guard guard(statsLock_);
+      stats_.lateSkips += skipped;
+    }
+    if (skipped) noteStrain();  // 7a-20: the covers hold back (AudioEngine.h)
   }
   int done = 0;
   for (int n = 0; n < kMaxPerPass && evDiff(next_, now + kAhead) <= 0; n++) {

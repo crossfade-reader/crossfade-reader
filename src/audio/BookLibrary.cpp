@@ -12,6 +12,7 @@
 #include <string>
 
 #include "AudioLog.h"
+#include "BookChapterList.h"
 #include "BookLibrary.h"
 #include "HalAudioFile.h"
 
@@ -21,7 +22,13 @@ namespace {
 
 constexpr uint32_t kMetaMagic = 0x314D4250;   // "PBM1"
 constexpr uint32_t kStateMagic = 0x31534250;  // "PBS1"
-constexpr uint32_t kMetaVersion = 2;
+// 3 (7a): the reader's name and the chapters not on the card, in a block after the names (MetaExtra). A version 2
+// cache, from before, still loads: the same layout without that block.
+constexpr uint32_t kMetaVersion = 3;
+constexpr uint32_t kMetaVersionOld = 2;
+constexpr uint32_t kExtraMagic = 0x31585042;  // "BPX1"
+// 7a-17: a download's list carries each chapter's address too (600 chapters: about 110 KB).
+constexpr size_t kChapterListMax = 160 * 1024;
 
 bool endsWithNoCase(const char* s, const char* suffix) {
   const size_t n = strlen(s);
@@ -64,7 +71,8 @@ void statePath(const char* bookPath, const char* ext, char* out, size_t cap) {
 // with a signature of names and sizes for the cache check.
 struct Listing {
   std::vector<std::string> files;
-  std::string image;  // a cover picture in the folder, relative
+  std::string image;         // a cover picture in the folder, relative
+  bool chapterList = false;  // the folder has a chapter list (kBookChapterList)
   uint32_t signature = 2166136261u;
 };
 
@@ -82,6 +90,15 @@ void listFolder(const char* root, const char* rel, const int depth, Listing& out
   char name[256];
   for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
     entry.getName(name, sizeof(name));
+    if (depth == 0 && strcmp(name, kBookChapterList) == 0 && !entry.isDirectory()) {
+      // A download's list of every chapter: its size joins the signature (a book without one keeps the signature
+      // it always had, so its cache stays good).
+      out.chapterList = true;
+      char size[24];
+      snprintf(size, sizeof(size), "list:%lu", static_cast<unsigned long>(entry.fileSize()));
+      mix(out.signature, size);
+      continue;
+    }
     if (name[0] == '.') continue;
     std::string relPath = std::string(rel) + (rel[0] ? "/" : "") + name;
     if (entry.isDirectory()) {
@@ -102,6 +119,13 @@ void listFolder(const char* root, const char* rel, const int depth, Listing& out
       if (out.image.empty() || named) out.image = relPath;
     }
   }
+  // 7a-19 (B4): a download's folder (one with a chapter list) whose picture came after the book was read (its cover's
+  // fetch failed then, and came at a later try): its picture joins the signature, so the book is read again and its
+  // cover shows. Other books keep the signature they always had.
+  if (depth == 0 && out.chapterList && !out.image.empty()) {
+    mix(out.signature, "image:");
+    mix(out.signature, out.image.c_str());
+  }
   std::sort(out.files.begin(), out.files.end(),
             [](const std::string& a, const std::string& b) { return naturalLess(a.c_str(), b.c_str()); });
 }
@@ -118,6 +142,14 @@ uint32_t fileSignature(const char* path) {
 
 bool writeAll(HalFile& f, const void* p, size_t n) { return f.write(p, n) == n; }
 bool readAll(HalFile& f, void* p, size_t n) { return f.read(p, n) == static_cast<int>(n); }
+
+// After the header, the files, the chapters and the names (version 3).
+struct MetaExtra {
+  uint32_t magic;
+  uint16_t size;  // of this block, for later additions
+  uint16_t chaptersOnCard;
+  char narrator[64];
+};
 
 struct MetaHeader {
   uint32_t magic;
@@ -170,7 +202,9 @@ void BookMeta::clear() {
   fileCount_ = chapterCount_ = 0;
   namesSize_ = 0;
   totalMs_ = 0;
-  title_[0] = author_[0] = '\0';
+  title_[0] = author_[0] = narrator_[0] = '\0';
+  narratorKnown_ = false;
+  chaptersOnCard_ = 0;
   cover_ = CoverRef{};
 }
 
@@ -212,9 +246,12 @@ bool BookMeta::load(const char* bookPath) {
   } else {
     signature = fileSignature(bookPath);
   }
+  signature_ = signature;
+  const bool folder = folder_;
   if (readCache(signature)) return true;
   clear();
   copyTrunc(path_, sizeof(path_), bookPath);
+  folder_ = folder;  // a stale cache may have said otherwise
   const unsigned long t0 = millis();
   const bool ok = build(signature);
   log::line("book read in %lu ms: %s (%d files, %d chapters)", millis() - t0, bookPath, fileCount_, chapterCount_);
@@ -226,11 +263,13 @@ bool BookMeta::build(const uint32_t signature) {
   (void)signature;
   std::vector<std::string> rel;
   std::string image;
+  bool chapterList = false;
   if (folder_) {
     Listing listing;
     listFolder(path_, "", 0, listing);
     rel = std::move(listing.files);
     image = listing.image;
+    chapterList = listing.chapterList;
   } else {
     rel.push_back(baseName(path_));
   }
@@ -276,6 +315,7 @@ bool BookMeta::build(const uint32_t signature) {
         const bool single = !folder_;
         copyTrunc(title_, sizeof(title_), single ? (info.title[0] ? info.title : info.album) : info.album);
         copyTrunc(author_, sizeof(author_), info.albumArtist[0] ? info.albumArtist : info.artist);
+        copyTrunc(narrator_, sizeof(narrator_), info.narrator);
       }
       if (!cover_.valid() && info.coverType != CoverType::None && info.coverLength > 0) {
         copyTrunc(cover_.path, sizeof(cover_.path), full);
@@ -315,6 +355,13 @@ bool BookMeta::build(const uint32_t signature) {
     bookMs += files_[i].durationMs;
   }
   totalMs_ = bookMs;
+  narratorKnown_ = true;
+  chaptersOnCard_ = chapterCount_;
+  if (chapterList) {
+    char listPath[300];
+    snprintf(listPath, sizeof(listPath), "%s/%s", path_, kBookChapterList);
+    addListedChapters(listPath);
+  }
   if (!title_[0]) {
     if (folder_) {
       copyTrunc(title_, sizeof(title_), baseName(path_));
@@ -354,7 +401,8 @@ bool BookMeta::readCache(const uint32_t signature) {
   HalFile f = Storage.open(p, O_RDONLY);
   if (!f) return false;
   MetaHeader h;
-  if (!readAll(f, &h, sizeof(h)) || h.magic != kMetaMagic || h.version != kMetaVersion || h.signature != signature) {
+  if (!readAll(f, &h, sizeof(h)) || h.magic != kMetaMagic ||
+      (h.version != kMetaVersion && h.version != kMetaVersionOld) || h.signature != signature) {
     return false;
   }
   if (h.fileCount == 0 || h.fileCount > kBookMaxFiles || h.chapterCount > kBookMaxChapters || h.namesSize > 65535) {
@@ -370,6 +418,22 @@ bool BookMeta::readCache(const uint32_t signature) {
   if (!readAll(f, files_, sizeof(File) * fileCount_) || !readAll(f, chapters_, sizeof(BookChapter) * chapterCount_) ||
       !readAll(f, names_, namesSize_)) {
     return false;
+  }
+  chaptersOnCard_ = chapterCount_;
+  narratorKnown_ = false;
+  if (h.version == kMetaVersion) {
+    MetaExtra x;
+    if (!readAll(f, &x, sizeof(x)) || x.magic != kExtraMagic || x.size < sizeof(x) ||
+        x.chaptersOnCard > chapterCount_) {
+      return false;
+    }
+    copyTrunc(narrator_, sizeof(narrator_), x.narrator);
+    narratorKnown_ = true;
+    chaptersOnCard_ = x.chaptersOnCard;
+  }
+  // A chapter's file is one of the book's, or not on the card (a version 2 cache has every chapter on it).
+  for (int i = 0; i < chapterCount_; i++) {
+    if (chapters_[i].file != kChapterNotOnCard && chapters_[i].file >= fileCount_) return false;
   }
   copyTrunc(title_, sizeof(title_), h.title);
   copyTrunc(author_, sizeof(author_), h.author);
@@ -408,8 +472,15 @@ void BookMeta::writeCache(const uint32_t signature) const {
   copyTrunc(h.coverPath, sizeof(h.coverPath), cover_.path);
   h.coverOffset = cover_.offset;
   h.coverLength = cover_.length;
+  MetaExtra x;
+  memset(&x, 0, sizeof(x));
+  x.magic = kExtraMagic;
+  x.size = sizeof(x);
+  x.chaptersOnCard = static_cast<uint16_t>(chaptersOnCard_);
+  copyTrunc(x.narrator, sizeof(x.narrator), narrator_);
   const bool ok = writeAll(f, &h, sizeof(h)) && writeAll(f, files_, sizeof(File) * fileCount_) &&
-                  writeAll(f, chapters_, sizeof(BookChapter) * chapterCount_) && writeAll(f, names_, namesSize_);
+                  writeAll(f, chapters_, sizeof(BookChapter) * chapterCount_) && writeAll(f, names_, namesSize_) &&
+                  writeAll(f, &x, sizeof(x));
   f.close();
   if (!ok) {
     Storage.remove(tmp);
@@ -417,6 +488,101 @@ void BookMeta::writeCache(const uint32_t signature) const {
   }
   Storage.remove(p);
   Storage.rename(tmp, p);
+}
+
+// A cache from before 7a does not say who reads the book: the first file's tags do (its header only, not the
+// whole book), and the cache is written again with it.
+void BookMeta::learnNarrator() {
+  if (narratorKnown_ || fileCount_ <= 0) return;
+  char full[320];
+  filePath(0, full, sizeof(full));
+  HalAudioFile f;
+  TrackInfo info;
+  memset(&info, 0, sizeof(info));
+  int n = 0;
+  if (!f.open(full) || !readTrackInfo(f, formatFromPath(full), info, nullptr, 0, n)) return;
+  copyTrunc(narrator_, sizeof(narrator_), info.narrator);
+  narratorKnown_ = true;
+  writeCache(signature_);
+}
+
+uint64_t BookMeta::bytesOnCard() const {
+  uint64_t total = 0;
+  if (!folder_) {
+    HalFile f = Storage.open(path_, O_RDONLY);
+    if (f) total += f.fileSize64();
+    if (cover_.valid() && cover_.length == 0) {
+      HalFile c = Storage.open(cover_.path, O_RDONLY);
+      if (c) total += c.fileSize64();
+    }
+    return total;
+  }
+  // Everything in the folder and its sub-folders (one level, as the book is read).
+  HalFile dir = Storage.open(path_, O_RDONLY);
+  if (!dir || !dir.isDirectory()) return 0;
+  char name[256];
+  for (HalFile e = dir.openNextFile(); e; e = dir.openNextFile()) {
+    if (!e.isDirectory()) {
+      total += e.fileSize64();
+      continue;
+    }
+    e.getName(name, sizeof(name));
+    std::string sub = std::string(path_) + "/" + name;
+    HalFile d = Storage.open(sub.c_str(), O_RDONLY);
+    if (!d || !d.isDirectory()) continue;
+    for (HalFile g = d.openNextFile(); g; g = d.openNextFile()) {
+      if (!g.isDirectory()) total += g.fileSize64();
+    }
+  }
+  return total;
+}
+
+// The chapter list of a download (kBookChapterList): its title, author and reader override the tags; each chapter
+// whose file is not among the book's files is added after them, not on the card, with the length the list gives.
+void BookMeta::addListedChapters(const char* listPath) {
+  HalFile f = Storage.open(listPath, O_RDONLY);
+  if (!f) return;
+  const size_t size = static_cast<size_t>(f.fileSize64());
+  if (size == 0 || size > kChapterListMax) return;
+  char* text = static_cast<char*>(allocate(size + 1));
+  if (!text) return;
+  const bool ok = readAll(f, text, size);
+  f.close();
+  text[ok ? size : 0] = '\0';
+  psram::Scope psramFirst;  // the list's strings (a long book's are a few KB)
+  ListedBook listed;
+  if (ok) parseChapterList(text, listed);
+  if (listed.valid) {
+    if (!listed.title.empty()) copyTrunc(title_, sizeof(title_), listed.title.c_str());
+    if (!listed.author.empty()) copyTrunc(author_, sizeof(author_), listed.author.c_str());
+    if (!listed.narrator.empty()) copyTrunc(narrator_, sizeof(narrator_), listed.narrator.c_str());
+    for (const ListedChapter& c : listed.chapters) {
+      if (chapterCount_ >= kBookMaxChapters) break;
+      int file = -1;
+      for (int i = 0; i < fileCount_; i++) {
+        if (strcmp(names_ + files_[i].nameOffset, c.file.c_str()) == 0) file = i;
+      }
+      if (file >= 0) {
+        // On the card: the list's title for its chapter (a file of one chapter).
+        for (int k = 0; k < chapterCount_; k++) {
+          if (chapters_[k].file == file && !c.title.empty()) {
+            copyTrunc(chapters_[k].title, sizeof(chapters_[k].title), c.title.c_str());
+            break;
+          }
+        }
+        continue;
+      }
+      BookChapter& ch = chapters_[chapterCount_++];
+      ch = BookChapter{};
+      ch.file = kChapterNotOnCard;
+      ch.startMs = 0;
+      ch.durationMs = c.lengthMs;
+      ch.bookStartMs = totalMs_;
+      copyTrunc(ch.title, sizeof(ch.title), c.title.empty() ? c.file.c_str() : c.title.c_str());
+      totalMs_ += c.lengthMs;
+    }
+  }
+  release(text);
 }
 
 namespace {
@@ -516,9 +682,38 @@ void setLastBook(const char* path) {
   if (f) f.write(path, strlen(path));
 }
 
-bool scanBooks(std::vector<BookEntry>& out, void (*progress)(int, int, void*), void* ctx) {
+bool readBookEntry(const char* bookPath, const uint32_t arrival, BookMeta& meta, BookEntry& e) {
+  if (!meta.load(bookPath)) return false;
+  e = BookEntry{};
+  copyTrunc(e.path, sizeof(e.path), meta.path());
+  copyTrunc(e.title, sizeof(e.title), meta.title());
+  copyTrunc(e.author, sizeof(e.author), meta.author());
+  e.format = meta.format();
+  e.folder = meta.folder();
+  e.totalMs = meta.totalMs();
+  e.fileCount = meta.fileCount();
+  e.chapterCount = meta.chapterCount();
+  e.chaptersOnCard = meta.chaptersOnCard();
+  e.cover = meta.cover();
+  e.arrival = arrival;
+  BookState st;
+  if (loadBookState(e.path, st)) {
+    const int file = std::min<int>(st.file, meta.fileCount() - 1);
+    e.positionMs = meta.bookPosition(file, st.positionMs);
+    e.started = e.positionMs > 0 || st.finished;
+    e.finished = st.finished != 0;
+    e.lastPlayed = st.lastPlayed;
+  }
+  return true;
+}
+
+bool scanBooks(BookList& out, void (*progress)(int, int, void*), void* ctx) {
   out.clear();
-  std::vector<std::string> paths;
+  struct Found {
+    std::string path;
+    uint32_t arrival;
+  };
+  std::vector<Found> found;
   {
     HalFile dir = Storage.open(kBooksDir, O_RDONLY);
     if (!dir || !dir.isDirectory()) return false;
@@ -527,33 +722,15 @@ bool scanBooks(std::vector<BookEntry>& out, void (*progress)(int, int, void*), v
       e.getName(name, sizeof(name));
       if (name[0] == '.') continue;
       if (!e.isDirectory() && formatFromPath(name) == Format::Unknown) continue;
-      paths.push_back(std::string(kBooksDir) + "/" + name);
+      found.push_back(Found{std::string(kBooksDir) + "/" + name, e.modificationTime()});
     }
   }
-  out.reserve(paths.size());
+  out.reserve(found.size());
   BookMeta meta;
-  for (size_t i = 0; i < paths.size(); i++) {
-    if (progress) progress(static_cast<int>(i), static_cast<int>(paths.size()), ctx);
-    if (!meta.load(paths[i].c_str())) continue;
+  for (size_t i = 0; i < found.size(); i++) {
+    if (progress) progress(static_cast<int>(i), static_cast<int>(found.size()), ctx);
     BookEntry e;
-    copyTrunc(e.path, sizeof(e.path), meta.path());
-    copyTrunc(e.title, sizeof(e.title), meta.title());
-    copyTrunc(e.author, sizeof(e.author), meta.author());
-    e.format = meta.format();
-    e.folder = meta.folder();
-    e.totalMs = meta.totalMs();
-    e.fileCount = meta.fileCount();
-    e.chapterCount = meta.chapterCount();
-    e.cover = meta.cover();
-    BookState st;
-    if (loadBookState(e.path, st)) {
-      const int file = std::min<int>(st.file, meta.fileCount() - 1);
-      e.positionMs = meta.bookPosition(file, st.positionMs);
-      e.started = e.positionMs > 0 || st.finished;
-      e.finished = st.finished != 0;
-      e.lastPlayed = st.lastPlayed;
-    }
-    out.push_back(e);
+    if (readBookEntry(found[i].path.c_str(), found[i].arrival, meta, e)) out.push_back(e);
   }
   std::sort(out.begin(), out.end(), [](const BookEntry& a, const BookEntry& b) {
     char ka[96], kb[96];
@@ -562,6 +739,52 @@ bool scanBooks(std::vector<BookEntry>& out, void (*progress)(int, int, void*), v
     return naturalLess(ka, kb);
   });
   return true;
+}
+
+bool deleteBook(const char* bookPath) {
+  // Only a book in the books folder, never the folder itself.
+  const size_t root = strlen(kBooksDir);
+  if (!bookPath || strncmp(bookPath, kBooksDir, root) != 0 || bookPath[root] != '/' || !bookPath[root + 1] ||
+      strstr(bookPath, "/..")) {
+    return false;
+  }
+  bool folder = false;
+  {
+    HalFile probe = Storage.open(bookPath, O_RDONLY);
+    if (!probe) return false;
+    folder = probe.isDirectory();
+  }
+  char last[256];
+  const bool wasLast = lastBook(last, sizeof(last)) && strcmp(last, bookPath) == 0;  // asked while it is there
+  bool gone;
+  if (folder) {
+    gone = Storage.removeDir(bookPath);
+  } else {
+    gone = Storage.remove(bookPath);
+    // The picture beside it with its name ("Book.m4b" + "Book.jpg").
+    char base[300];
+    copyTrunc(base, sizeof(base), bookPath);
+    if (char* dot = strrchr(base, '.')) {
+      for (const char* ext : {".jpg", ".jpeg", ".png", ".JPG", ".JPEG", ".PNG"}) {
+        snprintf(dot, sizeof(base) - (dot - base), "%s", ext);
+        if (Storage.exists(base)) Storage.remove(base);
+      }
+    }
+  }
+  // What the library kept of it: the description, the place (and the copies a save leaves on the way).
+  const char* kinds[] = {"meta", "meta.tmp", "state", "state.tmp", "state.bak"};
+  for (const char* kind : kinds) {
+    char p[72];
+    statePath(bookPath, kind, p, sizeof(p));
+    if (Storage.exists(p)) Storage.remove(p);
+  }
+  if (wasLast) {
+    char p[64];
+    snprintf(p, sizeof(p), "%s/last.txt", kBookStateDir);
+    Storage.remove(p);
+  }
+  log::line("book deleted: %s (%s)", bookPath, gone ? "done" : "failed");
+  return gone && !Storage.exists(bookPath);
 }
 
 }  // namespace audio

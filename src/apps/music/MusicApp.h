@@ -23,6 +23,7 @@
 
 #include "apps/App.h"
 #include "apps/AppCanvas.h"
+#include "RadioPane.h"
 #include "apps/audioui/AudioUi.h"
 #include "audio/AudioPlayer.h"
 
@@ -50,7 +51,9 @@ class MusicApp final : public App {
   }
   AppTap tapTarget(int id, int x, int y, bool held) override;
   // Touch: a sideways swipe only turns pages here (App::swipePages()).
-  bool swipePages() const override { return busy_ == Busy::None && !noMusic_ && cur().level != Level::NowPlaying; }
+  bool swipePages() const override { return busy_ == Busy::None && !blank() && cur().level != Level::NowPlaying; }
+  Activity* takeScreen() override;
+  void screenDone(const ActivityResult& result) override;
   AppHints hints() const override;
   bool sideButtonsRepeat() const override { return true; }
   void volumeKey(int direction, bool repeat) override;
@@ -67,6 +70,7 @@ class MusicApp final : public App {
     Songs,
     Settings,
     NowPlaying,
+    Radio,  // 7a: RadioPane's lists
   };
   enum class Busy : uint8_t { None, Check, Scan, Queue };
   struct Frame {
@@ -100,6 +104,21 @@ class MusicApp final : public App {
   void drawWheel();
   void drawBusy();
   void drawNoMusic();
+  void drawRadioPlaying();
+  // No music on the card and no radio in this build: the one screen that says how to add music.
+  bool blank() const { return noMusic_ && !radio::Service::available(); }
+  bool radioPlaying() const { return np_.source == audio::Source::Radio; }
+  void radioAct(RadioPane::Act act);
+  void radioRoom();
+  RadioPane radio_;
+  // 7a-2: a finger held still for kHoldMs is a long press (the touch layer sends this app none: AppActivity.cpp).
+  bool radioHold(int x, int y);
+  unsigned long pressMs_ = 0;
+  int pressX_ = 0;
+  int pressY_ = 0;
+  bool pressLive_ = false;  // down, and not moved away since
+  bool heldDone_ = false;   // the hold was acted on: the tap that follows its release is not
+  Activity* pendingScreen_ = nullptr;
 
   AppCanvas& d_;
   int width_ = 480;
@@ -112,7 +131,7 @@ class MusicApp final : public App {
   bool noMusic_ = false;
   Frame stack_[8];
   int depth_ = 0;
-  std::vector<uint32_t> ids_;  // song ids of the current song list
+  audio::SongIds ids_;  // song ids of the current song list (PSRAM, as the player's queue)
   Level idsFor_ = Level::Menu;
   uint32_t idsParam_ = UINT32_MAX;
   audio::NowPlaying np_;
@@ -120,6 +139,9 @@ class MusicApp final : public App {
   bool openOnPlayer_ = false;  // opened from Home's carousel or now-playing bar: show Now Playing first
   bool fromHome_ = false;      // ...and Back from that Now Playing leaves the app
   void enterPlayerIfAsked();
+  // 7a-11: opened on the player, the card's listing was put off; it runs when the app's own lists are first shown.
+  bool checkOwed_ = false;
+  void checkIfOwed();
   bool dragging_ = false;
   bool dragMoved_ = false;
   float lastAngle_ = 0.0f;

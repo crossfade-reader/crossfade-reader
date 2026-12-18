@@ -2714,6 +2714,35 @@ bool GfxRenderer::displayRetainedGrayscaleOverlay(int x, int y, int width, int h
   return display.displayRetainedGrayscaleOverlay(x0, y0, std::abs(ax - bx) + 1, std::abs(ay - by) + 1, restore);
 }
 
+bool GfxRenderer::canDisplayRegion() const {
+  // The fading fix powers the panel off after every refresh, which a region refresh does not; grey pixels waiting or
+  // a refresh someone promoted (a closing overlay's cleanup) belong to the next ordinary frame.
+  return !fadingFix && !_stripActive && !promotedRefreshPending_ && !(greyOverlay_ && greyOverlay_->pending()) &&
+         display.canDisplayRegion();
+}
+
+bool GfxRenderer::displayRegion(const int x, const int y, const int width, const int height,
+                                uint32_t* bytesSent) const {
+  if (bytesSent) *bytesSent = 0;
+  if (!canDisplayRegion()) return false;
+  // The same mapping drawing uses (rotateCoordinates), out to whole bytes, so the refresh covers every pixel the
+  // rectangle's drawing can have touched, in any orientation.
+  const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+  if (!mem.valid) return false;
+  return display.displayRegion(mem.x, mem.y, mem.w, mem.h, bytesSent);
+}
+
+void GfxRenderer::prepareRegion() const {
+  if (canDisplayRegion()) display.prepareRegion();
+}
+
+void GfxRenderer::releaseRegionPower() const { display.releaseRegionPower(); }
+
+void GfxRenderer::redriveRegionOnNextRefresh(const int x, const int y, const int width, const int height) const {
+  const AlignedMemRect mem = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
+  if (mem.valid) display.redriveRegionOnNextRefresh(mem.x, mem.y, mem.w, mem.h);
+}
+
 void GfxRenderer::preconditionGrayscale() const { display.preconditionGrayscale(); }
 
 void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuffers(frameBuffer); }

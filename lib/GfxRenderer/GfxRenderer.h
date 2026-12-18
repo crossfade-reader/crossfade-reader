@@ -273,6 +273,21 @@ class GfxRenderer {
   // EXPERIMENTAL: Windowed update - display only a rectangular region
   // Repaint a B/W rectangle over retained gray pixels; false means the caller must use its normal paint.
   bool displayRetainedGrayscaleOverlay(int x, int y, int width, int height, bool restore = false) const;
+  // Small UI feedback (a pressed key, a typed letter): show just this screen rectangle, on panels that refresh a
+  // small area in clearly less time than a frame (the Picco's SE0400NQW47). The rectangle is mapped to the panel the
+  // way drawing is (rotateCoordinates) and grows outward to whole framebuffer bytes. True: the glass shows the
+  // framebuffer there; *bytesSent went to the panel (0 when it already did). False: nothing was shown, because the
+  // panel has no such path, night mode, the fading fix, grey pixels waiting, a refresh promoted by someone else, or a
+  // rectangle over about 1/8 of the screen; the caller then shows the frame with displayBuffer(). Never a screen's
+  // first frame: the glass must already show this screen.
+  bool canDisplayRegion() const;
+  bool displayRegion(int x, int y, int width, int height, uint32_t* bytesSent = nullptr) const;
+  // The panel's power up now, ahead of the next displayRegion(); and let go (the screen that used it is closing).
+  void prepareRegion() const;
+  void releaseRegionPower() const;
+  // Call right before displayBuffer(): that refresh drives every pixel of this screen rectangle to the frame as if it
+  // were all new, settling the faint trace region refreshes leave (panels without the path ignore it).
+  void redriveRegionOnNextRefresh(int x, int y, int width, int height) const;
   void invertScreen() const;
   void clearScreen(uint8_t color = 0xFF) const;
   void getOrientedViewableTRBL(int* outTop, int* outRight, int* outBottom, int* outLeft) const;

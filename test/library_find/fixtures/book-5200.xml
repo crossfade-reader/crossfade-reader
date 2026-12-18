@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:relevance="http://a9.com/-/opensearch/extensions/relevance/1.0/">
+<id>http://www.gutenberg.org/ebooks/5200.opds</id>
+<updated>2026-12-15T00:57:39Z</updated>
+<title>Metamorphosis by Franz Kafka</title>
+<subtitle>Free eBooks since 1971.</subtitle>
+<author>
+<name>Project Gutenberg</name>
+<uri>https://www.gutenberg.org</uri>
+<email>webmaster@gutenberg.org</email>
+</author>
+<icon>https://www.gutenberg.org/gutenberg/favicon.ico</icon>
+<link rel="search" type="application/opensearchdescription+xml" title="Project Gutenberg Catalog Search" href="https://www.gutenberg.org/catalog/osd-books.xml"/>
+<link rel="self" title="This Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks/5200.opds"/>
+<link rel="alternate" type="text/html" title="HTML Page" href="/ebooks/5200"/>
+<link rel="start" title="Start Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks.opds/"/>
+<opensearch:itemsPerPage>25</opensearch:itemsPerPage>
+<opensearch:startIndex>1</opensearch:startIndex>
+<entry>
+<updated>2026-12-15T00:57:39Z</updated>
+<title>Metamorphosis</title>
+<content type="xhtml">
+<div xmlns="http://www.w3.org/1999/xhtml">
+<p>This edition had all images removed.</p>
+<p>
+Title:
+Metamorphosis
+</p>
+<p>
+Note:
+Wikipedia page about this book: https:<a href="//en.wikipedia.org/wiki/The_Metamorphosis">//en.wikipedia.org/wiki/The_Metamorphosis</a>
+</p>
+<p>
+Summary:
+"Metamorphosis" by Franz Kafka is a novella published in 1915. It tells the story of Gregor Samsa, a traveling salesman who wakes one morning to find himself inexplicably transformed into a monstrous insect. Trapped in his room and unable to work, Gregor struggles to adjust to his new body while his horrified family grapples with the burden of his existence. As Gregor adapts to his condition, the relationships within his household shift in unexpected and devastating ways. (This is an automatically generated summary.)
+</p>
+<p>
+Reading Level:
+Reading ease score: 68.9 (8th &amp; 9th grade). Neither easy nor difficult to read.
+</p>
+<p>Author: Kafka, Franz, 1883-1924</p><p>Translator: Wyllie, David (Translator)</p>
+<p>EBook No.: 5200</p>
+<p>Published: Aug 17, 2005</p>
+<p>Downloads: 12835</p>
+<p>Language: English</p>
+<p>Subject: Psychological fiction</p><p>Subject: Metamorphosis -- Fiction</p>
+<p>LoCC: Language and Literatures: Germanic, Scandinavian, and Icelandic literatures</p>
+<p>Category: Text</p>
+<p>Rights: Copyrighted. Read the copyright notice inside this book for details.</p>
+</div>
+</content>
+<id>urn:gutenberg:5200:2</id>
+<published>2005-08-17T00:00:00+00:00</published>
+<rights>Copyrighted. Read the copyright notice inside this book for details.</rights>
+<contributor>
+<name>Wyllie, David (Translator)</name>
+</contributor>
+<author>
+<name>Kafka, Franz</name>
+</author>
+<category scheme="http://purl.org/dc/terms/LCSH" term="Psychological fiction"/><category scheme="http://purl.org/dc/terms/LCSH" term="Metamorphosis -- Fiction"/>
+<category scheme="http://purl.org/dc/terms/LCC" term="PT" label="Language and Literatures: Germanic, Scandinavian, and Icelandic literatures"/>
+<category scheme="http://purl.org/dc/terms/DCMIType" term="Text"/>
+<dcterms:language>en</dcterms:language>
+<relevance:score>1</relevance:score>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB (older e-readers, no images)" length="158605" href="https://www.gutenberg.org/ebooks/5200.epub.noimages"/>
+<link type="application/x-mobipocket-ebook" rel="http://opds-spec.org/acquisition" title="Kindle (no images)" length="164470" href="https://www.gutenberg.org/ebooks/5200.kindle.noimages"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image" href="https://www.gutenberg.org/cache/epub/5200/pg5200.cover.medium.jpg"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image/thumbnail" href="https://www.gutenberg.org/cache/epub/5200/pg5200.cover.small.jpg"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/1735.opds" title="By Kafka, Franz…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/1736.opds" title="By Wyllie, David (Translator)…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/2430.opds" title="On Psychological fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/7111.opds" title="On Metamorphosis -- Fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/42.opds" title="In Horror…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/645.opds" title="In Category: Novels…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/649.opds" title="In Category: Classics of Literature…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/651.opds" title="In Category: German Literature…"/>
+</entry>
+<entry>
+<updated>2026-12-15T00:57:39Z</updated>
+<title>Metamorphosis</title>
+<content type="xhtml">
+<div xmlns="http://www.w3.org/1999/xhtml">
+<p>This edition has images.</p>
+<p>
+Title:
+Metamorphosis
+</p>
+<p>
+Note:
+Wikipedia page about this book: https:<a href="//en.wikipedia.org/wiki/The_Metamorphosis">//en.wikipedia.org/wiki/The_Metamorphosis</a>
+</p>
+<p>
+Summary:
+"Metamorphosis" by Franz Kafka is a novella published in 1915. It tells the story of Gregor Samsa, a traveling salesman who wakes one morning to find himself inexplicably transformed into a monstrous insect. Trapped in his room and unable to work, Gregor struggles to adjust to his new body while his horrified family grapples with the burden of his existence. As Gregor adapts to his condition, the relationships within his household shift in unexpected and devastating ways. (This is an automatically generated summary.)
+</p>
+<p>
+Reading Level:
+Reading ease score: 68.9 (8th &amp; 9th grade). Neither easy nor difficult to read.
+</p>
+<p>Author: Kafka, Franz, 1883-1924</p><p>Translator: Wyllie, David (Translator)</p>
+<p>EBook No.: 5200</p>
+<p>Published: Aug 17, 2005</p>
+<p>Downloads: 12835</p>
+<p>Language: English</p>
+<p>Subject: Psychological fiction</p><p>Subject: Metamorphosis -- Fiction</p>
+<p>LoCC: Language and Literatures: Germanic, Scandinavian, and Icelandic literatures</p>
+<p>Category: Text</p>
+<p>Rights: Copyrighted. Read the copyright notice inside this book for details.</p>
+</div>
+</content>
+<id>urn:gutenberg:5200:3</id>
+<published>2005-08-17T00:00:00+00:00</published>
+<rights>Copyrighted. Read the copyright notice inside this book for details.</rights>
+<contributor>
+<name>Wyllie, David (Translator)</name>
+</contributor>
+<author>
+<name>Kafka, Franz</name>
+</author>
+<category scheme="http://purl.org/dc/terms/LCSH" term="Psychological fiction"/><category scheme="http://purl.org/dc/terms/LCSH" term="Metamorphosis -- Fiction"/>
+<category scheme="http://purl.org/dc/terms/LCC" term="PT" label="Language and Literatures: Germanic, Scandinavian, and Icelandic literatures"/>
+<category scheme="http://purl.org/dc/terms/DCMIType" term="Text"/>
+<dcterms:language>en</dcterms:language>
+<relevance:score>1</relevance:score>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB3 (E-readers incl. Send-to-Kindle)" length="317251" href="https://www.gutenberg.org/ebooks/5200.epub3.images"/>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB (older e-readers)" length="315310" href="https://www.gutenberg.org/ebooks/5200.epub.images"/>
+<link type="application/x-mobipocket-ebook" rel="http://opds-spec.org/acquisition" title="Kindles (kf8)" length="452832" href="https://www.gutenberg.org/ebooks/5200.kf8.images"/>
+<link type="application/x-mobipocket-ebook" rel="http://opds-spec.org/acquisition" title="Older Kindles" length="443450" href="https://www.gutenberg.org/ebooks/5200.kindle.images"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image" href="https://www.gutenberg.org/cache/epub/5200/pg5200.cover.medium.jpg"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image/thumbnail" href="https://www.gutenberg.org/cache/epub/5200/pg5200.cover.small.jpg"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/1735.opds" title="By Kafka, Franz…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/1736.opds" title="By Wyllie, David (Translator)…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/2430.opds" title="On Psychological fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/7111.opds" title="On Metamorphosis -- Fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/42.opds" title="In Horror…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/645.opds" title="In Category: Novels…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/649.opds" title="In Category: Classics of Literature…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/651.opds" title="In Category: German Literature…"/>
+</entry>
+</feed>

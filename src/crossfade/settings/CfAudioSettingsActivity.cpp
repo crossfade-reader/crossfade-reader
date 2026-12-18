@@ -1,4 +1,5 @@
 #include "CfAudioSettingsActivity.h"
+#include "audio/AudioConfig.h"  // CF_TEST_TOOLS
 
 #if CROSSFADE_AUDIO
 
@@ -445,12 +446,12 @@ void CfAudioSettingsActivity::loop() {
           pickLinkMode();
           return;
         case HitTestSound:
-#if CF_DEV_TOOLS
+#if CF_TEST_TOOLS
           audio::Player::get().playTestSound();
 #endif
           return;
         case HitAudioCheck:
-#if CF_DEV_TOOLS
+#if CF_TEST_TOOLS
           apps::audio_apps::openOver(*this, "audiocheck");
 #endif
           return;
@@ -553,7 +554,7 @@ void CfAudioSettingsActivity::render(RenderLock&&) {
                   0};
   }
 #endif
-#if CF_DEV_TOOLS  // Test sound and Audio Check are test tools: development builds only (audio/AudioConfig.h)
+#if CF_TEST_TOOLS  // Test sound and Audio Check are test tools: development builds only (audio/AudioConfig.h)
   items[n++] = {TestSound, ui::chevronRowHeight(renderer, tr(STR_CF_TEST_SOUND), nullptr),
                 StrId::STR_AUDIO_SECTION_MORE, 24, 0};
   items[n++] = {AudioCheck, ui::chevronRowHeight(renderer, tr(STR_APP_AUDIO_CHECK), nullptr), StrId::STR_NONE_OPT, 0,

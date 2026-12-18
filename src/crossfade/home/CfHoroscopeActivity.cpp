@@ -19,6 +19,7 @@
 #include <new>
 
 #include "CfWeatherParts.h"
+#include "network/LeaveAfterUpdate.h"
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityResult.h"
@@ -61,6 +62,9 @@ std::string lower(const char* s) {
 
 void CfHoroscopeActivity::onEnter() {
   Activity::onEnter();
+  openFree_ = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  openLargest_ = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  logBuilt_ = true;
   cosmos::load();
   cosmos::updateLocal();
   page_ = 0;
@@ -82,8 +86,11 @@ void CfHoroscopeActivity::update(const bool tapped) {
     updating_ = true;
   }
   requestUpdateAndWait();
-  const cosmos::RefreshResult result = cosmos::refresh(cosmos::kFetchAll, nullptr, static_cast<uint8_t>(net::Screen::Horoscope));
+  // 7b2: the reading only (the page's own part); Back or Home while it runs ends it and leaves the page.
+  const cosmos::RefreshResult result =
+      cosmos::refresh(cosmos::kFetchReading, nullptr, static_cast<uint8_t>(net::Screen::Horoscope));
   LOG_INF("CFHORO", "Update: %s", cosmos::resultText(result));
+  if (leaveAfterUpdate(*this)) return;
   cosmos::logReading("after Update");
   {
     RenderLock lock(*this);
@@ -245,7 +252,7 @@ void drawScoreCard(const GfxRenderer& r, const int x, int y, const int w, const 
 }  // namespace
 
 // The page's text, section by section.
-void CfHoroscopeActivity::build(std::vector<Line>& out, uint8_t& sign) const {
+void CfHoroscopeActivity::build(psram::Vector<Line>& out, uint8_t& sign) const {
   char buf[256];
   auto* r = static_cast<cosmos::Reading*>(heap_caps_malloc(sizeof(cosmos::Reading), MALLOC_CAP_SPIRAM));
   if (r) new (r) cosmos::Reading();
@@ -255,7 +262,7 @@ void CfHoroscopeActivity::build(std::vector<Line>& out, uint8_t& sign) const {
   // With today's reading: its scores and its text come first.
   if (haveReading) {
     bool any = false;
-    Line card{Line::Scores, std::string()};
+    Line card{Line::Scores, psram::String()};
     for (int i = 0; i < 5; ++i) {
       card.n[i] = r->scores[i];
       any = any || r->scores[i] >= 0;
@@ -310,7 +317,7 @@ void CfHoroscopeActivity::build(std::vector<Line>& out, uint8_t& sign) const {
       text += buf;
     }
     out.push_back({Line::Label, tr(STR_CF_HORO_SKY)});
-    out.push_back({Line::Text, text});
+    out.push_back({Line::Text, psram::String(text.c_str(), text.size())});
   }
 
   if (haveReading) {
@@ -322,7 +329,7 @@ void CfHoroscopeActivity::build(std::vector<Line>& out, uint8_t& sign) const {
       char title[80];
       cosmos::transitName(t, title, sizeof(title));
       out.push_back({Line::Transit, title});
-      Line when_{Line::When, std::string()};
+      Line when_{Line::When, psram::String()};
       if (t.exactAt) {
         char day[48];
         char clock[16];
@@ -423,7 +430,7 @@ void CfHoroscopeActivity::render(RenderLock&&) {
     Line::Kind kind;
     bool gap;    // a paragraph's or tip's first line: set off a little from what is over it
     bool first;  // a tip's first line (it carries the bullet)
-    std::string text;
+    psram::String text;  // 7a-26: the page's text and its lines from PSRAM (7a-25: they took the internal heap to 848)
     uint8_t value;
     const int8_t* n;
     // 6d: a line of a paragraph that reads left to right on a right-to-left screen (the service's English text):
@@ -432,10 +439,10 @@ void CfHoroscopeActivity::render(RenderLock&&) {
   };
   constexpr int kParagraphGap = 6;
   constexpr int kTransitOver = 20;
-  std::vector<Line> lines;
+  psram::Vector<Line> lines;
   uint8_t sign = cosmos::Reading::kNoSign;
   build(lines, sign);
-  std::vector<Row> rows;
+  psram::Vector<Row> rows;
   for (const Line& l : lines) {
     if (l.kind == Line::Text || l.kind == Line::Tip) {
       const bool tip = l.kind == Line::Tip;
@@ -444,12 +451,20 @@ void CfHoroscopeActivity::render(RenderLock&&) {
       const bool ltr = rtl() && !BidiUtils::containsRtl(l.text.c_str());
       for (auto& wrapped : renderer.wrappedText(f.id, l.text.c_str(), tip ? pageW() - kTipIndent : pageW(), 200, f.style)) {
         const bool gap = first && !rows.empty() && (tip || rows.back().kind == Line::Text || rows.back().kind == Line::Tip);
-        rows.push_back({l.kind, gap, first, std::move(wrapped), 0, nullptr, ltr});
+        rows.push_back({l.kind, gap, first, psram::String(wrapped.c_str(), wrapped.size()), 0, nullptr, ltr});
         first = false;
       }
       continue;
     }
     rows.push_back({l.kind, false, false, l.text, l.value, l.n});
+  }
+  // 7a-26: the internal heap with the page's text and lines laid out (all of it held now), against when it opened.
+  if (logBuilt_) {
+    logBuilt_ = false;
+    LOG_INF("CFHORO", "Page built: internal RAM free %u when it opened, %u with its layout (%u lines), largest %u, %u",
+            static_cast<unsigned>(openFree_), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(rows.size()), static_cast<unsigned>(openLargest_),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
   }
   const int labelH = 22 + lineBox(lf) + 6;
   const int whenH = lineBox(face::bodyStrong()) + 10;
@@ -475,7 +490,7 @@ void CfHoroscopeActivity::render(RenderLock&&) {
   const int headTop = kBackTop + kBackH + 18;
   const int firstTop = headTop + kSign + 10;
   const int nextTop = kBackTop + kBackH + 18;
-  std::vector<int> starts;  // the first row of each page
+  psram::Vector<int> starts;  // the first row of each page
   const auto paginate = [&](const int bottom) {
     starts.assign(1, 0);
     int y = firstTop;

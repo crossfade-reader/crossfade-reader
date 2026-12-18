@@ -26,6 +26,22 @@ class HalDisplay {
   bool displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool restore) {
     return einkDisplay.displayRetainedGrayscaleOverlay(x, y, w, h, restore);
   }
+  // Development probe only (main.cpp CMD:EPDWIN): one step of the panel window test, under the render lock.
+  bool debugWindowProbe(freeink::PanelWindowProbe& probe) { return einkDisplay.debugWindowProbe(probe); }
+  // Small-area refresh for UI feedback, in panel pixels (GfxRenderer::displayRegion maps the screen to them). False:
+  // nothing was shown (no such path on this panel, night mode, a gray pass, a large rectangle); show the frame with
+  // displayBuffer().
+  bool canDisplayRegion() const { return einkDisplay.canDisplayRegion(); }
+  bool displayRegion(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t* bytesSent) {
+    return einkDisplay.displayRegion(x, y, w, h, bytesSent);
+  }
+  // The panel's power up ahead of the next displayRegion(), and let go again (a screen that used them, closing).
+  void prepareRegion() { einkDisplay.prepareRegion(); }
+  void releaseRegionPower() { einkDisplay.powerOffBetweenFrames(); }
+  // Right before showing the frame: that refresh drives every pixel of the rectangle as if it were all new.
+  void redriveRegionOnNextRefresh(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    einkDisplay.redriveRegionOnNextRefresh(x, y, w, h);
+  }
 
   // Constructor with pin configuration
   HalDisplay();

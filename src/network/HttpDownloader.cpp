@@ -29,6 +29,21 @@ constexpr int FETCH_RESUMABLE_REDIRECTS = 5;
 // HttpDownloader::PrivateAddresses: while above 0, log lines name an address by its origin only. A user name and
 // password written into an address ("https://user:pass@host/") are never logged.
 std::atomic<int> g_privateAddresses{0};
+
+// 7b2 (StopPoll): the caller's stop, asked at most every 50 ms, and once it said so, kept.
+bool (*g_stopPoll)(void*) = nullptr;
+void* g_stopContext = nullptr;
+unsigned long g_stopAskedMs = 0;
+bool g_stopSaid = false;
+bool stopAsked() {
+  if (g_stopSaid) return true;
+  if (!g_stopPoll) return false;
+  const unsigned long now = millis();
+  if (g_stopAskedMs != 0 && now - g_stopAskedMs < 50) return false;
+  g_stopAskedMs = now ? now : 1;
+  g_stopSaid = g_stopPoll(g_stopContext);
+  return g_stopSaid;
+}
 std::string forLog(const std::string& url) {
   if (g_privateAddresses.load() > 0) {
     const std::string origin = freeink::fetchOrigin(url);
@@ -85,7 +100,7 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
   options.startOffset = startOffset;
   bool answeredBySameOrigin = true;
   const std::string startOrigin = freeink::fetchOrigin(url);
-  const auto shouldAbort = [cancelFlag] { return cancelFlag && *cancelFlag; };
+  const auto shouldAbort = [cancelFlag] { return (cancelFlag && *cancelFlag) || stopAsked(); };
   // Credentials and caller headers stay with the starting origin; a
   // redirect elsewhere (or to plain http) gets neither.
   const auto setUpClient = [&](freeink::SecureHttpClient& http, const bool sameOrigin) {
@@ -157,6 +172,18 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
 }
 
 }  // namespace
+
+HttpDownloader::StopPoll::StopPoll(bool (*stop)(void*), void* context) {
+  g_stopPoll = stop;
+  g_stopContext = context;
+  g_stopAskedMs = 0;
+  g_stopSaid = false;
+}
+HttpDownloader::StopPoll::~StopPoll() {
+  g_stopPoll = nullptr;
+  g_stopContext = nullptr;
+  g_stopSaid = false;
+}
 
 HttpDownloader::PrivateAddresses::PrivateAddresses() { ++g_privateAddresses; }
 HttpDownloader::PrivateAddresses::~PrivateAddresses() { --g_privateAddresses; }
@@ -296,7 +323,7 @@ HttpDownloader::DownloadError HttpDownloader::postToFile(const std::string& url,
         if (progress && http.hasContentLength()) progress(downloaded, http.getContentLength());
         return true;
       },
-      [cancelFlag] { return cancelFlag && *cancelFlag; });
+      [cancelFlag] { return (cancelFlag && *cancelFlag) || stopAsked(); });
   // Close before any remove() on the same path; DESTRUCTOR_CLOSES_FILE would
   // otherwise close only after the remove.
   if (file.isOpen()) file.close();

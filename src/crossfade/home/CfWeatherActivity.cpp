@@ -14,6 +14,7 @@
 
 #include "CfTiles.h"
 #include "CfWeatherPages.h"
+#include "network/LeaveAfterUpdate.h"
 #include "CfWeatherParts.h"
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
@@ -30,6 +31,8 @@ namespace {
 constexpr int kX = 32;
 // The page width between the 32 px sides (416 on the Picco).
 int pageW() { return ui::screenW() - 2 * kX; }
+// Where a page's rows end: 12 px above the foot ("Updated …" and the page dots).
+int rowsBottom() { return ui::screenH() - 14 - lineBox(face::tiny()) - 12; }
 constexpr int kBackTop = 36;
 constexpr int kBackH = 40;
 constexpr int kTitleH = 44;
@@ -109,9 +112,11 @@ void CfWeatherActivity::update(const bool tapped) {
     updating_ = true;
   }
   requestUpdateAndWait();
+  // 7b2: the weather and air only (the page's own part); Back or Home while it runs ends it and leaves the page.
   const cosmos::RefreshResult result =
-      cosmos::refresh(cosmos::kFetchAll, nullptr, static_cast<uint8_t>(net::Screen::Weather));
+      cosmos::refresh(cosmos::kFetchWeather, nullptr, static_cast<uint8_t>(net::Screen::Weather));
   LOG_INF("CFWX", "Update: %s", cosmos::resultText(result));
+  if (leaveAfterUpdate(*this)) return;
   {
     RenderLock lock(*this);
     updating_ = false;
@@ -210,9 +215,10 @@ void CfWeatherActivity::drawNow(int y, const cosmos::Weather& w) {
     y += 2;
   }
 
-  // The five days.
+  // The five days (7b3: the forecast holds nine; the 10-day page shows them all).
   constexpr int kRowH = 42;
-  for (int i = 0; i < w.dayCount; ++i) {
+  constexpr int kNowDays = 5;
+  for (int i = 0; i < std::min<int>(w.dayCount, kNowDays); ++i) {
     const cosmos::Weather::Day& d = w.days[i];
     const int base = baseline(body, y + (kRowH - lineBox(body)) / 2);
     ui::textFrom(renderer, strong, kX, base, wx::weekdayShort(d.weekday));
@@ -303,7 +309,7 @@ void CfWeatherActivity::drawHourly(int y, const cosmos::Weather& w) {
   renderer.fillRect(kX, y, pageW(), 2, true);
   y += 2;
   // The rows share what is left above the foot, 40 to 48 px each.
-  const int bottom = ui::screenH() - 14 - lineBox(face::tiny()) - 12;
+  const int bottom = rowsBottom();
   const int rowH = n > 0 ? std::max(40, std::min(48, (bottom - y) / n)) : 48;
   constexpr int kSymbol = 26;
   const int hourW = textWidth(renderer, strong, SETTINGS.clockFormat == 1 ? "12 pm" : "22:00") + 14;
@@ -319,27 +325,37 @@ void CfWeatherActivity::drawHourly(int y, const cosmos::Weather& w) {
                    y + (rowH - kSymbol) / 2, kSymbol);
     snprintf(t, sizeof(t), "%d\xC2\xB0", h.temperature);
     ui::textTo(renderer, strong, kX + pageW(), base, t);
+    // 7b3: the words run up to what this row really has at its right (its own rain figure, or none).
+    int wordsEnd = kX + pageW() - tempW - 16;
     if (h.rainChance >= 0) {
       snprintf(t, sizeof(t), "%d%%", h.rainChance);
-      ui::textTo(renderer, body, kX + pageW() - tempW - 16, base, t);
+      wordsEnd -= ui::textTo(renderer, body, kX + pageW() - tempW - 16, base, t) + 10;
     }
-    // The words; the first hour after midnight names its day before them ("Thu · Cloudy").
+    (void)rainW;
+    // The words; the first hour after midnight names its day before them ("Thu · Cloudy"). Where that does not fit,
+    // the day alone (the symbol shows the condition).
     char words[64];
     const bool firstOfDay = h.nextDay && (i == 0 || !rows[i - 1].nextDay);
-    if (firstOfDay && w.dayCount > 0) {
-      snprintf(words, sizeof(words), "%s \xC2\xB7 %s", wx::weekdayShort(w.days[0].weekday),
-               cosmos::conditionWords(h.condition));
+    const char* day = firstOfDay && w.dayCount > 0 ? wx::weekdayShort(w.days[0].weekday) : nullptr;
+    if (day) {
+      snprintf(words, sizeof(words), "%s \xC2\xB7 %s", day, cosmos::conditionWords(h.condition));
     } else {
       snprintf(words, sizeof(words), "%s", cosmos::conditionWords(h.condition));
     }
     const int wordsX = kX + hourW + kSymbol + 10;
-    ui::textFrom(renderer, body, wordsX, base, words, kInk, kX + pageW() - tempW - 16 - rainW - wordsX);
+    const int room = wordsEnd - wordsX;
+    if (wxpages::wordsChoice(textWidth(renderer, body, words), day ? textWidth(renderer, body, day) : 0, room) == 1) {
+      snprintf(words, sizeof(words), "%s", day);
+    }
+    ui::textFrom(renderer, body, wordsX, base, words, kInk, room);
     renderer.fillRect(kX, y + rowH - 1, pageW(), 1, true);
     y += rowH;
   }
 }
 
-// Today and the five days after.
+// 7b3 (owner): Today and the nine days after, the 10-day forecast, with rows as tall as the space shared between them
+// allows (64 px at most, the five-day page's). Each row's words on one line, or two where they need them: never cut
+// where there is room. Where ten such rows do not fit (the text size, the panel), seven, and the title says so.
 void CfWeatherActivity::drawWeek(int y, const cosmos::Weather& w) {
   cosmos::Sun sun;
   cosmos::sun(sun);
@@ -347,42 +363,115 @@ void CfWeatherActivity::drawWeek(int y, const cosmos::Weather& w) {
   const Face dayFace = face::rowLabel();
   const Face hiFace = face::rowLabel();
   const Face loFace = face::rowValue();
-  y = pageLabel(renderer, y, tr(STR_CF_WX_WEEK));
-  renderer.fillRect(kX, y, pageW(), 2, true);
-  y += 2;
-  constexpr int kRowH = 64;
-  constexpr int kSymbol = 36;
+  constexpr int kRows = 1 + cosmos::Weather::kDays;
+  constexpr int kSymbol = 30;
+  constexpr int kMaxRow = 64;
+  const int available = 1 + w.dayCount;
   const int dayW = textWidth(renderer, dayFace, tr(STR_CAL_TODAY)) + 16;
-  const int hiW = textWidth(renderer, hiFace, "-88\xC2\xB0");
   const int loW = textWidth(renderer, loFace, "-88\xC2\xB0");
-  for (int i = -1; i < w.dayCount; ++i) {
-    const bool today = i < 0;
-    const cosmos::Condition condition = today ? w.condition : w.days[i].condition;
-    const int high = today ? w.high : w.days[i].high;
-    const int low = today ? w.low : w.days[i].low;
-    const int base = baseline(dayFace, y + (kRowH - lineBox(dayFace)) / 2);
-    ui::textFrom(renderer, dayFace, kX, base, today ? tr(STR_CAL_TODAY) : wx::weekdayShort(w.days[i].weekday));
-    glyph::weather(renderer, condition, today && wx::nightThen(w, sun), ui::mx(kX + dayW, kSymbol),
-                   y + (kRowH - kSymbol) / 2, kSymbol);
-    char t[16];
-    snprintf(t, sizeof(t), "%d\xC2\xB0", low);
-    ui::textTo(renderer, loFace, kX + pageW(), base, t);
-    snprintf(t, sizeof(t), "%d\xC2\xB0", high);
-    ui::textTo(renderer, hiFace, kX + pageW() - loW - 10, base, t);
-    // The words; today's with the day's chance of rain, the only day the forecast kept one for.
+  const int oneLine = std::max({40, lineBox(dayFace) + 12, lineBox(hiFace) + 12, lineBox(body) + 12});
+  // Each row's words, the room they really have (up to its own high), and how they go there: on one line, or two
+  // between words, at the body size, or up to three sizes down where a word alone is wider than the room (it is never
+  // split between letters while a smaller size holds it).
+  struct Row {
     char words[64];
+    char hi[16];
+    char lo[16];
+    int hiW;
+    int room;
+    int lines;
+    int step;  // face::smaller(body, step)
+  };
+  const auto widestWord = [this](const Face& f, const char* s) {
+    char word[64];
+    int widest = 0;
+    while (*s) {
+      while (*s == ' ') ++s;
+      size_t n = 0;
+      while (s[n] && s[n] != ' ' && n + 1 < sizeof(word)) {
+        word[n] = s[n];
+        ++n;
+      }
+      word[n] = '\0';
+      s += n;
+      while (*s && *s != ' ') ++s;  // a word longer than the buffer: the rest of it skipped
+      if (n) widest = std::max(widest, textWidth(renderer, f, word));
+    }
+    return widest;
+  };
+  auto* rows = static_cast<Row*>(heap_caps_malloc(sizeof(Row) * kRows, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!rows) rows = static_cast<Row*>(malloc(sizeof(Row) * kRows));
+  if (!rows) return;
+  int minH[kRows];
+  const int wordsX = kX + dayW + kSymbol + 12;
+  for (int r = 0; r < available && r < kRows; ++r) {
+    const int i = r - 1;
+    const bool today = i < 0;
+    Row& row = rows[r];
+    const cosmos::Condition condition = today ? w.condition : w.days[i].condition;
+    snprintf(row.hi, sizeof(row.hi), "%d\xC2\xB0", today ? w.high : w.days[i].high);
+    snprintf(row.lo, sizeof(row.lo), "%d\xC2\xB0", today ? w.low : w.days[i].low);
+    row.hiW = textWidth(renderer, hiFace, row.hi);
+    // Today's words carry the day's chance of rain, the only day the forecast keeps one for.
     if (today && w.rainChance >= 0) {
-      snprintf(words, sizeof(words), tr(STR_CF_WX_RAIN_FORMAT), cosmos::conditionWords(condition),
+      snprintf(row.words, sizeof(row.words), tr(STR_CF_WX_RAIN_FORMAT), cosmos::conditionWords(condition),
                static_cast<int>(w.rainChance));
     } else {
-      snprintf(words, sizeof(words), "%s", cosmos::conditionWords(condition));
+      snprintf(row.words, sizeof(row.words), "%s", cosmos::conditionWords(condition));
     }
-    const int wordsX = kX + dayW + kSymbol + 12;
-    ui::textFrom(renderer, body, wordsX, baseline(body, y + (kRowH - lineBox(body)) / 2), words, kInk,
-                 kX + pageW() - loW - 10 - hiW - 12 - wordsX);
-    renderer.fillRect(kX, y + kRowH - 1, pageW(), 1, true);
-    y += kRowH;
+    row.room = kX + pageW() - loW - 10 - row.hiW - 12 - wordsX;
+    row.lines = 2;  // the last resort: two lines at the body size, cut where they must be
+    row.step = 0;
+    for (int step = 0; step <= 3; ++step) {
+      const Face f = step ? face::smaller(body, step) : body;
+      if (step && f.id == (step == 1 ? body.id : face::smaller(body, step - 1).id)) break;  // no smaller size
+      if (textWidth(renderer, f, row.words) <= row.room) {
+        row.lines = 1;
+        row.step = step;
+        break;
+      }
+      if (widestWord(f, row.words) <= row.room && wrapLines(renderer, f, row.words, row.room, 3) <= 2) {
+        row.lines = 2;
+        row.step = step;
+        break;
+      }
+    }
+    const Face wf = row.step ? face::smaller(body, row.step) : body;
+    minH[r] = row.lines == 1 ? oneLine : std::max(oneLine, 2 * (lineBox(wf) + 2) + 12);
   }
+  // The space under the title (pageLabel(): its line and 6 px) and its 2 px rule.
+  const int space = rowsBottom() - (y + lineBox(face::smallLabel()) + 6 + 2);
+  const int count = wxpages::dayRowsShown(minH, std::min(available, kRows), space);
+  char title[48];
+  snprintf(title, sizeof(title), tr(STR_CF_WX_DAYS_FORMAT), count);
+  y = pageLabel(renderer, y, title);
+  renderer.fillRect(kX, y, pageW(), 2, true);
+  y += 2;
+  // What is left shared between the rows, each up to kMaxRow.
+  int used = 0;
+  for (int r = 0; r < count; ++r) used += minH[r];
+  const int extra = count > 0 ? std::max(0, std::min(kMaxRow - oneLine, (rowsBottom() - y - used) / count)) : 0;
+  for (int r = 0; r < count; ++r) {
+    const int i = r - 1;
+    const bool today = i < 0;
+    const Row& row = rows[r];
+    const int rowH = minH[r] + extra;
+    const cosmos::Condition condition = today ? w.condition : w.days[i].condition;
+    const int base = baseline(dayFace, y + (rowH - lineBox(dayFace)) / 2);
+    ui::textFrom(renderer, dayFace, kX, base, today ? tr(STR_CAL_TODAY) : wx::weekdayShort(w.days[i].weekday));
+    glyph::weather(renderer, condition, today && wx::nightThen(w, sun), ui::mx(kX + dayW, kSymbol),
+                   y + (rowH - kSymbol) / 2, kSymbol);
+    ui::textTo(renderer, loFace, kX + pageW(), base, row.lo);
+    ui::textTo(renderer, hiFace, kX + pageW() - loW - 10, base, row.hi);
+    const Face wf = row.step ? face::smaller(body, row.step) : body;
+    const int step = lineBox(wf) + 2;
+    const int wordsH = row.lines * step - 2;
+    wrapText(renderer, wf, wordsX, baseline(wf, y + (rowH - wordsH) / 2), row.room, step, row.words, row.lines, kInk,
+             true);
+    if (r + 1 < count) renderer.fillRect(kX, y + rowH - 1, pageW(), 1, true);
+    y += rowH;
+  }
+  free(rows);
 }
 
 // The air, the UV index, the Sun and the Moon: each part only when the data has it.

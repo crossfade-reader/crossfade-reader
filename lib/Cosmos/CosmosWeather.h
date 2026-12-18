@@ -34,36 +34,43 @@ Kind kindForCode(int wmoCode);
 // before sunrise. False when either time is unknown (-1), so the day look stays.
 bool isNight(int minuteOfDay, int sunrise, int sunset);
 
-struct Forecast {
+// A forecast's parts, the same whatever number of days it holds (ForecastOf below).
+struct ForecastHour {
+  int8_t hour = -1;  // Local hour of day, 0-23; -1 when absent.
+  int16_t temperature = 0;
+  uint8_t code = 0;
+  int8_t rainChance = -1;
+};
+struct ForecastDay {
+  int8_t weekday = -1;  // 0 Sunday ... 6 Saturday; -1 when absent.
+  int16_t high = 0;
+  int16_t low = 0;
+  uint8_t code = 0;
+};
+// Today's hours, local midnight to 11 pm: the day's curve, its summary
+// and the UV on the weather pages.
+struct ForecastDayHour {
+  int16_t temperature = 0;
+  int8_t rainChance = -1;  // Percent; -1 when absent.
+  uint8_t code = 0;
+  int16_t wind = -1;        // As the units; -1 when absent.
+  uint8_t uvTenths = 0xFF;  // UV index x10; 0xFF when absent.
+  bool valid = false;       // A temperature was read for this hour.
+};
+
+// DayCount: the days after today. The firmware's forecast is Forecast (nine: CrossFade 7b3's 10-day page);
+// ForecastOf<5> is the layout before it, kept only so a saved file from then can still be read (CosmosModel.h).
+template <int DayCount>
+struct ForecastOf {
   // 3, 6, 9, 12, 15 and 18 hours from the fetch (WriteInk kept the first four; CrossFade's Home tiles want five
   // or more points).
   static constexpr int kHours = 6;
-  static constexpr int kDays = 5;   // Tomorrow and the four days after.
-  static constexpr int kNext = 6;   // The next six hours, one by one (CrossFade's weather tile and page).
+  static constexpr int kDays = DayCount;
+  static constexpr int kNext = 6;  // The next six hours, one by one (CrossFade's weather tile and page).
 
-  struct Hour {
-    int8_t hour = -1;  // Local hour of day, 0-23; -1 when absent.
-    int16_t temperature = 0;
-    uint8_t code = 0;
-    int8_t rainChance = -1;
-  };
-  struct Day {
-    int8_t weekday = -1;  // 0 Sunday ... 6 Saturday; -1 when absent.
-    int16_t high = 0;
-    int16_t low = 0;
-    uint8_t code = 0;
-  };
-
-  // Today's hours, local midnight to 11 pm: the day's curve, its summary
-  // and the UV on the weather pages.
-  struct DayHour {
-    int16_t temperature = 0;
-    int8_t rainChance = -1;  // Percent; -1 when absent.
-    uint8_t code = 0;
-    int16_t wind = -1;        // As the units; -1 when absent.
-    uint8_t uvTenths = 0xFF;  // UV index x10; 0xFF when absent.
-    bool valid = false;       // A temperature was read for this hour.
-  };
+  using Hour = ForecastHour;
+  using Day = ForecastDay;
+  using DayHour = ForecastDayHour;
   static constexpr int kDayHours = 24;
 
   bool valid = false;  // A current temperature was read.
@@ -83,6 +90,31 @@ struct Forecast {
   Day days[kDays];
   DayHour today[kDayHours];
 };
+
+// Tomorrow and the eight days after (today is the forecast's own high, low and rain chance): ten days in all.
+using Forecast = ForecastOf<9>;
+
+// A forecast of fewer days in the larger one: everything it has, the days it lacks absent (weekday -1).
+template <int Fewer>
+void widen(const ForecastOf<Fewer>& in, Forecast& out) {
+  static_assert(Fewer <= Forecast::kDays, "only to more days");
+  out.valid = in.valid;
+  out.temperature = in.temperature;
+  out.high = in.high;
+  out.low = in.low;
+  out.rainChance = in.rainChance;
+  out.code = in.code;
+  out.feelsLike = in.feelsLike;
+  out.humidity = in.humidity;
+  out.windSpeed = in.windSpeed;
+  out.windFrom = in.windFrom;
+  out.sunrise = in.sunrise;
+  out.sunset = in.sunset;
+  for (int i = 0; i < Forecast::kHours; ++i) out.hours[i] = in.hours[i];
+  for (int i = 0; i < Forecast::kNext; ++i) out.next[i] = in.next[i];
+  for (int i = 0; i < Forecast::kDays; ++i) out.days[i] = i < Fewer ? in.days[i] : ForecastDay{};
+  for (int i = 0; i < Forecast::kDayHours; ++i) out.today[i] = in.today[i];
+}
 
 // The day's one-line summary from today's hours ("Sunny and warm, breezy
 // after 2 pm, clear tonight."), in English; empty when the hours are absent.

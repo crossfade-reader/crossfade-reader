@@ -15,6 +15,7 @@ struct WifiResult {
 
 struct KeyboardResult {
   std::string text;
+  bool row = false;  // 7a-16: ended by a tap on the row under the field (KeyboardEntryActivity::setFieldRow), not Done
 };
 
 struct MenuResult {

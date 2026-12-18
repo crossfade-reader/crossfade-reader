@@ -13,6 +13,7 @@
 # SIM_WINDOW=1 to watch in a window instead of headless, SIM_SD=<dir> to use another card image,
 # SIM_ENV=picco-sim-release for the release-like build (CrossFade's plain version, no test tools).
 # SIM_SIZE=<w>x<h> for another reader's screen (e.g. 552x768, 540x960; default 480x800).
+# SIM_SLOW_PANEL=1 makes refreshes take about as long as the Picco's (frame 450 ms, small area 150 ms).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 PIO=${PIO:-$HOME/.platformio/penv/bin/pio}
@@ -30,7 +31,7 @@ build() {
 case "${1:-}" in
   --list) ls "$HERE/sim/screens" | sed 's/\.txt$//'; exit 0 ;;
   --build) build; echo "built $BIN"; exit 0 ;;
-  "" | -h | --help) sed -n '2,16p' "$HERE/scripts/sim_shot.sh" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  "" | -h | --help) sed -n '2,17p' "$HERE/scripts/sim_shot.sh" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 MODE=screen

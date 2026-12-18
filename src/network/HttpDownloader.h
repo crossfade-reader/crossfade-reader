@@ -67,6 +67,19 @@ class HttpDownloader {
     const char* previous_;
   };
 
+  /**
+   * 7b2: while one of these is alive, the transfers here also stop when
+   * stop(context) says so, asked as they wait and read (at most every 50 ms;
+   * it may read the screen's input). A stop is reported as a cancel. Main
+   * task; one at a time.
+   */
+  struct StopPoll {
+    StopPoll(bool (*stop)(void* context), void* context);
+    ~StopPoll();
+    StopPoll(const StopPoll&) = delete;
+    StopPoll& operator=(const StopPoll&) = delete;
+  };
+
   /** An address as this class's own log lines show it (see PrivateAddresses). */
   static std::string addressForLog(const std::string& url);
 

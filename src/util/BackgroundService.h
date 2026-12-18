@@ -16,7 +16,7 @@ struct Service {
   void (*shutdown)() = nullptr;    // deep sleep or a restart is about to start: stop and save
 };
 
-inline constexpr size_t MAX_SERVICES = 4;
+inline constexpr size_t MAX_SERVICES = 6;
 inline Service services[MAX_SERVICES] = {};
 inline size_t serviceCount = 0;
 

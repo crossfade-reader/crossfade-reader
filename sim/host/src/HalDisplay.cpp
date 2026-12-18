@@ -197,13 +197,46 @@ void HalDisplay::drawImage(const uint8_t* imageData, uint16_t x, uint16_t y, uin
   }
 }
 
+// SIM_SLOW_PANEL=1: refreshes take about as long as the Picco's (a frame 450 ms, a small area 150 ms), so input made
+// meanwhile waits for them as on the device (the on-screen keyboard's presses during a refresh). Off by default.
+static void slowPanel(const unsigned long ms) {
+  static const bool slow = getenv("SIM_SLOW_PANEL") && *getenv("SIM_SLOW_PANEL") == '1';
+  if (slow) delay(ms);
+}
+
 void HalDisplay::displayBuffer(RefreshMode, bool) {
   const uint8_t* fb = getFrameBuffer();
   snapshotBase(fb);
   publishBw(fb);
+  slowPanel(450);
 }
 
 void HalDisplay::displayBufferAsync(RefreshMode mode) { displayBuffer(mode, false); }
+
+bool HalDisplay::displayRegion(const uint16_t x, const uint16_t y, const uint16_t w, const uint16_t h,
+                               uint32_t* bytesSent) {
+  if (bytesSent) *bytesSent = 0;
+  const int W = panelW(), H = panelH();
+  if (!canDisplayRegion() || !w || !h || x >= W || y >= H || w > W - x || h > H - y) return false;
+  // Whole bytes, as the panel's driver sends them.
+  const int x0 = x / 8 * 8;
+  const int x1 = std::min(W, (x + w + 7) / 8 * 8);
+  const uint8_t* fb = getFrameBuffer();
+  {
+    std::lock_guard<std::mutex> lock(pixelMutex);
+    for (int py = y; py < y + h; py++)
+      for (int px = x0; px < x1; px++) pixelBuf[py * W + px] = getBit(fb, px, py) ? kGrayWhite : kGrayBlack;
+    frames++;
+    pendingPresent.store(true);
+  }
+  // The black-and-white base a later grey pass composes over follows the glass.
+  for (int py = y; py < y + h; py++)
+    memcpy(gray.bwBase.data() + static_cast<size_t>(py) * panelWB() + x0 / 8,
+           fb + static_cast<size_t>(py) * panelWB() + x0 / 8, (x1 - x0) / 8);
+  if (bytesSent) *bytesSent = static_cast<uint32_t>((x1 - x0) / 8) * 2 * h;
+  slowPanel(150);
+  return true;
+}
 
 void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) { displayBuffer(fallback, turnOffScreen); }
 

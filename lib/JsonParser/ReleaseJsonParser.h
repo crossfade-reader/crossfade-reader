@@ -17,12 +17,16 @@ class ReleaseJsonParser {
 
   // Release-asset filename to match (default "firmware.bin").
   void setFirmwareAssetName(const char* name);
+  // A second asset to find, the release's checksum list (none by default).
+  void setChecksumsAssetName(const char* name);
 
   bool foundTag() const;
   bool foundFirmware() const;
   const char* getTagName() const;
   const char* getFirmwareUrl() const;
   size_t getFirmwareSize() const;
+  bool foundChecksums() const;
+  const char* getChecksumsUrl() const;
 
  private:
   enum class Position : uint8_t {
@@ -70,4 +74,8 @@ class ReleaseJsonParser {
   size_t currentAssetSize;
 
   char firmwareAssetName[48];
+
+  char checksumsAssetName[32];
+  char checksumsUrl[512];
+  bool checksumsFound;
 };

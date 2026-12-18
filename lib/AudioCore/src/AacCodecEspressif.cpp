@@ -50,13 +50,13 @@ class EspressifAac : public AacCodec {
     if (h_) esp_aac_dec_close(h_);
   }
 
-  bool open(uint32_t coreRate, int channels) override {
+  bool open(uint32_t coreRate, int channels, bool plain) override {
     esp_aac_dec_cfg_t cfg = ESP_AAC_DEC_CONFIG_DEFAULT();
     cfg.sample_rate = static_cast<int32_t>(coreRate);  // one of the 12 standard rates, or the open fails
     cfg.channel = static_cast<uint8_t>(channels);
     cfg.bits_per_sample = 16;
     cfg.no_adts_header = true;
-    cfg.aac_plus_enable = CROSSFADE_AAC_PLUS != 0;
+    cfg.aac_plus_enable = CROSSFADE_AAC_PLUS != 0 && !plain;
     coreRate_ = coreRate;
     return esp_aac_dec_open(&cfg, sizeof(cfg), &h_) == ESP_AUDIO_ERR_OK && h_;
   }
@@ -76,7 +76,9 @@ class EspressifAac : public AacCodec {
     channels = info.channel;
     frames = static_cast<int>(out.decoded_size / (sizeof(int16_t) * info.channel));
     // One access unit is 1024 samples at the core rate, so the output rate follows from how many frames came out
-    // of it: 1024 at the core rate, 2048 with SBR. Anything else: what the library reports.
+    // of it: 1024 at the core rate, 2048 with SBR. Anything else: what the library reports. Plain decode (or an
+    // AAC-LC stream) always gives 1024 at the core rate, in the channels of the AAC-LC core (mono for HE-AAC v2),
+    // which is what info.channel then says.
     if (frames == 1024)
       rate = coreRate_;
     else if (frames == 2048)

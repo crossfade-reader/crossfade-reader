@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "apps/AppCanvas.h"
@@ -100,6 +101,9 @@ int lineStep(AppCanvas& d, Face f);
 int textWidth(AppCanvas& d, Face f, const char* s);
 // Text shortened with "..." to fit maxW, into out.
 void fit(AppCanvas& d, Face f, const char* s, int maxW, char* out, size_t cap);
+// Text wrapped to at most maxLines lines of width w; what does not fit ends the last line with "…". (Podcasts' open
+// row first; 7a-14 here, for Find too.)
+std::vector<std::string> wrapCut(AppCanvas& d, Face f, const char* s, int w, int maxLines);
 
 void icon(AppCanvas& d, Icon which, int x, int y, int size, bool black = true);
 // A ring button (3 px), optionally inverted (black disc) or focused (extra ring).
@@ -124,6 +128,18 @@ void thickLine(AppCanvas& d, int x0, int y0, int x1, int y1, int t, bool black =
 void ring(AppCanvas& d, int cx, int cy, int r, int t, bool black = true);
 // Ordered-dither fills: level 1 (25 %), 2 (50 %), 3 (75 %).
 void dither(AppCanvas& d, int x, int y, int w, int h, int level);
+// The Find pages' signs, each in a size x size box (2 px lines, as the interface's; shared by Podcasts' and Audiobooks'
+// Find): the magnifier (Search), bars (Top shows, Popular), four squares (Categories, Genres), the globe (Country,
+// Language), a spark (New releases) and the ✓ (3 px).
+void magnifier(AppCanvas& d, int x, int y, int size);
+void findChart(AppCanvas& d, int x, int y, int size);
+void findGrid(AppCanvas& d, int x, int y, int size);
+void findGlobe(AppCanvas& d, int x, int y, int size);
+void findSpark(AppCanvas& d, int x, int y, int size);
+void findCheck(AppCanvas& d, int x, int y, int size, bool black = true);
+// A Find row (Podcasts' "Find podcasts", Audiobooks' "Find audiobooks"): the magnifier in the 64 px cover column, the
+// label in `f`, a chevron, a 2 px rule along its foot; h high, its top at y. Mirrored right to left.
+void findRow(AppCanvas& d, int width, int y, int h, Face f, const char* label);
 
 // Cover art (cached thumbnail), or a grey tile with a white sign for the kind of item; 3 px frame.
 // create: make a missing thumbnail now (slow); otherwise draw the placeholder

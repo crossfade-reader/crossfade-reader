@@ -43,8 +43,10 @@ enum class Screen : uint8_t {
   More = 8,
   Library = 9,
   Settings = 10,  // the record's `arg` is the settings section (Resume)
+  Audiobooks = 11,  // 7a-21: the Audiobooks app (arg 1: its Downloads page)
 };
-constexpr uint8_t kScreenCount = 11;
+constexpr uint8_t kScreenCount = 12;
+constexpr uint8_t kAudiobooksArgDownloads = 1;
 
 // A page's `arg` (Weather, Calendar, Horoscope, Transit): it was opened from the Apps list, and its Back goes there.
 constexpr uint8_t kPageArgFromApps = 1 << 0;
@@ -72,10 +74,20 @@ inline Start startFor(const Trigger trigger, const bool playing) {
   return trigger == Trigger::User || !playing ? Start::Now : Start::Later;
 }
 
-// The jobs that wait, with who asked for each.
+// 7b2: the parts of the widgets' job (crossfade/cosmos/CosmosData.h kFetch*: the same bits). A page's Update asks for
+// its own part only (Weather: the weather and air; Transit: the stops; Horoscope: the reading; Calendar: the
+// calendars); Home's taps and anything automatic ask for all of them, each fetched when it is due.
+constexpr uint8_t kPartWeather = 1 << 0;
+constexpr uint8_t kPartStops = 1 << 1;
+constexpr uint8_t kPartReading = 1 << 2;
+constexpr uint8_t kPartCalendars = 1 << 3;
+constexpr uint8_t kPartsAll = kPartWeather | kPartStops | kPartReading | kPartCalendars;
+
+// The jobs that wait, with who asked for each, and the widgets' parts asked for (all that were).
 class Pending {
  public:
-  void add(const uint8_t jobs, const Trigger trigger) {
+  // parts: kJobWidgets's; 0 (or none known) means all of them.
+  void add(const uint8_t jobs, const Trigger trigger, const uint8_t parts = kPartsAll) {
     const uint8_t j = jobs & kJobAll;
     if (trigger == Trigger::User) {
       user_ |= j;
@@ -83,8 +95,11 @@ class Pending {
     } else {
       automatic_ |= static_cast<uint8_t>(j & ~user_);
     }
+    if (j & kJobWidgets) parts_ |= (parts & kPartsAll) != 0 ? static_cast<uint8_t>(parts & kPartsAll) : kPartsAll;
   }
   uint8_t all() const { return user_ | automatic_; }
+  // What the widgets' job fetches (0: no widgets' job waits).
+  uint8_t parts() const { return (all() & kJobWidgets) ? parts_ : 0; }
   uint8_t user() const { return user_; }
   // What may start now: a session that starts takes everything that waits with it.
   uint8_t due(const bool playing) const {
@@ -94,11 +109,13 @@ class Pending {
   void clear(const uint8_t jobs = kJobAll) {
     user_ &= static_cast<uint8_t>(~jobs);
     automatic_ &= static_cast<uint8_t>(~jobs);
+    if (jobs & kJobWidgets) parts_ = 0;
   }
 
  private:
   uint8_t user_ = 0;
   uint8_t automatic_ = 0;
+  uint8_t parts_ = 0;
 };
 
 // --- The download queue -------------------------------------------------------------------------------------------
@@ -296,6 +313,36 @@ inline Joined planRefused(const bool freshStart, const uint8_t previousHops) {
   return freshStart || !mayRestartAgain(previousHops) ? Joined::RunJobs : Joined::RestartFirst;
 }
 
+// 7a-23: the widgets (weather, air, transit, the reading, the calendars) beside audio. The hand-over above pauses what
+// plays, shuts the earbud link and restarts after; and with the radio's Wi-Fi already up beside the earbuds (7a-22) it
+// left 7 KB of internal RAM, which every secure connection refused, and paused a station it never played on. So when
+// the build has the radio's network code (radioNet) and anything of the audio is up (the earbud link holds the radio,
+// something plays, or a station is wanted), the widgets go on the radio's Wi-Fi beside it instead, through its
+// connections (their TLS memory in PSRAM): nothing is paused or shut down and there is no restart. Not on the start-up
+// a session's restart-first made (it runs the hand-over it was made for).
+inline bool widgetsBesideAudio(const bool radioNet, const bool freshStart, const bool earbudLink, const bool playing,
+                               const bool stationWanted) {
+  return radioNet && !freshStart && (earbudLink || playing || stationWanted);
+}
+
+// 7b2: the person left the screen while its update ran (and so ended it): by Back (the button, the header's back
+// link, the edge swipe) or Home (the bottom-edge swipe). The update is cut at its next look (what came is kept) and
+// the screen is left that way.
+enum class Leave : uint8_t { None, Back, Home };
+
+// Where a session's restart comes back to when the person left: Back from a page goes where that page's Back goes
+// (the Apps list it was opened from, else Home), Home goes Home; otherwise (and Back from any other screen) where it
+// was going. screen and arg are the record's.
+inline void leaveReturn(const Leave leave, uint8_t& screen, uint8_t& arg) {
+  if (leave == Leave::Home) {
+    screen = static_cast<uint8_t>(Screen::Home);
+    arg = 0;
+  } else if (leave == Leave::Back && screen < kScreenCount && pageScreen(static_cast<Screen>(screen))) {
+    screen = static_cast<uint8_t>((arg & kPageArgFromApps) ? Screen::More : Screen::Home);
+    arg = 0;
+  }
+}
+
 enum class After : uint8_t { Stay, Restart };
 
 // Only Wi-Fi that was really initialised costs a restart (a session that found no saved network, or had nothing to
@@ -345,6 +392,65 @@ inline EarbudsRestart planEarbuds(const EarbudsAsk ask, const bool usbHostStarte
 constexpr uint8_t kEarbudsArgConnect = 1 << 0;
 // Whether a record is such a restart's (its screen says so).
 inline bool earbudsScreen(const Screen s) { return s == Screen::AudioSettings || s == Screen::Player; }
+
+// --- After the radio's Wi-Fi (7a-20) -----------------------------------------------------------------------------
+// Every older Wi-Fi session ends with a quiet restart (the heap as at power-on); the downloads, Find and stations on the
+// radio's Wi-Fi (7a-15 to 7a-19) do not, and leave about 32 KB of internal RAM behind, in pieces that sat where the
+// earbuds' radio then could not find an 8 KB block for its stream (7a-19: six plays refused, "largest block 7412").
+// So once the radio's Wi-Fi has been used and has turned itself off, the reader restarts quietly at the next moment
+// that interrupts nothing: Home on the screen (it comes back as it was, no splash, no popup), no input for
+// kIdleRestartQuietMs, nothing playing or wanting to play, no download running, queued or waiting for the audio, and
+// the earbuds' radio off (a restart would drop earbuds that are connected). Anything else defers it; sleep makes it
+// unneeded (a wake starts with a fresh heap).
+constexpr uint32_t kIdleRestartQuietMs = 30000;
+// 7a-21: no quiet restart of any kind within kRestartGapMs of the start-up a quiet restart made (a loop is impossible).
+constexpr uint32_t kRestartGapMs = 60000;
+inline bool restartGapOk(const bool startedByQuietRestart, const uint32_t uptimeMs) {
+  return !startedByQuietRestart || uptimeMs >= kRestartGapMs;
+}
+struct IdleRestart {
+  bool wifiUsed = false;        // the radio's Wi-Fi ran since this start-up
+  bool wifiOn = false;
+  bool homeShown = false;       // Home is the screen, painted, nothing pending
+  uint32_t sinceInputMs = 0;
+  bool audio = false;           // something plays, or a station is wanted
+  bool downloads = false;       // a download runs, or one is queued or waits for the audio
+  bool earbudRadio = false;     // the earbuds' radio holds the controller
+  bool gapOk = true;            // restartGapOk()
+};
+inline bool idleRestartDue(const IdleRestart& r) {
+  return r.wifiUsed && !r.wifiOn && r.homeShown && r.sinceInputMs >= kIdleRestartQuietMs && !r.audio &&
+         !r.downloads && !r.earbudRadio && r.gapOk;
+}
+
+// 7a-21 (the owner's test of 7a-20: a book downloaded inside Audiobooks with Bluetooth off, play pressed 12 s later,
+// refused 13 times; the Home restart never came): the quiet restart comes when the last download finishes. A download
+// queue that ends with nothing left to do (audiobooks, Podcasts' downloads or Update, a Library book) leaves it pending;
+// it is made once nothing plays (a play that comes first drops it: that moment has passed), no download runs, queued
+// or waits, the screen is one the reader comes back to (Home, the Library, Podcasts, Audiobooks), the user has been
+// still for kStillMs (no gesture or text entry is cut), and restartGapOk(). Earbuds connected meanwhile are let go;
+// the next play connects them again.
+constexpr uint32_t kStillMs = 3000;
+struct FinishRestart {
+  bool pending = false;       // a download queue ended with nothing left to do
+  bool audio = false;
+  bool downloads = false;
+  bool screenKnown = false;   // the screen shown is one a record comes back to
+  uint32_t sinceInputMs = 0;
+  bool gapOk = true;
+};
+inline bool finishRestartDue(const FinishRestart& r) {
+  return r.pending && !r.audio && !r.downloads && r.screenKnown && r.sinceInputMs >= kStillMs && r.gapOk;
+}
+
+// 7a-21: a play still refused for memory after the reader's one free-and-retry restarts quietly and plays on (the
+// record carries the item and its place, as "Wired, then earbuds" does). Never from a start-up that a play-restart made
+// (refused again there, the refusal shows: no loop), never inside restartGapOk(), and only with an item to carry
+// (a book, an episode or a song; a station is not in the recent list the record plays from).
+inline bool playRestartDue(const bool refusedForMemory, const bool retried, const bool startUpForPlay,
+                           const bool gapOk, const bool canCarry) {
+  return refusedForMemory && retried && !startUpForPlay && gapOk && canCarry;
+}
 
 // --- Wi-Fi pages (6o) ----------------------------------------------------------------------------------------------
 // The screens that keep Wi-Fi on for as long as they are open (they are CrossPoint's, and start Wi-Fi themselves).
@@ -398,7 +504,8 @@ struct Intent {
   uint8_t downloadCount;  // downloads[] in use (RunJobs)
   uint8_t hops;           // restarts this session has made, this one included
   uint8_t arg;            // the screen's own byte (Podcasts: the tab shown; Hold: the WifiPage)
-  uint8_t reserved[3];
+  uint8_t widgetParts;    // 7b2: the widgets' parts still to fetch (kPart*; 0, as an older record has it: all)
+  uint8_t reserved[2];
   uint32_t resumePositionMs;
   uint32_t resumeKey;     // textKey() of the playing item's path
   char show[64];          // Podcasts: the show whose episodes were on screen ("" = the main list)
@@ -452,6 +559,7 @@ inline bool intentValid(const Intent& in) {
   }
   if (in.screen >= kScreenCount || in.resumeKind > static_cast<uint8_t>(ResumeKind::Podcast)) return false;
   if ((in.jobs & ~kJobAll) != 0 || in.downloadCount > kMaxDownloads) return false;
+  if ((in.widgetParts & ~kPartsAll) != 0) return false;
   if (in.hops == 0 || in.hops > kMaxHops) return false;
   if (memchr(in.show, '\0', sizeof(in.show)) == nullptr) return false;
   return true;

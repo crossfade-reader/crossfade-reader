@@ -12,6 +12,7 @@
 #include "CfNowPlaying.h"
 #include "activities/Activity.h"
 #include "crossfade/recent/RecentItems.h"
+#include "crossfade/recent/RecentMerge.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -30,8 +31,10 @@ namespace cf::home {
 void setCarouselWipe(bool on);
 // A player screen closed: the next Home frame is a full refresh (AppActivity::onExit).
 void fullCleanOnNextHome();
-// Serial "CMD:FADE SIX|PAIRS", until restart: the Home words in six steps (3 pixel pattern) or three tones in pairs.
-void setMenuSixSteps(bool on);
+// Serial "CMD:FADE EIGHTHS|SIX|PAIRS", until restart: the Home words in six steps of the 4x4 pattern (7a-23's default,
+// the owner's "F": 16, 14, 12, 10, 8 and 6 sixteenths), in six steps of the 3 pixel pattern, or three tones in pairs.
+enum class MenuFade : uint8_t { Eighths, Six, Pairs };
+void setMenuFade(MenuFade fade);
 
 class CfHomeActivity final : public Activity {
  public:
@@ -48,7 +51,7 @@ class CfHomeActivity final : public Activity {
   bool coversCleanDue_ = false;         // covers still being made after a full clean get a half refresh
   int movesSinceClean_ = 0;             // carousel moves since the last cleaning refresh
   std::atomic<bool> wipeNext_{false};   // the carousel moved: wipe its area first, if that is switched on
-  static constexpr int kMaxItems = 12;
+  static constexpr int kMaxItems = recent::kHomePlaces;  // 7a: ten (RecentMerge.h has the rule)
   enum Hit : int16_t { HitCentre = 1, HitLeft, HitRight, HitMenu, HitPlayPause, HitNowPlaying, HitClosePlayer,
                        HitTile, HitRecent, HitWeather, HitShortcut, HitCalendar };
   enum class Menu : uint8_t { Books, Music, Audiobooks, Podcasts, More, Settings, Count };

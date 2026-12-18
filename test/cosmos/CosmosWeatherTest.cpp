@@ -216,7 +216,7 @@ TEST(CosmosWeather, Urls) {
   ASSERT_TRUE(forecastUrl(40.7580, -73.9855, 'F', url, sizeof(url)));
   EXPECT_NE(std::string(url).find("latitude=40.7580&longitude=-73.9855"), std::string::npos);
   EXPECT_NE(std::string(url).find("temperature_unit=fahrenheit&wind_speed_unit=mph"), std::string::npos);
-  EXPECT_NE(std::string(url).find("forecast_days=6"), std::string::npos);
+  EXPECT_NE(std::string(url).find("forecast_days=10"), std::string::npos);  // 7b3: today and nine days
   EXPECT_NE(std::string(url).find("timezone=auto"), std::string::npos);
   EXPECT_FALSE(forecastUrl(1, 2, 'C', url, 40));
 

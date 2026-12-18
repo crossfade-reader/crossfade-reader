@@ -16,8 +16,11 @@ class AacCodec : public HookAllocated {
  public:
   virtual ~AacCodec() = default;
   // Raw AAC-LC blocks (no ADTS headers) at the core sample rate and channel configuration (1 or 2) of the
-  // AudioSpecificConfig. False when the codec cannot take the stream or has no memory.
-  virtual bool open(uint32_t coreRate, int channels) = 0;
+  // AudioSpecificConfig. False when the codec cannot take the stream or has no memory. plain: without SBR and
+  // parametric stereo, so HE-AAC gives only its AAC-LC core (1024 frames at the core rate, v2 in mono) in less time
+  // per frame; the radio's ADTS decoder falls back to it when full decode cannot keep up. The MP4 decoder opens with
+  // the default, full decode.
+  virtual bool open(uint32_t coreRate, int channels, bool plain = false) = 0;
   // Decodes one access unit into pcm (room for kAacPcmSamples samples, interleaved). False: the unit could not
   // be decoded and is to be skipped. On success frames (per channel, may be 0), channels (1 or 2) and the
   // output rate are set; rate is twice the core rate when SBR is active.

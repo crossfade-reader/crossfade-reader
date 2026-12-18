@@ -21,6 +21,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "WifiCredentialStore.h"
+#include "crossfade/about/CfAboutText.h"
 #include "crossfade/about/CfVersion.h"
 #include "activities/settings/SettingsActivity.h"
 #include "audio/AudioDevice.h"
@@ -67,7 +68,9 @@ constexpr Spec kSpecs[] = {
     {S::General, StrId::STR_CLOCK, nullptr, A::ClockSettings, StrId::STR_CF_TIME_ZONE, K::Auto, NONE},
     {S::General, NONE, "clockFormat", A::None, StrId::STR_CF_CLOCK_FORMAT, K::Segmented, NONE},
     {S::General, NONE, "clockShowHeader", A::None, StrId::STR_CF_SHOW_CLOCK, K::Auto, NONE},
-    {S::General, StrId::STR_ABOUT, nullptr, A::About, NONE, K::Card, NONE},
+    // About: "Device info" with CrossFade's version at the right (the mark, the whole version and the note head the
+    // Device info page it opens), then the update rows where the reader offers them.
+    {S::General, StrId::STR_ABOUT, nullptr, A::About, StrId::STR_CF_DEVICE_INFO, K::Auto, NONE},
     {S::General, NONE, nullptr, A::CheckForUpdates, NONE, K::Auto, NONE},
     {S::General, NONE, nullptr, A::SdFirmwareUpdate, NONE, K::Auto, NONE},
     // Display (Apps-Display-*): Screen, Home, Light, Sleep screen.
@@ -279,12 +282,17 @@ const char* dynamicSubtitle(const SettingInfo& s) {
   return nullptr;
 }
 
-int cardHeight(const GfxRenderer& r, const SettingInfo& s) {
-  int btn = 0;
-  if (s.action == A::About) {
-    return ui::card(r, 0, tr(STR_CF_PRODUCT), about::crossfadeVersion(), tr(STR_CF_ABOUT_NOTE),
-                    tr(STR_CF_DEVICE_INFO), btn, true, /*statusBelow=*/true, /*brandMark=*/true);
+// A row's value: the firmware's, or for "Device info" CrossFade's version, short (CfAboutText.h shortVersion).
+char aboutVersion[24];
+const char* rowValue(const SettingInfo& s, const std::vector<std::string>& values, const int i) {
+  if (s.type == SettingType::ACTION && s.action == A::About) {
+    return about::shortVersion(about::crossfadeVersion(), aboutVersion, sizeof(aboutVersion));
   }
+  return i < static_cast<int>(values.size()) && !values[i].empty() ? values[i].c_str() : nullptr;
+}
+
+int cardHeight(const GfxRenderer& r, const SettingInfo&) {
+  int btn = 0;
   // Wi-Fi: the card and the note under it.
   return ui::card(r, 0, tr(STR_CF_NO_NETWORK), tr(STR_STATE_OFF), tr(STR_CF_WIFI_CARD_NOTE), tr(STR_CF_CHOOSE_NETWORK),
                   btn, true) +
@@ -453,16 +461,16 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
   PageRow* rows = scratchRows;
   StrId heading = NONE;
   for (int i = 0; i < n; ++i) {
-    const char* value = i < static_cast<int>(values.size()) && !values[i].empty() ? values[i].c_str() : nullptr;
-    look(r, section, settings, i, heading, value, looks[i]);
+    look(r, section, settings, i, heading, rowValue(settings[i], values, i), looks[i]);
     heading = looks[i].heading;
     rows[i] = PageRow{looks[i].height, labelHeight(looks[i]), looks[i].startsSection};
   }
   int starts[kMaxScreens];
   const int firstTopMeasured = firstRowTop(section, r, true);
-  // Reader: a section's first row is not left alone at a screen's foot (Page starts the second screen).
+  // Reader: a section's first row is not left alone at a screen's foot (Page starts the second screen). Screens
+  // come out even at the section breaks rather than full and a stub (7b2).
   pages_ = paginate(rows, n, firstTopMeasured, kHeaderBottom, bottomAlone(), bottomPaged(), starts, kMaxScreens,
-                    section == S::Reader ? 2 : 1);
+                    section == S::Reader ? 2 : 1, /*even=*/true);
   page_ = std::min(page_, pages_ - 1);
   const int from = starts[page_];
   const int to = page_ + 1 < pages_ ? starts[page_ + 1] : n;
@@ -479,7 +487,7 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
     if (y + l.height > bottom + 8) break;  // never draw past the footer (a row taller than a screen)
     // The rule under a row is left out before a new section, as in the mock-ups.
     const bool separator = i + 1 < to && !looks[i + 1].startsSection;
-    const char* value = i < static_cast<int>(values.size()) && !values[i].empty() ? values[i].c_str() : nullptr;
+    const char* value = rowValue(s, values, i);
     switch (l.kind) {
       case Kind::Segmented: {
         const int count = optionCount(s);
@@ -519,19 +527,13 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
         break;
       }
       case Kind::Card: {
+        // Wi-Fi (Connectivity).
         int btnY = 0;
-        if (s.action == A::About) {
-          // The mark and the name on one line, CrossFade's version under them ("1.0.0", or a development build's
-          // long one).
-          ui::card(r, y, tr(STR_CF_PRODUCT), about::crossfadeVersion(), tr(STR_CF_ABOUT_NOTE), tr(STR_CF_DEVICE_INFO),
-                   btnY, false, /*statusBelow=*/true, /*brandMark=*/true);
-        } else {
-          const std::string ssid = WIFI_STORE.getLastConnectedSsid();
-          const bool on = WiFi.getMode() != WIFI_MODE_NULL && WiFi.status() == WL_CONNECTED;
-          const char* status = on ? tr(STR_CF_CONNECTED) : tr(STR_STATE_OFF);
-          ui::card(r, y, ssid.empty() ? tr(STR_CF_NO_NETWORK) : ssid.c_str(), status,
-                                 tr(STR_CF_WIFI_CARD_NOTE), tr(STR_CF_CHOOSE_NETWORK), btnY);
-        }
+        const std::string ssid = WIFI_STORE.getLastConnectedSsid();
+        const bool on = WiFi.getMode() != WIFI_MODE_NULL && WiFi.status() == WL_CONNECTED;
+        const char* status = on ? tr(STR_CF_CONNECTED) : tr(STR_STATE_OFF);
+        ui::card(r, y, ssid.empty() ? tr(STR_CF_NO_NETWORK) : ssid.c_str(), status, tr(STR_CF_WIFI_CARD_NOTE),
+                 tr(STR_CF_CHOOSE_NETWORK), btnY);
         if (btnY) hits_.add(ui::kSide, btnY, ui::contentW(), ui::buttonHeight(), HitRow, i);
         break;
       }

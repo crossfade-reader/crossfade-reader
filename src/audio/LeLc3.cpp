@@ -195,9 +195,10 @@ bool Lc3Encoder::setSplit(const bool split) {
     // Core 0, priority 5: above the decoder (4, 2 s of ring to spare) and the CIS task (2, its timing is in the
     // controller's interrupts), below the feeder (6), NimBLE, esp_timer, the BT controller and IPC. Stack: internal
     // RAM when 16 KB stays free after it (as for the encoder task), else PSRAM.
+    // 6t-2: PSRAM always, as the encoder task's own stack (6e: the same encode time either way), leaving internal
+    // RAM for Wi-Fi beside the earbuds.
     constexpr uint32_t kStack = 8192;
-    const bool internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= kStack + 16 * 1024 &&
-                          heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= kStack;
+    const bool internal = false;
     TaskHandle_t h = nullptr;
     BaseType_t ok = internal ? xTaskCreatePinnedToCore(helperTask, "le_lc3b", kStack, nullptr, 5, &h, 0) : pdFAIL;
     s_helperInternal = ok == pdPASS;

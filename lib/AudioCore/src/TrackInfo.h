@@ -27,6 +27,9 @@ struct TrackInfo {
   char albumArtist[64];
   char album[96];
   char genre[32];
+  // Who reads it (audiobooks): a narrator tag (ID3 TXXX NARRATOR / READER, MP4 ©nrt, Vorbis NARRATOR / READER),
+  // else the composer, where audiobook tools put the reader (ID3 TCOM, MP4 ©wrt, Vorbis COMPOSER).
+  char narrator[64];
   uint16_t trackNo, trackTotal, discNo;
   uint16_t year;
   CoverType coverType;

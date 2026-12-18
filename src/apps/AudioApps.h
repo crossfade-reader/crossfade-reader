@@ -23,6 +23,9 @@ bool takeOpenOnPlayer(const char* id);
 // The app whose screen is open now (nullptr: none); AppActivity tells it. The screen sleep reopens it on waking.
 const char* openAppId();
 void noteOpenApp(const char* id);
+// rc3b: tells the earbud link whether a player screen is open now (leaudio::playerScreen()), except while Podcasts'
+// Update holds the search back (podcasts::work::searchHeld()): then nothing is armed until the hold ends.
+void tellPlayerScreen();
 // Opens it over `host` (from a Settings row). Back returns to host.
 void openOver(Activity& host, const char* id);
 // Podcasts, when it next opens, shows this show's episodes (Home's Podcasts tile). take: once; false when none.

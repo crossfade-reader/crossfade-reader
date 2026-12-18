@@ -14,7 +14,9 @@ namespace cf::about {
 
 const char* crossfadeVersion() { return CROSSFADE_VERSION; }
 const char* crosspointVersion() { return CROSSPOINT_VERSION; }
-const char* userAgent() { return "CrossFade/" CROSSFADE_VERSION; }
+// 7a-16: with the product's public site as the contact, as Project Gutenberg asks of apps that use its catalogue (and
+// as other services ask of automated clients).
+const char* userAgent() { return "CrossFade/" CROSSFADE_VERSION " (+https://crossfade.cc)"; }
 
 }  // namespace cf::about
 

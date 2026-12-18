@@ -20,6 +20,10 @@
 #include <esp_bt.h>
 #include <esp_heap_caps.h>
 #include <esp_idf_version.h>
+#if CF_DEV_TOOLS
+#include <esp_private/wifi_os_adapter.h>  // 6t test: Wi-Fi's allocator table (wifiInitBesideLink)
+#include <esp_wifi.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/idf_additions.h>
 #include <freertos/queue.h>
@@ -973,7 +977,8 @@ void noteStreamEnd() {
 // dry; with less it is refused and the status line says so (4a went down to 480 bytes free without a word).
 // 6c: a second earbud joining a running stream needs far less (leaudio::streamNeed, reconnect_pure.h).
 char s_startRefused[48] = "";
-bool streamRamOk(const char* tag, const bool otherLaneStreams) {
+// say: a refusal is logged and shown (7a-11: not while memory is still to be asked for, streamRamOrAsk()).
+bool streamRamOk(const char* tag, const bool otherLaneStreams, const bool say = true) {
   const uint32_t free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   const leaudio::StreamNeed need = leaudio::streamNeed(otherLaneStreams);
@@ -983,6 +988,7 @@ bool streamRamOk(const char* tag, const bool otherLaneStreams) {
     s_startRefused[0] = '\0';
     return true;
   }
+  if (!say) return false;
   if (free < kStreamNeedFree)
     snprintf(s_startRefused, sizeof(s_startRefused), "Not enough memory to play (%u of %u KB free)",
              (unsigned)(free / 1024), (unsigned)(kStreamNeedFree / 1024));
@@ -997,13 +1003,44 @@ bool streamRamOk(const char* tag, const bool otherLaneStreams) {
   return false;
 }
 
+// 7a-11: memory for the first earbud's stream, given back by whoever holds some it can let go of at once (the radio's
+// Wi-Fi, idle but kept for a few minutes: radio::device::loop() says so every main-loop pass and answers the ask).
+// Until 7a-11 the radio let its Wi-Fi go at every new source instead, needed or not.
+std::atomic<bool> s_memHeld{false};
+enum : uint8_t { kMemNone, kMemAsked, kMemGiven, kMemNotGiven };
+std::atomic<uint8_t> s_memAsk{kMemNone};
+constexpr uint32_t kMemAskWaitMs = 5000;  // the main task's turn (a screen's refresh) and Wi-Fi's teardown (~0.4 s)
+
+// A stream start's memory check (manager task). A first earbud's start that finds too little asks for memory back
+// when some is held, waits for the answer (the link's events go on meanwhile), and checks again; the refusal is
+// logged only once it stands.
+bool streamRamOrAsk(const char* tag, const bool otherLaneStreams) {
+  const bool canAsk = leaudio::memoryWorthAsking(otherLaneStreams, s_memHeld.load());
+  if (streamRamOk(tag, otherLaneStreams, !canAsk)) return true;
+  if (!canAsk) return false;
+  P("[%s] internal RAM free %u, largest %u: short for the stream; the radio's idle Wi-Fi is asked to let go\n", tag,
+    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  const uint32_t t0 = millis();
+  s_memAsk.store(kMemAsked);
+  while (s_memAsk.load() == kMemAsked && millis() - t0 < kMemAskWaitMs) pump_for(20);
+  const uint8_t answer = s_memAsk.exchange(kMemNone);
+  audio::log::line("earbuds: memory short for the stream: %s after %lu ms | internal RAM free %u, largest %u",
+                   answer == kMemGiven      ? "the radio's idle Wi-Fi let go"
+                   : answer == kMemNotGiven ? "nothing was given back"
+                                            : "no answer",
+                   (unsigned long)(millis() - t0), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  return streamRamOk(tag, otherLaneStreams);
+}
+
 bool ensureRadio() {
   if (s_radioUp) return s_hooksOk;
   if (s_radioTried && !s_radioRetry) return false;
   s_radioTried = true;
   s_radioRetry = false;
-  const size_t heap0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  const size_t largest0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  size_t heap0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  size_t largest0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   P("[LEA] starting the radio: internal RAM free %u (largest %u), PSRAM free %u | controller library %s (%s) | ESP-IDF "
     "%s,"
     " Arduino %d.%d.%d\n",
@@ -1023,6 +1060,25 @@ bool ensureRadio() {
 #endif
   // CrossFade 4b: the CIS records and frame rings come from the heap now (cis_mem_alloc below): asked for on top.
   const uint32_t ramNeed = s_ramMin + (uint32_t)cis_mem_bytes();
+  // 7a-15: short, with the radio's idle Wi-Fi held (memoryHeld()), it is asked to let go first, as a stream start
+  // asks (streamRamOrAsk()), and the memory is looked at again. Wi-Fi in use (a Find request, a download) does not
+  // answer in time and is not interrupted: the start is refused as before.
+  if (leaudio::radioStartPlan((uint32_t)heap0, (uint32_t)largest0, ramNeed, kRadioLargestNeed, s_ramMin != 0,
+                              s_memHeld.load()) == leaudio::RadioStart::Ask) {
+    P("[LEA] internal RAM free %u, largest %u: short for the radio; the radio's idle Wi-Fi is asked to let go\n",
+      (unsigned)heap0, (unsigned)largest0);
+    const uint32_t t0 = millis();
+    s_memAsk.store(kMemAsked);
+    while (s_memAsk.load() == kMemAsked && millis() - t0 < kMemAskWaitMs) vTaskDelay(pdMS_TO_TICKS(20));
+    const uint8_t answer = s_memAsk.exchange(kMemNone);
+    heap0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    largest0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    audio::log::line("earbuds: memory short for Bluetooth: %s after %lu ms | internal RAM free %u, largest %u",
+                     answer == kMemGiven      ? "the radio's idle Wi-Fi let go"
+                     : answer == kMemNotGiven ? "nothing was given back"
+                                              : "no answer",
+                     (unsigned long)(millis() - t0), (unsigned)heap0, (unsigned)largest0);
+  }
   if (s_ramMin && (heap0 < ramNeed || largest0 < kRadioLargestNeed)) {
     // Short for the screen (under 48 characters, shown under "Bluetooth is not available" since c.9.7); the numbers
     // in full on serial and in the route trace. (After wired audio the USB host keeps its memory until a restart:
@@ -1251,7 +1307,7 @@ uint8_t firstVolume() {
 
 enum { SS_OK = 0, SS_ENABLE, SS_CIS, SS_NOT_STREAMING, SS_RAM };
 int start_stream(int lane, const char* tag, bool enable_first) {
-  if (!streamRamOk(tag, cis_lane_established(lane == 0 ? 1 : 0))) return SS_RAM;  // CrossFade 4b, 6c
+  if (!streamRamOrAsk(tag, cis_lane_established(lane == 0 ? 1 : 0))) return SS_RAM;  // CrossFade 4b, 6c; 7a-11
   if (!s_streamUp) {
     s_streamUp = true;
     ramLine("Stream start");
@@ -3474,7 +3530,8 @@ void ensureTask() {
   // CrossFade: the stack stays in internal RAM. This task reaches NVS (its settings, NimBLE's bond store), and a
   // flash operation from a PSRAM stack aborts; the tree this came from moved it to PSRAM behind a flash-call guard
   // that this tree does not carry (internal RAM is not short here).
-  xTaskCreatePinnedToCore(managerTask, "lea_mgr", 8192, nullptr, 2, &s_task, 1);
+  // 6t-2: 6 KB, was 8 KB. The 6t-1 census saw at most 3.6 KB used through a connect, pairing and a stream.
+  xTaskCreatePinnedToCore(managerTask, "lea_mgr", 6144, nullptr, 2, &s_task, 1);
 }
 
 // c.9.7: a Connect (or a play on the earbuds) asked from the screen: when, and what the manager was doing then.
@@ -3724,6 +3781,14 @@ void consoleLine(const char* line) {
 
 bool radioClaimed() { return s_claim.load(); }
 bool wifiRanSinceStart() { return s_wifiRan.load(); }
+
+// 7a-11 (main task): see streamRamOrAsk(). An answer lands only while the ask still stands (it may have timed out).
+void memoryHeld(const bool canGiveBack) { s_memHeld.store(canGiveBack); }
+bool memoryAsked() { return s_memAsk.load() == kMemAsked; }
+void memoryGivenBack(const bool freed) {
+  uint8_t asked = kMemAsked;
+  s_memAsk.compare_exchange_strong(asked, freed ? kMemGiven : kMemNotGiven);
+}
 void pageTurnerDown(const bool down) { s_pageTurnerDown = down; }
 bool busy() { return s_busy || s_discovering; }
 
@@ -3741,7 +3806,7 @@ void off() {
 
 // 6f: whether an audio player's screen is open (apps/AudioApps.cpp, from the UI task). Never blocks. The checks that
 // need no radio are made here, so a player that could not connect anything does not create the manager task (its
-// stack is 8 KB of internal RAM for good); the manager decides the rest (open_connect_pure.h).
+// stack is 6 KB of internal RAM for good); the manager decides the rest (open_connect_pure.h).
 void playerScreen(const bool open) {
   s_playerOpen = open;
   if (!open || wiredChosenNow() || s_wifiBlock.load()) return;
@@ -3782,10 +3847,47 @@ bool setTxPower(const int dbm) {
 }
 }  // namespace leaudio
 
+#if CF_DEV_TOOLS
+// 6t test (network/WifiEarbudTest.cpp, CMD:WIFITEST): Wi-Fi beside a running earbud link. While set, the wraps below
+// leave the link up, skip the memory floor, and give Wi-Fi Espressif's smallest buffer set for a chip with PSRAM, its
+// own allocations PSRAM first (what CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP does, here at run time). Buffers Wi-Fi hands
+// to its DMA come from its _malloc_internal and stay internal.
+namespace {
+std::atomic<bool> s_wifiBeside{false};
+std::atomic<int> s_wifiTestCore{-1};  // 6t-5: -1 = as the framework sets it
+wifi_osi_funcs_t* s_psramFirstOsi = nullptr;  // internal RAM: Wi-Fi calls through it from IRAM code; kept once made
+// 7a-18 TEST (radio/FastWifiTest.cpp, CMD:RADIO FAST): shown the set-up below once the 6t values are in, and may
+// change it for a Wi-Fi the radio joins with the earbud link not in use. It changes nothing until the console sets
+// something there.
+void (*s_wifiInitTest)(void* cfg, const void* given) = nullptr;
+
+void* IRAM_ATTR psramFirstMalloc(size_t size) {
+  return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT | MALLOC_CAP_INTERNAL);
+}
+void* IRAM_ATTR psramFirstRealloc(void* ptr, size_t size) {
+  return heap_caps_realloc_prefer(ptr, size, 2, MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM,
+                                  MALLOC_CAP_DEFAULT | MALLOC_CAP_INTERNAL);
+}
+void* IRAM_ATTR psramFirstCalloc(size_t n, size_t size) {
+  return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM,
+                                 MALLOC_CAP_DEFAULT | MALLOC_CAP_INTERNAL);
+}
+void* IRAM_ATTR psramFirstZalloc(size_t size) { return psramFirstCalloc(1, size); }
+}  // namespace
+namespace leaudio {
+void setWifiBesideLink(const bool on) { s_wifiBeside.store(on); }
+void setWifiTestCore(const int core) { s_wifiTestCore.store(core); }
+void setWifiInitTest(void (*hook)(void* cfg, const void* given)) { s_wifiInitTest = hook; }
+}  // namespace leaudio
+#endif
+
 // The earbud link is shut down before Wi-Fi starts, whoever starts it (-Wl,--wrap=esp_wifi_start).
 extern "C" esp_err_t __real_esp_wifi_start(void);
 extern "C" esp_err_t __wrap_esp_wifi_start(void) {
-  leaudio::beforeWifi();
+#if CF_DEV_TOOLS
+  if (!s_wifiBeside.load())
+#endif
+    leaudio::beforeWifi();
   const esp_err_t rc = __real_esp_wifi_start();
   if (rc != ESP_OK) leaudio::afterWifi("it did not start");
   return rc;
@@ -3825,7 +3927,59 @@ bool prepareForWifi() {
   return enough;
 }
 }  // namespace leaudio
+#if CF_DEV_TOOLS
+namespace {
+// 6t: the set-up beside the link. The log lines give the internal RAM Wi-Fi's set-up took.
+esp_err_t wifiInitBesideLink(const wifi_init_config_t* given) {
+  wifi_init_config_t cfg = *given;
+  // Wi-Fi guide, "Wi-Fi buffer usage", the minimum rank with PSRAM: static RX 4, static TX 4, RX block-ack (AMPDU RX)
+  // off (under 6 static RX buffers it must be off).
+  const int rxWas = cfg.static_rx_buf_num;
+  const int txWas = cfg.static_tx_buf_num;
+  cfg.static_rx_buf_num = 2;  // 6t-3: the least the driver takes; a radio stream is about 16 KB/s
+  cfg.static_tx_buf_num = 4;
+  cfg.ampdu_rx_enable = 0;
+  // 6t-5: only when CMD:WIFITEST CORE asked. Core 0 holds the controller and the right lane's encoder.
+  const int coreWas = cfg.wifi_task_core_id;
+  if (s_wifiTestCore.load() >= 0) cfg.wifi_task_core_id = s_wifiTestCore.load();
+  if (!s_psramFirstOsi) {
+    s_psramFirstOsi = static_cast<wifi_osi_funcs_t*>(
+        heap_caps_malloc(sizeof(wifi_osi_funcs_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (s_psramFirstOsi) {
+      *s_psramFirstOsi = *given->osi_funcs;
+      s_psramFirstOsi->_wifi_malloc = psramFirstMalloc;
+      s_psramFirstOsi->_wifi_realloc = psramFirstRealloc;
+      s_psramFirstOsi->_wifi_calloc = psramFirstCalloc;
+      s_psramFirstOsi->_wifi_zalloc = psramFirstZalloc;
+    }
+  }
+  if (s_psramFirstOsi) cfg.osi_funcs = s_psramFirstOsi;
+  if (s_wifiInitTest) s_wifiInitTest(&cfg, given);  // 7a-18 TEST: as set above unless the console asked otherwise
+  const uint32_t freeBefore = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  const uint32_t largestBefore = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  audio::log::trace("lea: Wi-Fi set-up BESIDE the earbud link (6t test): static RX %d -> %d, TX %d -> %d, AMPDU RX %s, "
+                    "Wi-Fi task core %d -> %d, Wi-Fi memory %s | internal RAM free %u, largest %u",
+                    rxWas, cfg.static_rx_buf_num, txWas, cfg.static_tx_buf_num, cfg.ampdu_rx_enable ? "on" : "off",
+                    coreWas, cfg.wifi_task_core_id,
+                    cfg.osi_funcs != given->osi_funcs ? "PSRAM first"
+                    : s_psramFirstOsi                 ? "as usual"
+                                                      : "as usual (no room for the table)",
+                    (unsigned)freeBefore, (unsigned)largestBefore);
+  s_wifiRefused.store(false);
+  const esp_err_t rc = __real_esp_wifi_init(&cfg);
+  const uint32_t freeAfter = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  audio::log::trace("lea: Wi-Fi set-up beside the link: %s | internal RAM free %u (took %ld), largest %u",
+                    rc == ESP_OK ? "done" : esp_err_to_name(rc), (unsigned)freeAfter,
+                    static_cast<long>(freeBefore) - static_cast<long>(freeAfter),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  return rc;
+}
+}  // namespace
+#endif
 extern "C" esp_err_t __wrap_esp_wifi_init(const void* config) {
+#if CF_DEV_TOOLS
+  if (s_wifiBeside.load()) return wifiInitBesideLink(static_cast<const wifi_init_config_t*>(config));
+#endif
   leaudio::beforeWifi();
   const uint32_t freeNow = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   const uint32_t largest = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));

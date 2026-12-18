@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "AudioUi.h"
+#include "WheelUi.h"
 #include "audio/AudioLog.h"
 #include "audio/AudioOutput.h"
 #include "audio/AudioPlayer.h"
@@ -135,6 +136,28 @@ void fit(AppCanvas& d, const Face f, const char* s, const int maxW, char* out, c
   }
   if (n + 4 > cap) n = cap - 4;
   memcpy(out + n, kDots, 4);
+}
+
+std::vector<std::string> wrapCut(AppCanvas& d, const Face f, const char* s, const int w, const int maxLines) {
+  if (maxLines <= 0 || !s || !s[0]) return {};
+  d.setFace(f.id, f.style);
+  std::vector<std::string> lines = d.wrapText(s, w, maxLines + 1);
+  if (static_cast<int>(lines.size()) <= maxLines) return lines;
+  lines.resize(static_cast<size_t>(maxLines));
+  std::string& last = lines.back();
+  static const char kDots[] = "\xE2\x80\xA6";
+  // The renderer may have ended the line with its own mark: one only.
+  while (!last.empty() && (last.back() == '.' || last.back() == ' ')) last.pop_back();
+  if (last.size() >= 3 && last.compare(last.size() - 3, 3, kDots) == 0) last.resize(last.size() - 3);
+  for (;;) {
+    const std::string tried = last + kDots;
+    if (last.empty() || d.getTextWidth(tried.c_str()) <= w) break;
+    last.pop_back();
+    while (!last.empty() && (static_cast<unsigned char>(last.back()) & 0xC0) == 0x80) last.pop_back();
+    if (!last.empty() && static_cast<unsigned char>(last.back()) >= 0xC0) last.pop_back();  // a lead byte left alone
+  }
+  last += kDots;
+  return lines;
 }
 
 int text(AppCanvas& d, const Face f, const int x, const int y, const char* s, const int maxW, const bool black) {
@@ -288,6 +311,86 @@ void dither(AppCanvas& d, const int x, const int y, const int w, const int h, co
       d.drawPixel(x + xx, y + yy, black);
     }
   }
+}
+
+void magnifier(AppCanvas& d, const int x, const int y, const int size) {
+  const int r = size * 8 / 24;
+  const int cx = x + size * 10 / 24;
+  const int cy = y + size * 10 / 24;
+  ring(d, cx, cy, r, 2);
+  thickLine(d, cx + r * 7 / 10, cy + r * 7 / 10, x + size * 22 / 24, y + size * 22 / 24, 3);
+}
+
+void findChart(AppCanvas& d, const int x, const int y, const int size) {
+  const int base = y + size * 21 / 24;
+  const int w = std::max(3, size / 8);
+  const int heights[3] = {size * 8 / 24, size * 17 / 24, size * 12 / 24};
+  for (int i = 0; i < 3; i++) {
+    const int bx = x + size * (4 + 7 * i) / 24;
+    d.fillRect(bx, base - heights[i], w, heights[i], true);
+  }
+}
+
+void findGrid(AppCanvas& d, const int x, const int y, const int size) {
+  const int s = size * 9 / 24;
+  const int a = x + size * 2 / 24;
+  const int b = x + size * 13 / 24;
+  const int c = y + size * 2 / 24;
+  const int e = y + size * 13 / 24;
+  thickRect(d, a, c, s, s, 2, true);
+  thickRect(d, b, c, s, s, 2, true);
+  thickRect(d, a, e, s, s, 2, true);
+  thickRect(d, b, e, s, s, 2, true);
+}
+
+void findGlobe(AppCanvas& d, const int x, const int y, const int size) {
+  const int cx = x + size / 2;
+  const int cy = y + size / 2;
+  const int r = size * 11 / 24;
+  ring(d, cx, cy, r, 2);
+  thickLine(d, cx - r, cy, cx + r, cy, 2);
+  // The meridian: an ellipse half as wide as the globe.
+  const int rx = r / 2;
+  for (int dy = -r; dy <= r; dy++) {
+    for (int dx = -rx - 1; dx <= rx + 1; dx++) {
+      const float u = static_cast<float>(dx) / rx;
+      const float v = static_cast<float>(dy) / r;
+      const float k = u * u + v * v;
+      const float inner =
+          (rx - 2 > 0) ? (static_cast<float>(dx) / (rx - 2)) * (static_cast<float>(dx) / (rx - 2)) + v * v : 2.0f;
+      if (k <= 1.0f && inner >= 1.0f) d.drawPixel(cx + dx, cy + dy, true);
+    }
+  }
+}
+
+void findCheck(AppCanvas& d, const int x, const int y, const int size, const bool black) {
+  thickLine(d, x + size * 3 / 24, y + size * 12 / 24, x + size * 9 / 24, y + size * 18 / 24, 3, black);
+  thickLine(d, x + size * 9 / 24, y + size * 18 / 24, x + size * 21 / 24, y + size * 6 / 24, 3, black);
+}
+
+void findSpark(AppCanvas& d, const int x, const int y, const int size) {
+  // A small burst: eight rays round an empty middle.
+  const auto px = [&](const float u) { return x + static_cast<int>(u * size / 24.0f + 0.5f); };
+  const auto py = [&](const float v) { return y + static_cast<int>(v * size / 24.0f + 0.5f); };
+  thickLine(d, px(12), py(3), px(12), py(8), 2);
+  thickLine(d, px(12), py(16), px(12), py(21), 2);
+  thickLine(d, px(3), py(12), px(8), py(12), 2);
+  thickLine(d, px(16), py(12), px(21), py(12), 2);
+  thickLine(d, px(5.6f), py(5.6f), px(8.8f), py(8.8f), 2);
+  thickLine(d, px(15.2f), py(15.2f), px(18.4f), py(18.4f), 2);
+  thickLine(d, px(18.4f), py(5.6f), px(15.2f), py(8.8f), 2);
+  thickLine(d, px(8.8f), py(15.2f), px(5.6f), py(18.4f), 2);
+}
+
+void findRow(AppCanvas& d, const int width, const int y, const int h, const Face f, const char* label) {
+  constexpr int kCoverCol = 64;
+  constexpr int kGlyph = 26;
+  magnifier(d, mirrorX(d, kPageMargin + (kCoverCol - kGlyph) / 2, kGlyph), y + (h - kGlyph) / 2, kGlyph);
+  textFrom(d, f, kPageMargin + kCoverCol + 14, y + (h - lineHeight(d, f)) / 2, label,
+           width - 2 * kPageMargin - kCoverCol - 14 - 30);
+  icon(d, cf::rtl() ? Icon::ChevronLeft : Icon::ChevronRight, mirrorX(d, width - kPageMargin - 20, 20), y + h / 2 - 10,
+       20);
+  d.fillRect(kPageMargin, y + h - 2, width - 2 * kPageMargin, 2, true);
 }
 
 void circle(AppCanvas& d, const int x, const int y, const int diam, const bool inverted, const bool focus,
@@ -593,13 +696,16 @@ bool CoverMaker::tick() {
     }
     deferred_ = false;
   }
+  if (!audio::cover::pacedNow()) return false;  // 7a-20: one at a time beside the sound, spaced, none after a strain
   Item item = queue_.back();
   queue_.pop_back();
   if (tried_.size() >= 512) tried_.clear();
   tried_.push_back(item.key);
   char path[128];
   if (!audio::cover::thumbnail(item.ref, item.size, path, sizeof(path), false)) {
+    const uint32_t t0 = millis();
     made_ |= audio::cover::thumbnail(item.ref, item.size, path, sizeof(path), true);
+    audio::cover::stepDone("a thumbnail made (the picture decoded, its 1-bit copy written)", millis() - t0);
     // Put off for the audio ring: once more, when the ring allows (then it waits for the screen to ask again).
     if (audio::cover::wasPutOff() && !item.retried) {
       item.retried = true;

@@ -21,6 +21,11 @@
 #include "PodcastDownloads.h"
 #include "PodcastSync.h"
 #include "PodcastsApp.h"
+#include "StatusLine.h"
+#include "radio/CardDownload.h"
+#include "radio/DownloadRules.h"
+#include "radio/FastDownload.h"
+#include "radio/RadioDevice.h"
 #include "activities/ActivityResult.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "apps/AudioApps.h"
@@ -146,29 +151,6 @@ void paragraphLine(AppCanvas& d, const Face f, const int x, const int w, const i
   }
 }
 
-// Text wrapped to at most maxLines lines; what does not fit ends the last line with "…".
-std::vector<std::string> wrapCut(AppCanvas& d, const Face f, const char* s, const int w, const int maxLines) {
-  if (maxLines <= 0 || !s || !s[0]) return {};
-  d.setFace(f.id, f.style);
-  std::vector<std::string> lines = d.wrapText(s, w, maxLines + 1);
-  if (static_cast<int>(lines.size()) <= maxLines) return lines;
-  lines.resize(static_cast<size_t>(maxLines));
-  std::string& last = lines.back();
-  static const char kDots[] = "\xE2\x80\xA6";
-  // The renderer may have ended the line with its own mark: one only.
-  while (!last.empty() && (last.back() == '.' || last.back() == ' ')) last.pop_back();
-  if (last.size() >= 3 && last.compare(last.size() - 3, 3, kDots) == 0) last.resize(last.size() - 3);
-  for (;;) {
-    const std::string tried = last + kDots;
-    if (last.empty() || d.getTextWidth(tried.c_str()) <= w) break;
-    last.pop_back();
-    while (!last.empty() && (static_cast<unsigned char>(last.back()) & 0xC0) == 0x80) last.pop_back();
-    if (!last.empty() && static_cast<unsigned char>(last.back()) >= 0xC0) last.pop_back();  // a lead byte left alone
-  }
-  last += kDots;
-  return lines;
-}
-
 }  // namespace
 
 void PodcastsApp::init(const int width, const int height) {
@@ -198,11 +180,29 @@ void PodcastsApp::init(const int width, const int height) {
     returnPage_ = arg >> kArgPageShift;
   }
   if (apps::audio_apps::podcastsShowRequested()) returnPending_ = true;  // from Home's Podcasts tile
+  // 7a-18: what the download task changes in the index and the group, taken in as it happens (work::watch()).
+  if (radio::card::available()) work::watch(&PodcastsApp::workChanged, this);
   full_ = true;
 }
 
+void* PodcastsApp::operator new(const std::size_t bytes) {
+  void* p = psram::alloc(bytes);
+  if (!p) std::abort();  // what the toolchain's operator new does in this build (no exceptions)
+  return p;
+}
+void* PodcastsApp::operator new(const std::size_t bytes, const std::nothrow_t&) noexcept { return psram::alloc(bytes); }
+void PodcastsApp::operator delete(void* p) noexcept { std::free(p); }
+void PodcastsApp::operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+
+PodcastsApp::~PodcastsApp() {
+  if (radio::card::available()) work::watch(nullptr, nullptr);
+}
+
 void PodcastsApp::exit() {
+  if (radio::card::available()) work::watch(nullptr, nullptr);
   PodcastSyncActivity::setHost({});
+  FindPane::destroy(find_);
+  find_ = nullptr;
   Player::get().saveNow();
   delete pendingScreen_;
   pendingScreen_ = nullptr;
@@ -308,7 +308,9 @@ void PodcastsApp::buildRows() {
 }
 
 int PodcastsApp::rowsTop() const {
-  return screen_ == Screen::ShowEpisodes ? kPageHeaderBottom + 16 : kPageHeaderBottom + 16 + kSegH + 8;
+  if (screen_ == Screen::ShowEpisodes) return kPageHeaderBottom + 16;
+  // 7a-14: the Shows tab's Find row is over the rows on every page.
+  return kPageHeaderBottom + 16 + kSegH + 8 + (findRowShown() ? FindPane::kFindRowH : 0);
 }
 
 int PodcastsApp::pageRows() const { return std::max(1, (height_ - kNoteH - rowsTop()) / kRowH); }
@@ -321,9 +323,24 @@ int PodcastsApp::blockAbove(const int index, const int first) const {
   return labelled() && (index == first || index == groupCount_) ? kLabelH : 0;
 }
 
-// Under the group's last row: its Download now button, while it is shown.
+// Under the group's last row: its Download now button, while it is shown; 7a-18: while its downloads run with
+// Bluetooth on and nothing playing, "Download faster · disconnects Bluetooth" in its place.
 int PodcastsApp::blockBelow(const int index) const {
-  return labelled() && index == groupCount_ - 1 && groupButtonShown() ? kGroupButtonBlock : 0;
+  if (!labelled() || index != groupCount_ - 1) return 0;
+  if (groupButtonShown()) return kGroupButtonBlock;
+  return fasterShown() ? 8 + fasterH() + 8 : 0;
+}
+
+bool PodcastsApp::fasterShown() const {
+  if (!radio::card::available() || fasterAsked_ || !sessionUp_) return false;
+  const dl::List& group = downloads::list();
+  const bool active = group.any(dl::State::Running) || group.any(dl::State::Queued);
+  return radio::dl::fasterRowShown(radio::fast::bluetoothOn(), np_.state == PlayState::Playing, active);
+}
+
+// 7a-20: an outlined button as Download now: "Download faster" in bold, "Disconnects Bluetooth" smaller under it.
+int PodcastsApp::fasterH() const {
+  return std::max(kGroupButtonH, lineHeight(d_, sansBodyBold()) + 2 + lineHeight(d_, sansTiny()) + 14);
 }
 
 // How many rows the page that starts at `start` holds (with no row open).
@@ -431,13 +448,32 @@ void PodcastsApp::metaLine(const int libRow, char* out, const size_t cap, const 
   const int part = partPercent(libRow);
   if (inGroup) {
     switch (dl) {
-      case RowDl::Running:
+      case RowDl::Running: {
         if (sessionUp_ && session_.percent >= 0) {
           snprintf(out, cap, tr(STR_PODCAST_DOWNLOADING_PERCENT_FORMAT), session_.percent);
         } else {
           snprintf(out, cap, "%s", tr(STR_PODCAST_DOWNLOADING));
         }
+        // 7a-18: its time left once the speed is known, where the line has room for it ("Downloading · 40% · About
+        // 3 min left", else "40% · About 3 min left").
+        uint32_t seconds = 0;
+        char left[64] = "";
+        if (radio::card::available() && work::timeLeft(seconds)) {
+          radio::dl::leftText(radio::dl::leftOf(seconds), tr(STR_DL_LEFT_MIN_FORMAT), tr(STR_DL_LEFT_HOURS_FORMAT),
+                              tr(STR_DL_LEFT_HOURS_MIN_FORMAT), left, sizeof(left));
+        }
+        if (left[0]) {
+          char both[160];
+          snprintf(both, sizeof(both), "%s \xC2\xB7 %s", out, left);
+          if (maxW <= 0 || textWidth(d_, sansSmall(), both) <= maxW) {
+            snprintf(out, cap, "%s", both);
+          } else if (session_.percent >= 0) {
+            snprintf(both, sizeof(both), "%d%% \xC2\xB7 %s", session_.percent, left);
+            if (textWidth(d_, sansSmall(), both) <= maxW) snprintf(out, cap, "%s", both);
+          }
+        }
         return;
+      }
       case RowDl::Waiting:
         snprintf(out, cap, "%s", tr(STR_PODCAST_WAITING_FOR_AUDIO));
         return;
@@ -726,7 +762,8 @@ void PodcastsApp::drawShowRow(const int y, const int show) {
        y + kRowH / 2 - 10, 20);
 }
 
-// A saved address with no show: the address, "Not loaded yet", and a Remove button at the right.
+// A saved address with no show: the podcast tile, the show's name saved with it (Find, 7a-14) or else the address,
+// "Not loaded yet", and a Remove button at the right.
 void PodcastsApp::drawFeedRow(const int y, const int feed) {
   const Library& lib = Library::get();
   if (feed < 0 || feed >= lib.feedCount()) return;
@@ -736,12 +773,16 @@ void PodcastsApp::drawFeedRow(const int y, const int feed) {
   const int shownBx = mirrorX(d_, bx, bw);
   thickRect(d_, shownBx, y + (kRowH - 44) / 2, bw, 44, 2, true);
   textCenter(d_, sansBodyBold(), shownBx + bw / 2, y + (kRowH - lineHeight(d_, sansBodyBold())) / 2, remove);
+  cover(d_, audio::CoverRef{}, mirrorX(d_, kPageMargin, kRowCover), y + (kRowH - kRowCover) / 2, kRowCover, false,
+        audio::blankart::Kind::Podcast);
   const char* url = lib.feedUrl(feed);
   const char* shown = strstr(url, "://");
   shown = shown ? shown + 3 : url;
-  const int tw = bx - 12 - kPageMargin;
-  textFrom(d_, sansLarge(), kPageMargin, y + 18, shown, tw);
-  textFrom(d_, sansSmall(), kPageMargin, y + 52, tr(STR_PODCAST_NOT_LOADED), tw);
+  if (lib.feedName(feed)[0]) shown = lib.feedName(feed);
+  const int tx = kPageMargin + kRowCover + 14;
+  const int tw = bx - 12 - tx;
+  textFrom(d_, sansLarge(), tx, y + 18, shown, tw);
+  textFrom(d_, sansSmall(), tx, y + 52, tr(STR_PODCAST_NOT_LOADED), tw);
 }
 
 void PodcastsApp::drawAddFeedRow(const int y) {
@@ -757,7 +798,62 @@ void PodcastsApp::drawAddFeedRow(const int y) {
 
 // What the last action did ("Download failed. Please try again."); nothing otherwise. At the foot of the page,
 // never above minTop (under the page count and the rows): only the lines that fit there, the last cut with "…".
+status::Line PodcastsApp::statusLine() const {
+#ifdef SIMULATOR
+  // CF_PREVIEW_PODCAST_STATUS=checking:3:11 | downloading:1:2 | earbuds: the line as it is during the work (a shot
+  // of every form at every size, without timing one).
+  if (const char* v = getenv("CF_PREVIEW_PODCAST_STATUS")) {
+    status::Line l;
+    l.kind = strncmp(v, "checking", 8) == 0      ? status::Kind::Checking
+             : strncmp(v, "downloading", 11) == 0 ? status::Kind::Downloading
+             : strncmp(v, "updating", 8) == 0     ? status::Kind::Updating
+                                                  : status::Kind::None;
+    const char* c = strchr(v, ':');
+    if (c) l.n = atoi(c + 1);
+    if (c && (c = strchr(c + 1, ':'))) l.of = atoi(c + 1);
+    return l;
+  }
+#endif
+  if (!sessionUp_ || !radio::card::available()) return status::Line{};
+  return status::of(session_.job, session_.step, session_.steps, net::kJobFeeds, net::kJobDownloads,
+                    radio::device::earbudsWait());
+}
+
+void PodcastsApp::statusText(char* out, const size_t cap) const {
+  out[0] = '\0';
+  const status::Line l = statusLine();
+  if (l.kind == status::Kind::Checking) snprintf(out, cap, tr(STR_PODCAST_CHECKING_FORMAT), l.n, l.of);
+  if (l.kind == status::Kind::Downloading) snprintf(out, cap, tr(STR_PODCAST_DOWNLOADING_EPISODES_FORMAT), l.n, l.of);
+  if (l.kind == status::Kind::Updating) snprintf(out, cap, "%s", tr(STR_PODCAST_UPDATING));
+}
+
 void PodcastsApp::drawNote(const int minTop) {
+  // rc3: while the download task works, its status line instead (one line, never wrapped or cut): the words in the
+  // note's face, else a size smaller, else the count alone. Nothing while it joins the network.
+  const status::Line l = statusLine();
+  char text[64];
+  statusText(text, sizeof(text));
+  snprintf(statusShown_, sizeof(statusShown_), "%s", text);  // as drawn now ("" too: tick() compares with it)
+  if (l.kind != status::Kind::None || (sessionUp_ && radio::card::available())) {
+    if (!text[0]) return;
+    char count[24];
+    snprintf(count, sizeof(count), "%d / %d", l.n, l.of);
+    if (l.kind == status::Kind::Updating) snprintf(count, sizeof(count), "%s", text);
+    const Face faces[3] = {sansBodyBold(), sansSmall(), sansBodyBold()};
+    const char* forms[3] = {text, text, count};
+    int widths[3];
+    for (int i = 0; i < 3; i++) widths[i] = textWidth(d_, faces[i], forms[i]);
+    const int pick = status::choose(widths, 3, width_ - 2 * kPageMargin);
+#ifdef SIMULATOR
+    if (getenv("CF_PREVIEW_PODCAST_STATUS")) {
+      fprintf(stderr, "status line \"%s\": %d px of %d (form %d)\n", text, widths[pick], width_ - 2 * kPageMargin, pick);
+    }
+#endif
+    const int lh = lineHeight(d_, faces[pick]);
+    if (height_ - 4 - minTop < lh) return;
+    textFrom(d_, faces[pick], kPageMargin, std::max(minTop, height_ - 22 - lh), forms[pick]);
+    return;
+  }
   if (!note_[0]) return;
   const Face fc = sansBodyBold();
   const int lh = lineHeight(d_, fc);
@@ -773,7 +869,7 @@ void PodcastsApp::drawNote(const int minTop) {
 
 void PodcastsApp::updateLabel(char* out, const size_t cap, bool& filled) const {
   const int group = downloads::list().count();
-  // "Updating" while a session fetches the feeds or the widgets.
+  // "Updating", filled and not taking taps, while a session fetches the feeds or the widgets.
   bool updating = sessionUp_ && (session_.job == net::kJobFeeds || session_.job == net::kJobWidgets);
 #ifdef SIMULATOR
   // CF_PREVIEW_UPDATING=1: the button as it is while an update runs (a shot cannot be taken during one).
@@ -784,6 +880,8 @@ void PodcastsApp::updateLabel(char* out, const size_t cap, bool& filled) const {
   if (group > 0) {
     snprintf(out, cap, tr(STR_PODCAST_DOWNLOADING_COUNT_FORMAT), group);
   } else {
+    // rc3c (the owner): "Updating" while it runs, filled and not taking taps, as Weather's, Transit's and the
+    // Horoscope's Update buttons.
     snprintf(out, cap, "%s", updating ? tr(STR_CF_TILE_UPDATING) : tr(STR_UPDATE));
   }
 }
@@ -799,8 +897,8 @@ void PodcastsApp::drawList() {
   freshRows();
   const Library& lib = Library::get();
   const bool showPage = screen_ == Screen::ShowEpisodes && show_ >= 0 && show_ < lib.showCount();
-  // The button beside the title: Update; Updating while a session fetches; "Downloading n" while the Downloading
-  // group has rows (it opens On device). Filled, with white words, as the Weather, Horoscope, Transit and Calendar
+  // The button beside the title: Update; Updating (filled) while a session fetches; "Downloading n" while the
+  // Downloading group has rows (it opens On device). Filled, with white words, as the Weather, Horoscope, Transit and Calendar
   // pages' while busy. The title is cut to the room the button leaves.
   char upd[48];
   bool filled = false;
@@ -842,6 +940,7 @@ void PodcastsApp::drawList() {
       textCenter(d_, rowTitle(), shownCx + cw / 2, sy + (kSegH - lineHeight(d_, rowTitle())) / 2, labels[i], cw - 8,
                  !sel);
     }
+    if (findRowShown()) FindPane::drawFindRow(d_, width_, rowsTop() - FindPane::kFindRowH);
   }
   const int y0 = rowsTop();
   const int rows = pageRows();
@@ -888,7 +987,7 @@ void PodcastsApp::drawList() {
     } else {
       drawEpisodeRow(y, item, groupRow(box.index));
     }
-    if (box.below > 0) {
+    if (box.below > 0 && groupButtonShown()) {
       // The group's one button: the audio stops, then they download.
       const int by = y + box.h + 8;
       const int bw = width_ - 2 * kPageMargin;
@@ -897,6 +996,18 @@ void PodcastsApp::drawList() {
           np_.state == PlayState::Playing ? tr(STR_PODCAST_DOWNLOAD_NOW_STOPS_AUDIO) : tr(STR_PODCAST_DOWNLOAD_NOW);
       textCenter(d_, sansBodyBold(), kPageMargin + bw / 2, by + (kGroupButtonH - lineHeight(d_, sansBodyBold())) / 2,
                  now, bw - 16);
+    } else if (box.below > 0) {
+      // 7a-18: a tap turns Bluetooth off for speed. 7a-20: an outlined button as Download now, "Disconnects
+      // Bluetooth" smaller under its label.
+      const int by = y + box.h + 8;
+      const int bw = width_ - 2 * kPageMargin;
+      const int fh = fasterH();
+      thickRect(d_, kPageMargin, by, bw, fh, 2, true);
+      const Face f = sansBodyBold();
+      const Face n = sansTiny();
+      const int ty = by + (fh - (lineHeight(d_, f) + 2 + lineHeight(d_, n))) / 2;
+      textCenter(d_, f, kPageMargin + bw / 2, ty, tr(STR_DL_FASTER), bw - 16);
+      textCenter(d_, n, kPageMargin + bw / 2, ty + lineHeight(d_, f) + 2, tr(STR_DL_FASTER_NOTE), bw - 16);
     }
     // A 1 px rule between two closed rows; the open row has its frame, a label or the button parts them otherwise.
     if (b + 1 < shown && !box.open && !boxes[b + 1].open && box.below == 0 && boxes[b + 1].above == 0) {
@@ -929,9 +1040,26 @@ uint8_t PodcastsApp::packArg() const {
 
 // A Wi-Fi session for everything that waits (network/NetSession.h), driven by PodcastSyncActivity over this app:
 // the list stays on screen and keeps working. It ends with the device's quiet restart back into this list when
-// Wi-Fi was used. Every row of the Downloading group goes with it, oldest first.
-void PodcastsApp::startSession() {
+// Wi-Fi was used (7a-15: not on builds with the radio's network code, net::runOnRadio(): the list is simply there
+// again). Every row of the Downloading group goes with it, oldest first.
+void PodcastsApp::startSession(const uint8_t jobs) {
+  if (radio::card::available()) {
+    // 7a-18: on the download task, in the background: nothing opens over the list, and the screen on show stays.
+    if (jobs & net::kJobDownloads) {
+      downloads::list().startAll();
+      downloads::save();
+      audio::log::line("podcasts: downloads asked for: %d episodes queued%s", downloads::list().count(),
+                       work::running() ? " (the run that is on takes them)" : "");  // 7a-20: every tap logs
+    }
+    work::start(jobs);
+    note_[0] = '\0';
+    fullSet_ = false;
+    takeWork();
+    buildRows();
+    return;
+  }
   if (pendingScreen_ || sessionUp_) return;
+  if (jobs & net::kJobFeeds) net::request(net::kJobFeeds, net::Trigger::User);
   // From the player (waiting rows start when playback pauses): the list is where a session is shown, on the On
   // device tab, where the downloads that start are.
   if (screen_ != Screen::List && screen_ != Screen::ShowEpisodes) openDeviceTab();
@@ -971,7 +1099,8 @@ void PodcastsApp::downloadTap(const int libRow) {
   if (libRow < 0 || libRow >= lib.rowCount()) return;
   const Row& r = lib.row(libRow);
   const char* folder = lib.show(r.show).folder;
-  const auto tap = downloads::list().tap(folder, r.id, !sessionUp_ && Player::get().playing());
+  const bool radioWork = radio::card::available();
+  const auto tap = downloads::list().tap(folder, r.id, (radioWork || !sessionUp_) && Player::get().playing());
   full_ = true;
   note_[0] = '\0';
   switch (tap) {
@@ -994,7 +1123,12 @@ void PodcastsApp::downloadTap(const int libRow) {
       return;
     case dl::List::Tap::Starts:
       downloads::save();
-      if (sessionUp_) {
+      if (radioWork) {
+        // 7a-18: the download task takes it now, or after the one coming in.
+        work::start(net::kJobDownloads);
+        takeWork();
+        buildRows();
+      } else if (sessionUp_) {
         downloads::sessionAdd(folder, r.id);
         buildRows();
       } else {
@@ -1016,7 +1150,11 @@ void PodcastsApp::cancelTap(const int libRow) {
   if (c == dl::List::Cancel::None) return;
   if (c == dl::List::Cancel::StopRunning) {
     downloads::cancelRunning(folder, id);
-    sessionAsk_ |= PodcastSyncActivity::kStopRunning;
+    if (radio::card::available()) {
+      work::stopRunning();  // 7a-18: the download task stops it at its next piece; its part goes then
+    } else {
+      sessionAsk_ |= PodcastSyncActivity::kStopRunning;
+    }
   } else {
     if (sessionUp_) downloads::sessionRemove(folder, id);
     lib.deleteDownload(libRow);
@@ -1030,7 +1168,8 @@ void PodcastsApp::cancelTap(const int libRow) {
 // Play on a downloaded row. While episodes download, audio wins (decision 8): the session stops, what it was
 // downloading waits for the audio, and the episode plays once the session is over (after its restart).
 void PodcastsApp::playTap(const int libRow) {
-  if (!sessionUp_) {
+  // 7a-18: on the download task, a play stops the downloads by itself at their next piece (they wait for the audio).
+  if (!sessionUp_ || radio::card::available()) {
     play(libRow);
     return;
   }
@@ -1074,6 +1213,40 @@ void PodcastsApp::playAfterSession() {
   // The rows say what waits for this audio; "Download stopped" at the foot would say less.
   note_[0] = '\0';
   play(row);
+}
+
+// 7a-18: what the download task is doing, as the list shows it (sessionUp_ and session_ are the session's words for
+// it, as on the builds that keep PodcastSyncActivity).
+void PodcastsApp::takeWork() {
+  if (!radio::card::available()) return;
+  sessionUp_ = work::running();
+  session_ = sessionUp_ ? work::progress() : net::Progress{};
+}
+
+// The download task changed the index or the group (main task, the render lock held, PodcastSync.cpp work::watch()):
+// the rows are made again and the open row found again by its show and id (the index's rows move).
+void PodcastsApp::workChanged(void* self) {
+  auto* app = static_cast<PodcastsApp*>(self);
+  Library& lib = Library::get();
+  char openFolder[64] = {};
+  uint32_t openId = 0;
+  if (app->open_ >= 0 && app->open_ < lib.rowCount()) {
+    const Row& r = lib.row(app->open_);
+    snprintf(openFolder, sizeof(openFolder), "%s", lib.show(r.show).folder);
+    openId = r.id;
+  }
+  const int was = app->open_;
+  app->open_ = -1;
+  for (int s = 0; openId && s < lib.showCount(); s++) {
+    if (strcmp(lib.show(s).folder, openFolder) == 0) app->open_ = lib.findRow(static_cast<uint16_t>(s), openId);
+  }
+  if (app->show_ >= lib.showCount()) {
+    app->show_ = -1;
+    app->screen_ = app->screen_ == Screen::ShowEpisodes ? Screen::List : app->screen_;
+  }
+  app->takeWork();
+  app->buildRows();
+  if (app->open_ >= 0 && app->open_ != was) app->readOpenDescription();
 }
 
 // From PodcastSyncActivity's render (the render task, its lock held; the main task is in the session).
@@ -1325,8 +1498,8 @@ void PodcastsApp::listTap(const int tapX, const int y) {
     if (!downloads::list().empty()) {
       openDeviceTab();
     } else if (!sessionUp_) {
-      net::request(net::kJobFeeds, net::Trigger::User);
-      startSession();
+      if (radio::card::available()) work::updateTapped();  // rc3: the earbud search's 5 s (EarbudTurn.h)
+      startSession(net::kJobFeeds);
     }
     return;
   }
@@ -1347,14 +1520,30 @@ void PodcastsApp::listTap(const int tapX, const int y) {
       return;
     }
   }
+  // 7a-14: the Find row; not while a session runs (the subscriptions stay as they are, as for Add feed).
+  if (findRowShown() && y >= rowsTop() - FindPane::kFindRowH && y < rowsTop()) {
+    // 7a-18: Find's requests take the network in turn with the download task: Find opens while downloads run.
+    if ((!sessionUp_ || radio::card::available()) && !pendingScreen_) openFind();
+    return;
+  }
   RowBox boxes[kMaxBoxes];
   OpenText open;
   const int shown = layoutRows(boxes, kMaxBoxes, open);
   for (int b = 0; b < shown; b++) {
-    // The group's Download now, under its last row.
+    // The group's Download now (7a-18: or Download faster), under its last row.
     const int by = boxes[b].y + boxes[b].h + 8;
-    if (boxes[b].below > 0 && y >= by - 4 && y < by + kGroupButtonH + 4) {
-      groupButtonTap();
+    if (boxes[b].below > 0 && y >= by - 4 && y < by + boxes[b].below - 4) {
+      if (groupButtonShown()) {
+        groupButtonTap();
+      } else if (fasterShown()) {
+        // Bluetooth off the way Settings > Audio's Disconnect does it; the episode goes on from where it is with the
+        // fast settings once it is off (radio/CardDownload.h).
+        audio::log::line("podcasts: Download faster: Bluetooth goes off");
+        radio::fast::bluetoothOff();
+        fasterAsked_ = true;
+        buildRows();
+        full_ = true;
+      }
       return;
     }
   }
@@ -1379,6 +1568,12 @@ void PodcastsApp::screenDone(const ActivityResult& result) {
   const Waiting was = waiting_;
   waiting_ = Waiting::None;
   full_ = true;
+  if (was == Waiting::FindKeyboard) {
+    if (result.isCancelled || !find_) return;
+    const auto* text = std::get_if<KeyboardResult>(&result.data);
+    if (text) find_->searchFor(text->text.c_str());
+    return;
+  }
   if (was == Waiting::Keyboard) {
     if (result.isCancelled) return;
     const auto* text = std::get_if<KeyboardResult>(&result.data);
@@ -1433,6 +1628,77 @@ void PodcastsApp::screenDone(const ActivityResult& result) {
       playAfterSession();
     }
   }
+}
+
+// --- Find (7a-14) -----------------------------------------------------------------------------
+
+bool PodcastsApp::findRowShown() const { return screen_ == Screen::List && tab_ == Tab::Shows && findnet::available(); }
+
+void PodcastsApp::openFind() {
+  if (!find_) find_ = FindPane::make(covers_);
+  if (!find_) {
+    audio::log::line("find: no memory for it");
+    return;
+  }
+  find_->open();
+  screen_ = Screen::Find;
+  note_[0] = '\0';
+  covers_.clear();
+  full_ = true;
+}
+
+// Back on the Shows tab, at its first page: a show subscribed to meanwhile is there, by its name (Library::addFeed()
+// keeps the list of feeds up to date; its episodes come with the next Update).
+void PodcastsApp::closeFind() {
+  screen_ = Screen::List;
+  tab_ = Tab::Shows;
+  top_ = 0;
+  open_ = -1;
+  covers_.clear();
+  buildRows();
+  full_ = true;
+}
+
+void PodcastsApp::findAct(const FindPane::Act act) {
+  switch (act) {
+    case FindPane::Act::Leave:
+      closeFind();
+      break;
+    case FindPane::Act::Keyboard:
+      if (!pendingScreen_ && find_) {
+        pendingScreen_ = new (std::nothrow)
+            KeyboardEntryActivity(renderer, mappedInputManager, tr(STR_SEARCH), find_->query(), 60, InputType::Text);
+        if (pendingScreen_) waiting_ = Waiting::FindKeyboard;
+      }
+      break;
+    case FindPane::Act::Subscribed:
+    case FindPane::Act::None:
+      break;
+  }
+}
+
+// Find's tick: its requests and covers, then the volume card and the covers' thumbnails (only once the page's
+// pictures are all on the card: one redraw for them all).
+bool PodcastsApp::findTick() {
+  findnet::shown();  // 7a-20: Wi-Fi stays on while Find shows
+  FindPane::Act act = FindPane::Act::None;
+  const bool changed = find_->tick(act);
+  if (act != FindPane::Act::None) findAct(act);
+  if (changed || act != FindPane::Act::None) {
+    full_ = true;
+    return true;
+  }
+  if (volumeKeys_.takeRedraw()) {
+    Player::get().snapshot(np_);
+    cardShown_ = true;
+    return true;
+  }
+  if (cardShown_ && volumeKeys_.cardTimeUp()) {
+    cardShown_ = false;
+    return true;
+  }
+  if (!find_->busy() && covers_.tick()) return true;
+  return false;
 }
 
 // --- The player and its lists -------------------------------------------------------------
@@ -1592,6 +1858,8 @@ void PodcastsApp::draw() {
     textCenter(d_, sansLarge(), width_ / 2, 260, tr(STR_LOADING), width_ - 40);
   } else if (screen_ == Screen::List || screen_ == Screen::ShowEpisodes) {
     drawList();
+  } else if (screen_ == Screen::Find && find_) {
+    find_->draw(d_);
   } else if (screen_ == Screen::Player) {
     drawPlayer();
   } else {
@@ -1619,6 +1887,12 @@ void PodcastsApp::applyScrub() {
 }
 
 bool PodcastsApp::tick() {
+  if (screen_ != Screen::Find) {
+    // 7a-21: a quiet restart comes back to this tab and show (not from Find: it waits until Find is left).
+    const Library& lib = Library::get();
+    net::returnPoint(net::Screen::Podcasts, packArg(),
+                     screen_ == Screen::ShowEpisodes && show_ >= 0 && show_ < lib.showCount() ? lib.show(show_).folder : "");
+  }
   if (busy_) {
     if (!busyShown_) return false;
     reload();
@@ -1647,14 +1921,45 @@ bool PodcastsApp::tick() {
       // on this return (what the session left is paused, or waits for that audio).
       playAfterSession();
     } else {
-      // Opened by the user: a play kept for some other return is not this one's; the group goes on (next tick).
+      // Opened by the user: a play kept for some other return is not this one's.
       net::DownloadRef stale{};
       downloads::takePlayForReturn(stale);
-      openResumeDue_ = true;
     }
     audioWasPlaying_ = Player::get().playing();
     return true;
   }
+  // 7a-18: the download task's state; what it changed is drawn (a fast refresh), the running row every few seconds.
+  if (radio::card::available()) {
+    if (fasterAsked_ && !radio::fast::bluetoothOn()) fasterAsked_ = false;  // off now: the row may come again later
+    const bool wasUp = sessionUp_;
+    takeWork();
+    const bool listShown = screen_ == Screen::List || screen_ == Screen::ShowEpisodes;
+    if (workSeen_ != work::version() || wasUp != sessionUp_) {
+      workSeen_ = work::version();
+      if (wasUp && !sessionUp_) snprintf(note_, sizeof(note_), "%s", sync::lastSummary());
+      buildRows();
+      workPending_ = workPending_ || listShown;
+    }
+    // rc3: the status line's words changed (the next show, the next episode, or the work ended: drawn once more).
+    if (listShown) {
+      char now[64];
+      statusText(now, sizeof(now));
+      if (strcmp(now, statusShown_) != 0) {
+        workPending_ = true;
+        snprintf(statusShown_, sizeof(statusShown_), "%s", now);  // once: the repaint below draws it
+      }
+    }
+    if (sessionUp_ && listShown && millis() - progressMs_ >= 3000) workPending_ = true;
+    // rc3: what the work changed is drawn at most once a second (the page's fast refresh).
+    if (listShown && status::repaintDue(workPending_, millis(), workPaintMs_)) {
+      workPending_ = false;
+      workPaintMs_ = millis();
+      progressMs_ = workPaintMs_;
+      return true;
+    }
+  }
+  // Find has the screen: nothing starts by itself meanwhile (downloads that wait for a pause start once it is left).
+  if (screen_ == Screen::Find && find_) return findTick();
   if (waiting_ == Waiting::None && !pendingScreen_ && !sessionUp_) {
     // The restart came before the jobs (memory was short): they run now, from here.
     if (net::bootJobsDue(net::Screen::Podcasts)) {
@@ -1662,27 +1967,14 @@ bool PodcastsApp::tick() {
       return true;
     }
     const bool playingNow = Player::get().playing();
-    // Opened by the user (decision 7): a paused or waiting group goes on when nothing plays; with audio playing,
-    // queued rows wait for it.
-    if (openResumeDue_) {
-      openResumeDue_ = false;
-      if (downloads::list().opened(playingNow)) {
-        audioWasPlaying_ = false;
-        startSession();
-        return true;
-      }
-      if (!downloads::list().empty()) {
-        downloads::save();
-        buildRows();
-        audioWasPlaying_ = playingNow;
-        return true;
-      }
-    }
+    // 7a-20 (the owner's decision, replacing decision 7): opening Podcasts starts nothing; a paused group waits for
+    // Download now.
     // The audio went from playing to paused or stopped: rows that waited for it start (and the paused ones with
-    // them). Seen as that change only: a play still connecting the earbuds is never taken for a pause.
+    // them). Seen as that change only: a play still connecting the earbuds is never taken for a pause. 7a-18: on the
+    // download task the background's own rule does it, wherever the reader is (PodcastSync.cpp work::).
     const bool wasPlaying = audioWasPlaying_;
     audioWasPlaying_ = playingNow;
-    if (wasPlaying && !playingNow && downloads::list().audioPaused()) {
+    if (!radio::card::available() && wasPlaying && !playingNow && downloads::list().audioPaused()) {
       startSession();
       return true;
     }
@@ -1731,6 +2023,15 @@ bool PodcastsApp::tick() {
 bool PodcastsApp::handleInput(const AppButton button) {
   if (button == AppButton::Up || button == AppButton::Down) return true;  // volume keys: volumeKey()
   if (busy_) return button != AppButton::Back;
+  if (screen_ == Screen::Find && find_) {
+    if (button == AppButton::Back) {
+      findAct(find_->back());
+      full_ = true;
+    } else if (button == AppButton::Left || button == AppButton::Right) {
+      if (find_->turn(button == AppButton::Left ? -1 : 1)) full_ = true;
+    }
+    return true;
+  }
   switch (button) {
     case AppButton::Back:
       if (screen_ == Screen::List) return false;
@@ -1806,6 +2107,27 @@ bool PodcastsApp::handleTouch(const AppTouch kind, const int x, const int y) {
   if (busy_) {
     if (kind == AppTouch::Tap && homeLinkHit(x, y)) closeRequested_ = true;
     return false;
+  }
+  if (screen_ == Screen::Find && find_) {
+    switch (kind) {
+      case AppTouch::Down:
+        downX_ = x;
+        downY_ = y;
+        return false;
+      case AppTouch::Up: {
+        const int dy = y - downY_;
+        if (std::abs(dy) < kSwipe || std::abs(dy) < std::abs(x - downX_)) return false;
+        if (!find_->turn(dy < 0 ? 1 : -1)) return false;
+        full_ = true;
+        return true;
+      }
+      case AppTouch::Tap:
+        findAct(find_->tap(x, y));
+        full_ = true;
+        return true;
+      default:
+        return false;
+    }
   }
   if (screen_ == Screen::List || screen_ == Screen::ShowEpisodes) {
     switch (kind) {

@@ -61,6 +61,19 @@ DaysFit fitDays(const int* hiW, const int* loW, int count, int rowW, int space, 
 // with no strong item, from the last); keep[i] says which are drawn. Returns how many are kept.
 int spreadKeep(const int* widths, int n, int strong, int w, int minGap, bool* keep);
 
+// 7b3 (owner): the 10-day page shows ten rows (Today and the nine days after), or seven where ten whole rows do not fit
+// on the screen at the text size, and its title says the number shown. minH[i]: row i's height at the least (its
+// words on one line, or on two where they need them); available: the rows the data has (fewer before the next update
+// of an older saved forecast). Returns the rows to show: 10, 7, or, where not even seven fit, as many whole rows as
+// fit; never more than available and never a cut row.
+int dayRowsShown(const int* minH, int available, int space);
+
+// 7b3: the words of a row ("Cloudy · 43% rain", "Thu · Cloudy") in the width it really has. Whole when it fits,
+// else the part that stays (`fallback`: the rain chance on the 10-day page, the day on the hourly one; the symbol
+// beside it shows the condition) when that fits, else the whole cut short (the caller's ellipsis).
+// Returns 0: `whole`, 1: `fallback`, 2: `whole` cut.
+int wordsChoice(int wholeW, int fallbackW, int room);
+
 }  // namespace cf::home::wxpages
 
 #endif  // CROSSFADE_AUDIO || CF_HOST_TEST
