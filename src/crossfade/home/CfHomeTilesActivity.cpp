@@ -2,6 +2,7 @@
 
 #if CROSSFADE_AUDIO
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 
@@ -48,6 +49,7 @@ bool onHome(const tiles::Layout& l, const tiles::Kind k) {
 void CfHomeTilesActivity::onEnter() {
   Activity::onEnter();
   choosing_ = false;
+  focus_.focus().focusOn(HitName, 0);  // the keys (8a): the first tile's name
   requestUpdate();
 }
 
@@ -89,23 +91,34 @@ void CfHomeTilesActivity::loop() {
     if (choosing_) {
       RenderLock lock(*this);
       choosing_ = false;
+      focusRow();
       requestUpdate();
       return;
     }
     finish();
     return;
   }
-  int tx = 0;
-  int ty = 0;
-  if (!mappedInput.wasScreenTapped(tx, ty)) return;
+  // A tap on a target, or Confirm on the keys' ring (8a).
   ui::Hit hit{};
-  {
-    RenderLock lock(*this);
-    const ui::Hit* h = hits_.find(tx, ty);
-    if (!h) return;
-    hit = *h;
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
   }
-  haptic_feedback::touchAction();
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    hit = key.hit;
+  } else {
+    int tx = 0;
+    int ty = 0;
+    if (!mappedInput.wasScreenTapped(tx, ty)) return;
+    {
+      RenderLock lock(*this);
+      const ui::Hit* h = hits_.find(tx, ty);
+      if (!h) return;
+      hit = *h;
+    }
+    haptic_feedback::touchAction();
+  }
   RenderLock lock(*this);
   tiles::Layout& l = tiles::layout();
   const int i = hit.value;
@@ -114,12 +127,15 @@ void CfHomeTilesActivity::loop() {
       if (i > 0 && i < l.count) {
         std::swap(l.e[i], l.e[i - 1]);
         tiles::save();
+        // The keys' ring goes with the tile (onto its other arrow at the top).
+        focus_.focus().focusOn(i - 1 > 0 ? HitUp : HitDown, i - 1);
       }
       break;
     case HitDown:
       if (i >= 0 && i + 1 < l.count) {
         std::swap(l.e[i], l.e[i + 1]);
         tiles::save();
+        focus_.focus().focusOn(i + 2 < l.count ? HitDown : HitUp, i + 1);
       }
       break;
     case HitSize:
@@ -129,10 +145,12 @@ void CfHomeTilesActivity::loop() {
     case HitAdd:
       target_ = hit.id == HitAdd ? l.count : i;
       choosing_ = true;
+      focus_.focus().reset();
       break;
     case HitPick:
       pick(static_cast<tiles::Kind>(i));
       choosing_ = false;
+      focusRow();
       break;
     case HitRemove:
       if (target_ >= 0 && target_ < l.count && !tiles::isFixed(l.e[target_].kind)) {
@@ -141,6 +159,7 @@ void CfHomeTilesActivity::loop() {
         tiles::save();
       }
       choosing_ = false;
+      focusRow();
       break;
     default:
       break;
@@ -148,13 +167,24 @@ void CfHomeTilesActivity::loop() {
   requestUpdate();
 }
 
+// Back from the chooser: the keys' ring on the row it was opened from (the name, or "Add a tile").
+void CfHomeTilesActivity::focusRow() {
+  const tiles::Layout& l = tiles::layout();
+  if (target_ >= 0 && target_ < l.count) {
+    focus_.focus().focusOn(HitName, target_);
+  } else {
+    focus_.focus().focusOn(HitAdd, 0);
+  }
+}
+
 void CfHomeTilesActivity::drawList() {
   const tiles::Layout& l = tiles::layout();
   int y = ui::pageHeader(renderer, ui::kBackTop, tr(STR_CAT_DISPLAY), tr(STR_CF_HOME_TILES));
   const Face nf = face::note();
   const int w = ui::contentW();
-  y += paragraph(renderer, nf, ui::kSide, baseline(nf, y + 2), w, lineBox(nf) + 2, tr(STR_CF_HOME_TILES_NOTE), 3) *
-       (lineBox(nf) + 2) + 8;
+  // What choosing a name does: a tap on a touch reader, the keys' Select on one without a touchscreen (8a).
+  const char* note = BoardConfig::hasTouch() ? tr(STR_CF_HOME_TILES_NOTE) : tr(STR_CF_HOME_TILES_NOTE_KEYS);
+  y += paragraph(renderer, nf, ui::kSide, baseline(nf, y + 2), w, lineBox(nf) + 2, note, 3) * (lineBox(nf) + 2) + 8;
   const Face lf = face::rowLabel();
   const Face sf = face::tiny();
   const Face bf = face::bodyStrong();
@@ -165,6 +195,12 @@ void CfHomeTilesActivity::drawList() {
     arrow(renderer, ui::mx(ui::kSide + kArrowW + 6, kArrowW), ay, false, i + 1 < l.count);
     if (i > 0) hits_.add(ui::mx(ui::kSide, kArrowW + 3), y, kArrowW + 3, kRowH, HitUp, i);
     if (i + 1 < l.count) hits_.add(ui::mx(ui::kSide + kArrowW + 3, kArrowW + 3), y, kArrowW + 3, kRowH, HitDown, i);
+    // The keys' rings: round each arrow's box (5 px out, in the 6 px between them).
+    constexpr int kArrowOut = 5;
+    ringBoxes_.add(ui::mx(ui::kSide - kArrowOut, kArrowW + 2 * kArrowOut), ay - kArrowOut, kArrowW + 2 * kArrowOut,
+                   kArrowW + 2 * kArrowOut, HitUp, i);
+    ringBoxes_.add(ui::mx(ui::kSide + kArrowW + 6 - kArrowOut, kArrowW + 2 * kArrowOut), ay - kArrowOut,
+                   kArrowW + 2 * kArrowOut, kArrowW + 2 * kArrowOut, HitDown, i);
     const int nx = ui::kSide + 2 * kArrowW + 18;
     // Right side: "Fixed" for More and Settings, or the size where the kind comes in more than one.
     int rightW = 0;
@@ -177,13 +213,18 @@ void CfHomeTilesActivity::drawList() {
       const int bx = ui::mx(ui::kSide + w - bw, bw);
       ui::button(renderer, bx, y + (kRowH - 40) / 2, bw, 40, sizeName(e.size));
       hits_.add(bx, y, bw, kRowH, HitSize, i);
+      ringBoxes_.add(bx - ui::kFocusOut, y + (kRowH - 40) / 2 - ui::kFocusOut, bw + 2 * ui::kFocusOut,
+                     40 + 2 * ui::kFocusOut, HitSize, i);
       rightW = bw;
     }
     const int nameW = ui::kSide + w - rightW - 10 - nx;
     ui::textFrom(renderer, lf, nx, baseline(lf, y + 6), tiles::name(e.kind), kInk, nameW);
     ui::textFrom(renderer, sf, nx, baseline(sf, y + 6 + lineBox(lf) - 2),
                  tiles::isSection(e.kind) ? tr(STR_CF_TILE_SECTION) : tr(STR_CF_TILE_WIDGET), kInk, nameW);
-    if (!tiles::isFixed(e.kind)) hits_.add(ui::mx(nx, nameW), y, nameW, kRowH, HitName, i);
+    if (!tiles::isFixed(e.kind)) {
+      hits_.add(ui::mx(nx, nameW), y, nameW, kRowH, HitName, i);
+      ringBoxes_.add(ui::mx(nx - 8, nameW + 12), y, nameW + 12, kRowH, HitName, i);
+    }
     hairline(renderer, ui::kSide, y + kRowH - 1, w);
     y += kRowH;
   }
@@ -239,12 +280,14 @@ void CfHomeTilesActivity::drawChooser() {
 void CfHomeTilesActivity::render(RenderLock&&) {
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   if (choosing_) {
     drawChooser();
   } else {
     drawList();
   }
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

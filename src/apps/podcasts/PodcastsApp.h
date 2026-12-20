@@ -55,6 +55,7 @@
 #include "StatusLine.h"
 #include "apps/App.h"
 #include "apps/AppCanvas.h"
+#include "apps/audioui/AudioKeys.h"
 #include "apps/audioui/AudioUi.h"
 #include "apps/audioui/WheelUi.h"
 #include "audio/AudioPlayer.h"
@@ -98,6 +99,10 @@ class PodcastsApp final : public App {
   void volumeKey(int direction, bool repeat) override;
   Activity* takeScreen() override;
   void screenDone(const ActivityResult& result) override;
+  // Keys alone (8a, apps/audioui/AudioKeys.h): every screen drawn as on a touch reader, the wheel included; a ring on
+  // the player's stops and on the list's targets, the lists over the wheel one row a press.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const cf::ui::FocusKey& key) override;
 
  private:
   enum class Screen : uint8_t { List, ShowEpisodes, Player, Menu, Speeds, Sleeps, Find };
@@ -273,6 +278,41 @@ class PodcastsApp final : public App {
   bool cardShown_ = false;
   audioui::CoverMaker covers_;
   audio::WheelFrames frames_;
+  // Keys alone (PodcastsKeys.cpp): the targets of the screen drawn last and the ring's place among them; Left/Right
+  // held on the player scrub through the episode (keyScrub_: the seek waits for the key to be let go).
+  // wheelRingShown_: the last frame drew the ring on the wheel (MENU or its centre). listFromMenu_: the Speed or Sleep
+  // timer list on screen was opened from MENU's list (Back goes back there), not from the player's sleep button.
+  audioui::KeyPage keys_;
+  cf::ui::SideHold hold_;
+  bool keyScrub_ = false;
+  bool wheelRingShown_ = false;
+  bool listFromMenu_ = false;
+  // What a target is (its value: the row's place in items_, a feed).
+  enum KeyTarget : int {
+    kKeyUpdate = 1,
+    kKeyTabs,
+    kKeyFind,
+    kKeyRow,
+    kKeyRowButton,
+    kKeyMark,
+    kKeyDeleteDl,
+    kKeyRemove,
+    kKeyGroup,
+    kKeySpeed,
+    kKeySleep,
+    kKeyVolume,
+    kKeyMenu,   // the wheel's MENU
+    kKeyWheel,  // the wheel's centre: the player's resting place
+  };
+  void addPlayerKeys();  // the player's stops above the wheel (drawPlayer())
+  void focusOffPlayer();  // the ring on the list the player was left for
+  static int menuRowFor(Screen list);  // MENU's row that opens the list (Speed, Sleep timer)
+  KeyResult playerKey(const cf::ui::FocusKey& key);
+  KeyResult menuKey(const cf::ui::FocusKey& key);
+  KeyResult listKey(const cf::ui::FocusKey& key);
+  KeyResult findKey(const cf::ui::FocusKey& key);  // Find (FindPane::key())
+  void tabTap(int tab);  // the tab as drawn, tapped
+  void addRowKeys(int y, int h, int buttonY, int index);
 };
 
 }  // namespace apps::podcasts

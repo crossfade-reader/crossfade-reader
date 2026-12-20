@@ -381,6 +381,9 @@ void OtaUpdateActivity::runUpdateInstall() {
 }
 
 void OtaUpdateActivity::loop() {
+  // With the keys (8a) Back leaves when let go, pressed on this page (ReleaseKeys): taken on the press, its release
+  // went back a second screen.
+  cfRelease.pass(mappedInput, state);
   if (startPending) {
     startPending = false;
     runUpdateInstall();
@@ -397,7 +400,7 @@ void OtaUpdateActivity::loop() {
   if (state == FAILED) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
+    if (cfRelease.back(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
       finish();
     }
     return;
@@ -406,7 +409,7 @@ void OtaUpdateActivity::loop() {
   if (state == NO_UPDATE) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
+    if (cfRelease.back(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
       finish();
     }
     return;

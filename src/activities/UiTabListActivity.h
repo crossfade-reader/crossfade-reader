@@ -64,6 +64,10 @@ class UiTabListActivity : public UiListActivity {
   bool cfTabBar(UiScreen& screen);
   // CrossFade look: the rows start under the segmented control.
   int cfListTop() const override;
+  // CrossFade look, keys (crossfade/ui/CfFocus.h): Left/Right switch the tab, one per press; the ring stays on the
+  // rows (ring positions 1..N), the segmented control showing the tab.
+  void cfSideKey(int step, bool repeat) override;
+  int cfFirstRow() const override { return 1; }
   // Ring-aware counterpart of syncListViewport: measures rows, applies the
   // one-shot follow to the remembered row, clamps, and writes
   // props.selectedIndex = ring - 1.

@@ -72,6 +72,31 @@ constexpr unsigned long kCoverQuietMs = 700;
 // Where the Library was last left (Place): RTC memory, checked before use.
 RTC_NOINIT_ATTR Place g_place;
 
+// 8a, keys: the entry the ring was on when the Library was left (sealFocus), and the book opened from it (a hash of
+// its path, and the hash's complement as a check; both 0: none), so that Back in the book comes back to it.
+RTC_NOINIT_ATTR uint32_t g_focus;
+RTC_NOINIT_ATTR uint32_t g_openedBook[2];
+
+// A Confirm held this long on a book opens its options, as a long touch does (the stock Library's hold).
+constexpr unsigned long kOptionsHoldMs = 1000;
+
+uint32_t pathHash(const std::string& path) {
+  uint32_t h = 2166136261u;  // FNV-1a
+  for (const char c : path) {
+    h ^= static_cast<uint8_t>(c);
+    h *= 16777619u;
+  }
+  return h;
+}
+
+// Keys only: the book is about to open from the Library.
+void noteOpenedBook(const std::string& path) {
+  if (!ui::focusShown()) return;
+  const uint32_t h = pathHash(path);
+  g_openedBook[0] = h;
+  g_openedBook[1] = ~h;
+}
+
 constexpr bool isDescending(const ::library::SortOrder order) {
   return order == ::library::SortOrder::RecentDesc || order == ::library::SortOrder::TitleDesc ||
          order == ::library::SortOrder::AuthorDesc;
@@ -190,6 +215,42 @@ void CfLibraryActivity::onEnter() {
           static_cast<unsigned>(index_.bookCount()), t1 - t0, millis() - t1,
           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
           static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  if (ui::focusShown()) {
+    // Keys: back from a book, the ring on that book: on the page the Library was left on, or (opening it put it on
+    // top of Recent) on the first page; else where the ring was. Otherwise the first book.
+    const bool fromBook = returnToPlace_ && placeValid(g_place, kTabs);
+    const bool opened = g_openedBook[0] == ~g_openedBook[1] && (g_openedBook[0] | g_openedBook[1]) != 0;
+    const uint32_t book = g_openedBook[0];
+    forgetLibraryBook();
+    const auto slotOfBook = [this](const uint32_t hash) {
+      for (int i = 0; i < itemCount_; ++i) {
+        if (pathHash(items_[i].path) == hash) return i;
+      }
+      return -1;
+    };
+    int slot = -1;
+    if (fromBook && opened) {
+      const int left = first_;
+      slot = slotOfBook(book);
+      if (slot < 0 && left != 0) {
+        first_ = 0;
+        loadPage();
+        slot = slotOfBook(book);
+        if (slot < 0) {
+          first_ = left;
+          loadPage();
+        }
+      }
+    }
+    const int entry = fromBook && slot < 0 ? focusOf(g_focus) : -1;
+    RenderLock lock(*this);
+    if (slot < 0 && entry >= 0) slot = slotOf(entry);
+    if (slot < 0 && entry >= 0 && entry == findEntry_) {
+      focus_.focus().focusOn(HitFindRow, 0);
+    } else {
+      focus_.focus().focusOn(HitItem, slot >= 0 ? slot : 0);
+    }
+  }
   cleanNext_ = true;
   requestUpdate();
 }
@@ -198,6 +259,16 @@ void CfLibraryActivity::onExit() {
   // No RenderLock here: ActivityManager calls onExit with the render lock already held (exitActivity), and it is not
   // a recursive lock. Taking it again froze the reader on every way out of the Library (6h on the device).
   sealPlace(g_place, tab_, descendingTabs_, query_.empty() ? first_ : 0);
+  if (ui::focusShown()) {
+    // Keys: the book the ring is on, for Back from it (nothing kept from a search, which is not kept either).
+    ui::Hit at{};
+    int entry = -1;
+    if (query_.empty() && focus_.focus().current(at)) {
+      if (at.id == HitItem && at.value >= 0 && at.value < itemCount_) entry = items_[at.value].entry;
+      if (at.id == HitFindRow) entry = findEntry_;
+    }
+    g_focus = entry >= 0 ? sealFocus(entry) : 0;
+  }
   for (Item& item : items_) item.cover.release();
   itemCount_ = 0;
   index_.close();
@@ -391,6 +462,7 @@ void CfLibraryActivity::loadPage() {
   }
   first_ = clampPage(first_, count_, perPage_);
   findSlot_ = findEntry >= first_ && findEntry < first_ + perPage_ ? findEntry - first_ : -1;
+  findEntry_ = findEntry;
   title_ = query_.empty() ? std::string(tr(STR_LIBRARY)) : "\xE2\x80\x9C" + query_ + "\xE2\x80\x9D";
   shown_ = Shown{tab_, isDescending(order_), !query_.empty(), first_};
   if (shownCount_ > 0) {
@@ -622,10 +694,16 @@ void CfLibraryActivity::allCoversStep() {
   }
 }
 
-// Anything the reader did on the screen or the Back button this pass.
+// Anything the reader did on the screen or the Back button this pass (with keys alone, any of the keys).
 bool CfLibraryActivity::anyInput() const {
   int x = 0;
   int y = 0;
+  if (ui::focusShown()) {
+    using B = MappedInputManager::Button;
+    for (const B b : {B::Up, B::Down, B::Left, B::Right, B::Confirm}) {
+      if (mappedInput.wasPressed(b)) return true;
+    }
+  }
   return mappedInput.isScreenTouchHeld(x, y) || mappedInput.wasScreenTapped(x, y) ||
          mappedInput.wasScreenLongPress(x, y) || mappedInput.wasScreenTouchReleased() ||
          mappedInput.wasSwipe() != MappedInputManager::SwipeDir::None ||
@@ -719,6 +797,11 @@ void CfLibraryActivity::openSearch() {
       query_ = typed.text;
       applyFilter();
       first_ = 0;
+      if (ui::focusShown()) {
+        // Keys: the ring on the first match (or the first target when there is none).
+        RenderLock lock(*this);
+        focus_.focus().focusOn(HitItem, 0);
+      }
     }
     afterChange(true);
   });
@@ -767,6 +850,7 @@ void CfLibraryActivity::openEntry(const int slot) {
   if (path.empty()) return;
   // The reader opens files of its own: the index handle goes first.
   index_.close();
+  noteOpenedBook(path);
   onSelectBook(path);
 }
 
@@ -782,6 +866,7 @@ void CfLibraryActivity::showOptions(const int slot) {
               [this, path, title, pinned](const int choice) {
                 if (choice == 0) {
                   index_.close();
+                  noteOpenedBook(path);
                   onSelectBook(path);
                 } else if (pinned && choice == 1) {
                   promptRemoveRecent(path, title);
@@ -824,6 +909,209 @@ void CfLibraryActivity::promptDelete(const std::string& path, const std::string&
   });
 }
 
+void CfLibraryActivity::onHit(const ui::Hit& hit, const bool held) {
+  switch (hit.id) {
+    case HitItem:
+      if (held) {
+        showOptions(hit.value);
+      } else {
+        openEntry(hit.value);
+      }
+      return;
+    case HitSegment:
+      selectTab(hit.value);
+      return;
+    case HitTabs:
+      selectTab(tab_);  // the chosen tab again: its order turned round
+      return;
+    case HitView:
+      toggleView();
+      return;
+    case HitRefresh:
+      rebuildIndex();
+      return;
+    case HitSearch:
+      openSearch();
+      return;
+    case HitTransfer:
+      index_.close();
+      net::wifiPageOrigin(net::Screen::Library);  // 6o: leaving File Transfer comes back here
+      activityManager.goToFileTransfer();
+      return;
+    case HitFiles:
+      index_.close();
+      activityManager.goToFileBrowser();
+      return;
+    case HitFind:
+      openFind(std::string());
+      return;
+    case HitFindRow:
+      openFind(query_);
+      return;
+    default:
+      return;
+  }
+}
+
+// --- The keys (8a) ------------------------------------------------------------------------------------------------
+
+bool CfLibraryActivity::skipTarget(const ui::Hit& hit, const void*) { return hit.id == HitSegment; }
+
+int CfLibraryActivity::slotOf(const int entry) const {
+  for (int i = 0; i < itemCount_; ++i) {
+    if (items_[i].entry == entry) return i;
+  }
+  return -1;
+}
+
+void CfLibraryActivity::focusEntry(const int entry) {
+  const int page = pageStart(entry, perPage_);
+  {
+    // Before the page is read, so no frame shows the new page with the ring elsewhere: its place on the page.
+    RenderLock lock(*this);
+    if (entry == findEntry_) {
+      focus_.focus().focusOn(HitFindRow, 0);
+    } else {
+      focus_.focus().focusOn(HitItem, entry - page);
+    }
+  }
+  if (page != first_) {
+    first_ = page;
+    loadPage();
+    if (++turnsSinceClean_ >= 5) {  // as afterChange(): covers leave ghosts on fast refreshes
+      turnsSinceClean_ = 0;
+      cleanNext_ = true;
+    }
+  }
+  // A book that could not be read shifts the page's slots: the book's own.
+  const int slot = slotOf(entry);
+  if (entry != findEntry_ && slot >= 0 && slot != entry - page) {
+    RenderLock lock(*this);
+    focus_.focus().focusOn(HitItem, slot);
+  }
+  requestUpdate();
+}
+
+bool CfLibraryActivity::keys() {
+  using Key = ui::FocusKey::Kind;
+  // Confirm held on a book: its options, as a long touch (the release that follows is not a Confirm). Held on anything
+  // else (a tab, the Find row, a button): what a short Confirm there does, rather than nothing.
+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, kOptionsHoldMs)) {
+    int slot = -1;
+    ui::Hit other{};
+    bool onOther = false;
+    {
+      RenderLock lock(*this);
+      const int at = focus_.focus().find(hits_, skipTarget, this);
+      if (at >= 0 && hits_.at(at).id == HitItem) {
+        slot = hits_.at(at).value;
+      } else if (at >= 0) {
+        other = hits_.at(at);
+        onOther = true;
+      }
+    }
+    if (slot >= 0) {
+      showOptions(slot);
+    } else if (onOther) {
+      onHit(other, false);
+    }
+    return true;
+  }
+  const ui::FocusKey key = keys_.poll(mappedInput, millis());
+  if (key.kind == Key::None || key.kind == Key::Back) return false;  // Back: the page's own
+
+  // What the ring is on, and where that is among the entries (books and the Find row; -1 for the rest).
+  ui::Hit at{};
+  int entry = -1;
+  {
+    RenderLock lock(*this);
+    const int i = focus_.focus().find(hits_, skipTarget, this);
+    if (i < 0) {
+      // Nothing ringed yet: the first target is the move.
+      if (focus_.focus().settle(hits_, skipTarget, this) >= 0) requestUpdate();
+      return true;
+    }
+    at = hits_.at(i);
+    if (at.id == HitItem && at.value < itemCount_) entry = items_[at.value].entry;
+    if (at.id == HitFindRow && findSlot_ >= 0) entry = findEntry_;
+  }
+  const int last = findEntry_ >= 0 ? findEntry_ : shownCount_ - 1;
+  const auto moveRing = [&](const ui::FocusDir dir) {
+    RenderLock lock(*this);
+    return focus_.focus().move(hits_, dir, false, skipTarget, this) >= 0;
+  };
+  // The tab before or after the chosen one, from the start edge (a press goes round). From a book the ring goes to
+  // the new list's first book; on the tabs it stays there.
+  const auto switchTab = [&](const bool right, const bool fromBook) {
+    const int tab = ui::focusStep(tab_, kTabs, ui::sideStep(right, rtl()), !key.repeat);
+    if (tab < 0 || tab == tab_) return;
+    if (fromBook) {
+      RenderLock lock(*this);
+      focus_.focus().focusOn(HitItem, 0);
+    }
+    selectTab(tab);
+  };
+
+  switch (key.kind) {
+    case Key::Up:
+    case Key::Down: {
+      const bool down = key.kind == Key::Down;
+      if (entry >= 0) {
+        // One book a press, in the list and the covers alike (the covers in reading order), the page following. A
+        // held key stops at the first and the last book; a press goes on: from the first book to the tabs over the
+        // books, from the last entry round to the first book.
+        const int to = entryStep(entry, shownCount_, findEntry_, down ? 1 : -1);
+        if (to >= 0) {
+          focusEntry(to);
+        } else if (key.repeat) {
+          // stops
+        } else if (to == kStepAbove) {
+          RenderLock lock(*this);
+          focus_.focus().focusOn(HitTabs, 0);
+          requestUpdate();
+        } else {
+          focusEntry(0);
+        }
+        return true;
+      }
+      if (down && at.id == HitTabs && empty_ == Empty::None && first_ < shownCount_) {
+        focusEntry(first_);  // the tabs span the page: under them its first book
+        return true;
+      }
+      if (moveRing(down ? ui::FocusDir::Down : ui::FocusDir::Up)) {
+        requestUpdate();
+      } else if (!key.repeat) {
+        if (!down && last >= 0) {
+          focusEntry(last);
+        } else {
+          // A screen without books (the empty Library's rows): round among what it has.
+          RenderLock lock(*this);
+          focus_.focus().move(hits_, down ? ui::FocusDir::Down : ui::FocusDir::Up, true, skipTarget, this);
+          requestUpdate();
+        }
+      }
+      return true;
+    }
+    case Key::Left:
+    case Key::Right: {
+      const bool right = key.kind == Key::Right;
+      if (at.id == HitTabs) {
+        switchTab(right, false);
+      } else if (entry >= 0) {
+        switchTab(right, true);  // a book: Left/Right switch the tab, as on the tabbed lists (list and covers)
+      } else if (moveRing(right ? ui::FocusDir::Right : ui::FocusDir::Left)) {
+        requestUpdate();
+      }
+      return true;
+    }
+    case Key::Confirm:
+      onHit(at, false);
+      return true;
+    default:
+      return false;
+  }
+}
+
 void CfLibraryActivity::loop() {
 #if CROSSFADE_AUDIO
   net::returnPoint(net::Screen::Library);  // 7a-21: a quiet restart comes back here, at the place it was left
@@ -835,26 +1123,31 @@ void CfLibraryActivity::loop() {
   }
   if (popup_.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 
+  if (ui::focusShown() && keys()) return;
+
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     handleBack();
     return;
   }
 
-  // Pages: a vertical swipe or the side buttons (no selection is shown; Confirm does nothing).
+  // Pages: a vertical swipe or the side buttons (no selection is shown; Confirm does nothing). With keys alone the
+  // keys turn them (keys()).
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
     turnPage(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
     return;
   }
   bool paged = false;
-  ButtonNavigator::onNextPress([&] {
-    turnPage(1);
-    paged = true;
-  });
-  ButtonNavigator::onPreviousPress([&] {
-    turnPage(-1);
-    paged = true;
-  });
+  if (!ui::focusShown()) {
+    ButtonNavigator::onNextPress([&] {
+      turnPage(1);
+      paged = true;
+    });
+    ButtonNavigator::onPreviousPress([&] {
+      turnPage(-1);
+      paged = true;
+    });
+  }
   if (paged) return;
 
   int tx = 0;
@@ -872,44 +1165,8 @@ void CfLibraryActivity::loop() {
     }
     if (!found) return;
     haptic_feedback::touchAction();
-    switch (hit.id) {
-      case HitItem:
-        if (held) {
-          showOptions(hit.value);
-        } else {
-          openEntry(hit.value);
-        }
-        return;
-      case HitSegment:
-        selectTab(hit.value);
-        return;
-      case HitView:
-        toggleView();
-        return;
-      case HitRefresh:
-        rebuildIndex();
-        return;
-      case HitSearch:
-        openSearch();
-        return;
-      case HitTransfer:
-        index_.close();
-        net::wifiPageOrigin(net::Screen::Library);  // 6o: leaving File Transfer comes back here
-        activityManager.goToFileTransfer();
-        return;
-      case HitFiles:
-        index_.close();
-        activityManager.goToFileBrowser();
-        return;
-      case HitFind:
-        openFind(std::string());
-        return;
-      case HitFindRow:
-        openFind(query_);
-        return;
-      default:
-        return;
-    }
+    onHit(hit, held);
+    return;
   }
 
   // After the page is up: the percents and covers it still lacks, one per pass. The page is drawn again once they
@@ -947,9 +1204,12 @@ void CfLibraryActivity::loop() {
 // --- Drawing ------------------------------------------------------------------------------------------------------
 
 void CfLibraryActivity::render(RenderLock&&) {
-  if (popup_.processRender(renderer, mappedInput)) return;
+  // Keys (8a): under the options sheet the page is drawn again without its ring, so that only the sheet's shows.
+  const bool keysUnderPopup = ui::focusShown() && popup_.isActive();
+  if (!keysUnderPopup && popup_.processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   drawHeader();
   drawTabs();
@@ -962,6 +1222,11 @@ void CfLibraryActivity::render(RenderLock&&) {
   }
   drawCount();
   drawLoading();
+  if (keysUnderPopup) {
+    popup_.processRender(renderer, mappedInput);
+    return;
+  }
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(cleanNext_.exchange(false) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   firstFrameDone_ = true;
   frames_.fetch_add(1);
@@ -1018,6 +1283,12 @@ void CfLibraryActivity::drawTabs() {
     int sw = 0;
     ui::segmentSpan(segX, kTabs, i, sx, sw);
     hits_.add(sx, kTabsY, sw, kTabsH, HitSegment, i);
+  }
+  if (ui::focusShown()) {
+    // Keys: the tabs are one target, ringed around the whole control.
+    hits_.add(ui::kSide, kTabsY, ui::contentW(), kTabsH, HitTabs);
+    ringBoxes_.add(ui::kSide - ui::kFocusOut, kTabsY - ui::kFocusOut, ui::contentW() + 2 * ui::kFocusOut,
+                   kTabsH + 2 * ui::kFocusOut, HitTabs);
   }
   // The selected one again, with its direction mark after the label (before it, right to left).
   int sx = 0;
@@ -1169,6 +1440,17 @@ void CfLibraryActivity::drawCount() {
   if (!count[0] || shown_.first >= shownCount_) return;
   // At the bottom right in either direction, as the mock-ups keep it.
   textRight(renderer, face::bodyMedium(), ui::contentRight(), ui::screenH() - kCountFromBottom, count);
+}
+
+bool backToLibrary(const std::string& bookPath) {
+  if (!ui::focusShown()) return false;
+  const uint32_t h = pathHash(bookPath);
+  return g_openedBook[0] == h && g_openedBook[1] == ~h;
+}
+
+void forgetLibraryBook() {
+  g_openedBook[0] = 0;
+  g_openedBook[1] = 0;
 }
 
 }  // namespace cf::library

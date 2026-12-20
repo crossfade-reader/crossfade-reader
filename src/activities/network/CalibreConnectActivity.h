@@ -5,6 +5,7 @@
 #include <string>
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "network/CrossPointWebServer.h"
 
 enum class CalibreConnectState { WIFI_SELECTION, SERVER_STARTING, SERVER_RUNNING, ERROR };
@@ -29,6 +30,7 @@ class CalibreConnectActivity final : public Activity {
   unsigned long lastRepaintAt = 0;
   bool repaintPending = false;
   bool exitRequested = false;
+  cf::ui::ReleaseKeys cfRelease;
 
   void renderServerRunning() const;
 

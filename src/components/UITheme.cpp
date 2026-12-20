@@ -59,7 +59,7 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
   if (type == CrossPointSettings::COVER_GRID && !supportsCoverGrid()) type = CrossPointSettings::LYRA;
 #if CROSSFADE_AUDIO
   // CrossFade has one look: whatever theme an earlier build saved, a board that runs the CrossFade screens
-  // (touch and PSRAM) uses the CrossFade theme. The Theme setting is not offered there (crossFadeLookOnly()).
+  // (PSRAM; touch or, 8a, keys) uses the CrossFade theme. The Theme setting is not offered there (crossFadeLookOnly()).
   if (crossFadeLookOnly()) type = CrossPointSettings::CROSSFADE;
 #endif
 
@@ -114,6 +114,13 @@ const ThemeMetrics& UITheme::getMetrics() const {
     if (touch) {
       adjustedMetrics.buttonHintsHeight = 0;
     }
+#if CROSSFADE_AUDIO
+    // The CrossFade look draws no button hints with keys either (CrossFadeTheme): no room kept for them.
+    if (!touch && currentMetrics == &CrossFadeMetrics::values) {
+      adjustedMetrics.buttonHintsHeight = 0;
+      adjustedMetrics.sideButtonHintsWidth = 0;
+    }
+#endif
     metricsForTouch = touch;
     metricsValid = true;
   }

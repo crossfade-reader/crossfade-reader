@@ -21,8 +21,10 @@ class NowPlayingBar {
   void read();
   bool poll();  // true: repaint
   bool shown() const { return shown_; }
-  // Draws the bar and adds its two hits (text: idText, the pause / play button: idButton).
-  void draw(const GfxRenderer& r, ui::HitTable& hits, int idText, int idButton, int idClose) const;
+  // Draws the bar and adds its two hits (text: idText, the pause / play button: idButton). rings: where the keys'
+  // ring goes around each of them (crossfade/ui/CfFocus.h PageFocus::ring), on a reader without a touchscreen.
+  void draw(const GfxRenderer& r, ui::HitTable& hits, int idText, int idButton, int idClose,
+            ui::HitTable* rings = nullptr) const;
   // The two taps: the button pauses or plays; the text opens the app that plays.
   void tapButton();
   // The X: stops what plays (its place is kept as on any stop) and the bar goes.

@@ -29,7 +29,8 @@ int SdCardFontManager::computeFontId(uint32_t contentHash, const char* familyNam
 }
 
 int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file,
-                                GfxRenderer& renderer, const int fontIdOverride, const EpdFontFamily* glyphFallback) {
+                                GfxRenderer& renderer, const int fontIdOverride, const EpdFontFamily* glyphFallback,
+                                const bool reading) {
   char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
   if (!family.filePath(file, path, sizeof(path))) {
     LOG_ERR("SDMGR", "Font path too long in family %s", family.name.c_str());
@@ -64,7 +65,11 @@ int SdCardFontManager::loadFile(const SdCardFontFamilyInfo& family, const SdCard
 
   EpdFontFamily fontFamily(file.pointSize, font->getEpdFont(0), font->getEpdFont(1), font->getEpdFont(2),
                            font->getEpdFont(3));
-  fontFamily.setGlyphFallback(glyphFallback);
+  if (glyphFallback) {
+    fontFamily.setGlyphFallback(glyphFallback);
+  } else if (reading && readerFallback_) {
+    fontFamily.setReaderFallback(readerFallback_(file.pointSize));
+  }
   renderer.insertFont(fontId, fontFamily);
   return fontId;
 }
@@ -81,7 +86,7 @@ bool SdCardFontManager::loadFamily(const SdCardFontFamilyInfo& family, GfxRender
     return false;
   }
 
-  if (loadFile(family, *selected, renderer) == 0) {
+  if (loadFile(family, *selected, renderer, 0, nullptr, /*reading=*/true) == 0) {
     return false;
   }
 
@@ -106,7 +111,7 @@ bool SdCardFontManager::loadFamilyVariant(const SdCardFontFamilyInfo& family, Gf
                                           const uint8_t pointSize, const int fontId,
                                           const EpdFontFamily* glyphFallback) {
   const SdCardFontFileInfo* file = family.findFile(pointSize);
-  return file && loadFile(family, *file, renderer, fontId, glyphFallback) != 0;
+  return file && loadFile(family, *file, renderer, fontId, glyphFallback, /*reading=*/glyphFallback == nullptr) != 0;
 }
 
 void SdCardFontManager::unloadFont(GfxRenderer& renderer, const int fontId) {

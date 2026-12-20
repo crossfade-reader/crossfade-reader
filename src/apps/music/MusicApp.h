@@ -24,6 +24,7 @@
 #include "apps/App.h"
 #include "apps/AppCanvas.h"
 #include "RadioPane.h"
+#include "apps/audioui/AudioKeys.h"
 #include "apps/audioui/AudioUi.h"
 #include "audio/AudioPlayer.h"
 
@@ -57,8 +58,15 @@ class MusicApp final : public App {
   AppHints hints() const override;
   bool sideButtonsRepeat() const override { return true; }
   void volumeKey(int direction, bool repeat) override;
+  // Keys alone (8a, apps/audioui/AudioKeys.h): every screen drawn as on a touch reader (the wheel as the setting
+  // has it), the lists one row a press, a ring on Now Playing's stops.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const cf::ui::FocusKey& key) override;
+  // Confirm held on a station: it becomes a favourite or stops being one (the long touch's stand-in).
+  unsigned long confirmHoldMs() const override { return kKeyHoldMs; }
 
  private:
+  static constexpr unsigned long kKeyHoldMs = 650;  // as long as a long touch (MusicApp.cpp kHoldMs)
   enum class Level : uint8_t {
     Menu,
     Playlists,
@@ -164,6 +172,22 @@ class MusicApp final : public App {
   bool closeRequested_ = false;  // MENU at the top level: leave the app
   int pendingQueue_ = -1;
   bool pendingShuffle_ = false;
+  // Keys alone: Now Playing's targets as drawn and the ring's place among them; Left/Right held scrub (keyScrub_:
+  // the seek waits for the key to be let go). wheelRingShown_: the last frame drew the ring on the wheel (MENU or its
+  // centre).
+  audioui::KeyPage keys_;
+  cf::ui::SideHold hold_;
+  bool keyScrub_ = false;
+  bool wheelRingShown_ = false;
+  // Where the ring starts on Now Playing: the wheel's centre, or with the wheel off play / pause.
+  int restingKey() const;
+  void menuTap();  // the wheel's MENU tapped
+  KeyResult playerKey(const cf::ui::FocusKey& key);
+  KeyResult listKey(const cf::ui::FocusKey& key);
+  KeyResult radioKey(const cf::ui::FocusKey& key);
+  // Keys alone: a station list has just come after a fetch that held the main task. A Confirm already down then was
+  // pressed on "Loading…", not on the list: it chooses nothing until Confirm has been seen up (tick()).
+  bool confirmUpSeen_ = true;
 };
 
 }  // namespace apps::music

@@ -512,7 +512,7 @@ TEST(StatusLine, WhatTheWorkDoesAsACount) {
   EXPECT_EQ(st::of(kFeeds, 3, 11, kFeeds, kDownloads).of, 11);
   EXPECT_EQ(st::of(kDownloads, 1, 2, kFeeds, kDownloads).kind, st::Kind::Downloading);
   EXPECT_EQ(st::of(0, 0, 0, kFeeds, kDownloads).kind, st::Kind::None);        // joining the network: nothing
-  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads).kind, st::Kind::Updating);  // not answered yet (rc3b)
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads).kind, st::Kind::Connecting);  // not answered yet (rc3b)
   EXPECT_EQ(st::of(kFeeds, 12, 11, kFeeds, kDownloads).n, 11);               // never past its count
 }
 
@@ -532,12 +532,12 @@ TEST(StatusLine, AtMostOnceASecond) {
   EXPECT_TRUE(st::repaintDue(true, 5001, 4001));
 }
 
-// rc3b (the owner): "Updating…" while the update waits for the earbud link, joins and connects, until the first feed
-// answers (step 0); then the count.
-TEST(StatusLine, UpdatingUntilTheFirstFeedAnswers) {
-  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, true).kind, st::Kind::Updating);
-  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, false).kind, st::Kind::Updating);
-  EXPECT_EQ(st::of(kFeeds, 1, 11, kFeeds, kDownloads, true).kind, st::Kind::Updating);
+// rc3b (the owner): a line while the update waits for the earbud link, joins and connects, until the first feed
+// answers (step 0); then the count. 8a (the owner): it says "Connecting…" (it said "Updating…").
+TEST(StatusLine, ConnectingUntilTheFirstFeedAnswers) {
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, true).kind, st::Kind::Connecting);
+  EXPECT_EQ(st::of(kFeeds, 0, 11, kFeeds, kDownloads, false).kind, st::Kind::Connecting);
+  EXPECT_EQ(st::of(kFeeds, 1, 11, kFeeds, kDownloads, true).kind, st::Kind::Connecting);
   EXPECT_EQ(st::of(kFeeds, 1, 11, kFeeds, kDownloads, false).kind, st::Kind::Checking);
   EXPECT_EQ(st::of(kDownloads, 1, 2, kFeeds, kDownloads, true).kind, st::Kind::Downloading);  // the Update's only
   EXPECT_EQ(st::of(0, 0, 0, kFeeds, kDownloads, false).kind, st::Kind::None);

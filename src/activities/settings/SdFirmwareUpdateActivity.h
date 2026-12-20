@@ -3,6 +3,7 @@
 #include <string>
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 
 /**
  * SD-card based firmware update activity.
@@ -46,6 +47,7 @@ class SdFirmwareUpdateActivity : public Activity {
   size_t writtenBytes = 0;
   unsigned int lastRenderedPercent = 101;
   std::string errorMessage;
+  cf::ui::ReleaseKeys cfRelease;
 
   void launchPicker();
   void onPickerResult(const ActivityResult& result);

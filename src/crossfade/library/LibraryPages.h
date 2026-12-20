@@ -2,7 +2,7 @@
 
 // The CrossFade Library's arithmetic, pure so the host tests check it (test/crossfade_library): which index row an
 // entry on the Recent tab shows (the recently opened books pinned on top), how many rows or covers a page holds, the
-// page an entry is on, and the "1–6 / 393" count.
+// page an entry is on, the "1–6 / 393" count, and where the keys move the ring among the books.
 
 #include <cstddef>
 #include <cstdint>
@@ -154,6 +154,38 @@ inline void sealPlace(Place& p, const int tab, const uint8_t descendingTabs, con
 // tabs: how many tabs the Library has.
 inline bool placeValid(const Place& p, const int tabs) {
   return p.mark == kPlaceMark && p.sum == placeSum(p) && p.tab < tabs && (p.descendingTabs >> tabs) == 0;
+}
+
+// --- The keys (8a, a reader without a touchscreen) ----------------------------------------------------------------
+// The entries the keys step through, one a press in the list and in the covers alike (the older button firmware's
+// Library: the covers in reading order): the books 0..books-1, then the search's Find row at findEntry (-1: none; in
+// the covers it starts a row of its own, so a gap may lie between the last book and it).
+constexpr int kStepAbove = -1;  // before the first book: the tabs over the books
+constexpr int kStepEnd = -2;    // past the last entry: nothing that way
+
+inline bool entryShown(const int entry, const int books, const int findEntry) {
+  return (entry >= 0 && entry < books) || (findEntry >= 0 && entry == findEntry);
+}
+
+// The entry before (delta -1) or after (+1) entry, over the gap before the Find row.
+inline int entryStep(const int entry, const int books, const int findEntry, const int delta) {
+  const int last = findEntry >= 0 ? findEntry : books - 1;
+  if (last < 0 || !entryShown(entry, books, findEntry)) return kStepEnd;
+  const int t = entry + delta;
+  if (t < 0) return kStepAbove;
+  if (t > last) return kStepEnd;
+  if (entryShown(t, books, findEntry)) return t;
+  return delta > 0 ? findEntry : books - 1;
+}
+
+// The entry the ring was on when the Library was left for a book, kept in RTC memory beside Place so that Back from
+// the book brings it there again (-1: none, or nothing valid).
+constexpr uint32_t sealFocus(const int entry) {
+  const uint32_t e = static_cast<uint32_t>(entry < 0 ? 0 : entry > 0xFFFF ? 0xFFFF : entry);
+  return e | ((~e & 0xFFFFu) << 16);
+}
+constexpr int focusOf(const uint32_t sealed) {
+  return ((sealed >> 16) ^ (sealed & 0xFFFFu)) == 0xFFFFu ? static_cast<int>(sealed & 0xFFFFu) : -1;
 }
 
 }  // namespace cf::library

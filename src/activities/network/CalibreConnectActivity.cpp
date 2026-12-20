@@ -99,7 +99,11 @@ void CalibreConnectActivity::startWebServer() {
 }
 
 void CalibreConnectActivity::loop() {
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+  // With the keys (8a) Back leaves when let go, pressed on this page (ReleaseKeys): taken on the press, its release
+  // reached the File Transfer list that comes back after this page and left that too.
+  cfRelease.pass(mappedInput, static_cast<int>(state));
+  const bool back = cfRelease.back(mappedInput);
+  if (back) {
     exitRequested = true;
   }
 
@@ -118,7 +122,7 @@ void CalibreConnectActivity::loop() {
       }
       if ((i & 0x0F) == 0x0F) {
         yield();
-        if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+        if (back) {
           exitRequested = true;
           break;
         }

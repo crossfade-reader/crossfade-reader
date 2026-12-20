@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host tests for the CrossFade UI shell's pure logic (src/crossfade): carousel order, the recent ledger, settings
-# pagination, the Settings > Audio card wording, the Tiles Home layout's rules, the Transit and Horoscope tiles' pages, the Calendar tile's states and picks, the weather page's pages, the front light schedule, the Index Home's shortcuts, the Device info page's words, the About card's marks and the right-to-left mirror (CfGeometry.h). clang++ with ASan + UBSan, the googletest stand-in from
+# pagination, the Settings > Audio card wording, the Tiles Home layout's rules, the Transit and Horoscope tiles' pages, the Calendar tile's states and picks, the weather page's pages, the front light schedule, the Index Home's shortcuts, the Device info page's words, the About card's marks, the right-to-left mirror (CfGeometry.h), the keys' focus (CfFocus.h), the audio apps' list keys (apps/audioui/ListKeys.h) and the calendar page's keys (crossfade/calendar/CalendarKeys.h). clang++ with ASan + UBSan, the googletest stand-in from
 # test/audio_core/gtest_shim; no cmake, no PlatformIO.
 #
 #   test/crossfade_ui/run_host_tests.sh

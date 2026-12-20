@@ -91,10 +91,17 @@ struct Input {
 };
 
 Input pagedInput(Activity& owner, const MappedInputManager& in, const ui::HitTable& hits, int& page,
-                 const int& pages, const int footerId) {
+                 const int& pages, const int footerId, ui::PageFocus& focus) {
   Input out;
   if (in.wasReleased(MappedInputManager::Button::Back)) {
     out.close = true;
+    return out;
+  }
+  if (ui::focusShown()) {
+    // The keys (8a): the ring on the links, and the screens turned at their ends and by Left/Right.
+    const ui::FocusPass p = focus.pass(in, hits, true, &page, &pages);
+    out.repaint = p.kind == ui::FocusPass::Kind::Moved;
+    if (p.kind == ui::FocusPass::Kind::Tap) out.hit = p.hit.id;
     return out;
   }
   RenderLock lock(owner);
@@ -131,6 +138,9 @@ Input pagedInput(Activity& owner, const MappedInputManager& in, const ui::HitTab
   }
   return out;
 }
+
+// The keys pass over the footer (8a): they turn the screens themselves. ctx: the footer's id.
+bool skipFooter(const ui::Hit& h, const void* ctx) { return h.id == *static_cast<const int16_t*>(ctx); }
 
 // The "1 of N" footer with its next-page link, and its tap (the right half, as the Settings pages).
 void drawFooter(const GfxRenderer& r, const Frame& f, ui::HitTable& hits, const int page, const int pages,
@@ -178,6 +188,8 @@ char* CfDeviceInfoActivity::add(const Kind kind, const char* heading, const char
 
 void CfDeviceInfoActivity::onEnter() {
   Activity::onEnter();
+  static constexpr int16_t kFooter = HitFooter;
+  focus_ = ui::PageFocus(skipFooter, &kFooter);
   // The used-space scan walks the whole FAT (seconds on a large card): answer the press with "Loading" first, as
   // CrossPoint's About page does. onEnter runs without the render lock; take it for the popup.
   {
@@ -304,7 +316,7 @@ void CfDeviceInfoActivity::openLicences() {
 }
 
 void CfDeviceInfoActivity::loop() {
-  const Input in = pagedInput(*this, mappedInput, hits_, page_, pages_, HitFooter);
+  const Input in = pagedInput(*this, mappedInput, hits_, page_, pages_, HitFooter, focus_);
   if (in.close) {
     finish();
     return;
@@ -393,6 +405,7 @@ void CfDeviceInfoActivity::render(RenderLock&&) {
     y += h;
   }
   drawFooter(renderer, f, hits_, page_, pages_, HitFooter);
+  focus_.ring(renderer, hits_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
@@ -472,11 +485,13 @@ constexpr int kLicenceLines = 2;
 
 void CfLicencesActivity::onEnter() {
   Activity::onEnter();
+  static constexpr int16_t kFooter = HitFooter;
+  focus_ = ui::PageFocus(skipFooter, &kFooter);
   requestUpdate();
 }
 
 void CfLicencesActivity::loop() {
-  const Input in = pagedInput(*this, mappedInput, hits_, page_, pages_, HitFooter);
+  const Input in = pagedInput(*this, mappedInput, hits_, page_, pages_, HitFooter, focus_);
   if (in.close) {
     finish();
     return;
@@ -525,6 +540,7 @@ void CfLicencesActivity::render(RenderLock&&) {
     y += h;
   }
   drawFooter(renderer, f, hits_, page_, pages_, HitFooter);
+  focus_.ring(renderer, hits_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

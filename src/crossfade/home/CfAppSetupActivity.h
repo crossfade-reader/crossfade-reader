@@ -5,6 +5,7 @@
 #if CROSSFADE_AUDIO
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -27,6 +28,7 @@ class CfAppSetupActivity final : public Activity {
   void read();
 
   ui::HitTable hits_;
+  ui::PageFocus focus_;  // the keys (8a)
   char value_[RowCount][40] = {};
 };
 

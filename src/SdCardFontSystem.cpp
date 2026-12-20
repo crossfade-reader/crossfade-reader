@@ -10,6 +10,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PsramAlloc.h>
+#include <ReaderFallbackFont.h>
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -159,6 +160,8 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   builtinUiFonts_[0] = &small;
   builtinUiFonts_[1] = &ui10;
   builtinUiFonts_[2] = &ui12;
+  // 8a: the card's reading families take the reader's fallback font at their size (as the built-in ones, main.cpp).
+  manager_.setReaderFallback(&readerfallback::family);
   refreshRegistry();
   renderer_ = &renderer;
   cpfontVariants_.reserve(MAX_CPFONT_VARIANTS);
@@ -405,6 +408,8 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   // its UI sizes would be dead weight in RAM.
   const auto readerIt = renderer.getFontMap().find(manager_.getFontId(familyName));
   if (readerIt == renderer.getFontMap().end()) return;
+  // The family's own coverage, not its reader fallback's (that has Greek and phonetic letters for any family).
+  const EpdFont readerFont(readerIt->second.getData());
   // One representative codepoint per script the built-in fonts may lack,
   // matching the non-Latin interval presets the SD-font converter ships
   // (docs/sd-card-fonts.md).
@@ -426,15 +431,15 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   };
   bool hasFallbackScript = false;
   for (const uint32_t cp : kFallbackProbes) {
-    if (readerIt->second.hasCodepoint(cp)) {
+    if (readerFont.hasCodepoint(cp)) {
       hasFallbackScript = true;
       break;
     }
   }
   // Every Indic script too.
-  hasFallbackScript = hasFallbackScript ||
-                      std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
-                                  [&](const indic::ScriptInfo& s) { return readerIt->second.hasCodepoint(s.probe); });
+  hasFallbackScript =
+      hasFallbackScript || std::any_of(std::begin(indic::SCRIPTS), std::end(indic::SCRIPTS),
+                                       [&](const indic::ScriptInfo& s) { return readerFont.hasCodepoint(s.probe); });
   if (!hasFallbackScript) {
     LOG_DBG("SDFS", "%s has no fallback-script coverage - skipping UI fallback sizes", familyName.c_str());
     return;
@@ -736,7 +741,9 @@ bool SdCardFontSystem::loadTtfVariant(const uint8_t pointSize, const int fontId)
   if (!font->loadVariantOf(*ttf_, pointSize, /*twoBit=*/true, /*glyphCacheBytes=*/64 * 1024, /*maxGlyphs=*/512))
     return false;
   font->build(" ");
-  renderer_->insertFont(fontId, font->family());
+  EpdFontFamily variantFamily = font->family();
+  variantFamily.setReaderFallback(readerfallback::family(pointSize));
+  renderer_->insertFont(fontId, variantFamily);
   renderer_->registerTtfFont(fontId, font.get());
   ttfVariants_.push_back({fontId, ++variantClock_, std::move(font)});
   return true;
@@ -1000,7 +1007,9 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
     if (ttf_->load(size, /*twoBit=*/true, cacheBytes, maxGlyphs)) {
       ttf_->build(" ");
       ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
-      renderer.insertFont(ttfFontId_, ttf_->family());
+      EpdFontFamily readerFamily = ttf_->family();
+      readerFamily.setReaderFallback(readerfallback::family(size));
+      renderer.insertFont(ttfFontId_, readerFamily);
       renderer.registerTtfFont(ttfFontId_, ttf_.get());
       ttfPointSize_ = size;
       return;
@@ -1050,7 +1059,9 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   ttf_->build(" ");
 
   ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
-  renderer.insertFont(ttfFontId_, ttf_->family());
+  EpdFontFamily readerFamily = ttf_->family();
+  readerFamily.setReaderFallback(readerfallback::family(size));
+  renderer.insertFont(ttfFontId_, readerFamily);
   renderer.registerTtfFont(ttfFontId_, ttf_.get());
   ttfFamily_ = family.name;
   ttfPointSize_ = size;

@@ -162,14 +162,26 @@ void RadioPane::move(const int delta) {
   clamp();
 }
 
-void RadioPane::page(const int direction) {
-  if (busy()) return;
+bool RadioPane::step(const int delta, const bool wrap) {
+  if (busy()) return false;
+  const int n = count();
+  const int to = cf::ui::focusStep(cur().cursor, n, delta, wrap);
+  if (to < 0 || to == cur().cursor) return false;
+  cur().cursor = to;
+  clamp();
+  return true;
+}
+
+bool RadioPane::page(const int direction) {
+  if (busy()) return false;
   const int rows = visible();
   Frame& f = cur();
   const int n = count();
-  if (n <= 0) return;
+  if (n <= 0) return false;
+  const Frame was = f;
   f.top = std::max(0, std::min(std::max(0, n - rows), f.top + direction * rows));
   f.cursor = std::max(f.top, std::min(f.top + rows - 1, std::min(n - 1, f.cursor + direction * rows)));
+  return f.top != was.top || f.cursor != was.cursor;
 }
 
 RadioPane::Act RadioPane::select() {
@@ -243,6 +255,16 @@ RadioPane::Act RadioPane::back() {
   failed_ = false;
   clamp();
   return Act::None;
+}
+
+bool RadioPane::cancel() {
+  if (job_ == Job::None) return false;
+  job_ = Job::None;
+  jobShown_ = false;
+  if (depth_ > 0) depth_--;
+  failed_ = false;
+  clamp();
+  return true;
 }
 
 bool RadioPane::longPress() {

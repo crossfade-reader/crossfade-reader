@@ -12,12 +12,14 @@
 #include "ClipSelectionActivity.h"
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
+#include "util/DictHtmlPages.h"
 #include "util/Dictionary.h"
 
 // Paged viewer for one dictionary definition. HTML definitions are laid out
-// through the EPUB chapter parser into styled Pages; anything else (plain
-// text, or HTML too damaged to parse) is word-wrapped once on entry and each
-// page renders spans of the original string, so no per-line copies are held.
+// through the EPUB chapter parser into styled Pages, kept on the card with the
+// one shown loaded; anything else (plain text, or HTML too damaged to parse)
+// is word-wrapped once on entry and each page renders spans of the original
+// string, so no per-line copies are held.
 class DictionaryDefinitionActivity final : public Activity {
  public:
   explicit DictionaryDefinitionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string headword,
@@ -57,7 +59,10 @@ class DictionaryDefinitionActivity final : public Activity {
   struct Definition {
     std::string headword;
     std::string text;
-    std::vector<std::unique_ptr<Page>> pages;
+    DictionaryPages pages;
+    // The styled page on screen, loaded from `pages` by render().
+    std::unique_ptr<Page> shown;
+    int shownIndex = -1;
     std::vector<Line> lines;
     int currentPage = 0;
     int totalPages = 1;
@@ -67,7 +72,9 @@ class DictionaryDefinitionActivity final : public Activity {
 
     void releasePayload() {
       std::string{}.swap(text);
-      std::vector<std::unique_ptr<Page>>{}.swap(pages);
+      pages.clear();
+      shown.reset();
+      shownIndex = -1;
       std::vector<Line>{}.swap(lines);
     }
   };

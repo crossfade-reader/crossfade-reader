@@ -3,13 +3,14 @@
 #include <cstdint>
 
 // rc3: the line at the foot of the Podcasts list while the download task works on its jobs (PodcastSync.cpp work::):
-// "Updating…" from the Update tap until the first feed answers (rc3b, the owner: the earbud wait, the join and the
-// connection are not named), "Checking shows (3 of 11)" while Update reads the feeds, "Downloading episodes (1 of 2)"
-// while queued episodes come in; nothing while it joins the network for downloads. Never a show's or an episode's title: generic words and a count, one line.
-// Status only (no button). Pure: host-tested in test/podcast_downloads.
+// "Connecting…" from the Update tap until the first feed answers (the earbud wait, the Wi-Fi join and the connection
+// to the feed's server; rc3b said "Updating…", 8a the owner: "Connecting…"), "Checking shows (3 of 11)" while Update
+// reads the feeds, "Downloading episodes (1 of 2)" while queued episodes come in; nothing while it joins the network
+// for downloads. Never a show's or an episode's title: generic words and a count, one line. Status only (no button).
+// Pure: host-tested in test/podcast_downloads.
 namespace apps::podcasts::status {
 
-enum class Kind : uint8_t { None, Checking, Downloading, Updating };
+enum class Kind : uint8_t { None, Checking, Downloading, Connecting };
 
 struct Line {
   Kind kind = Kind::None;
@@ -26,7 +27,7 @@ inline Line of(const uint8_t job, const int step, const int steps, const uint8_t
                const bool earbudsWait = false) {
   Line l;
   if (job == feedsJob && (earbudsWait || step <= 0)) {
-    l.kind = Kind::Updating;
+    l.kind = Kind::Connecting;
     return l;
   }
   if (steps <= 0 || step <= 0) return l;

@@ -27,7 +27,8 @@ static SDL_Renderer* sdl_renderer = nullptr;
 static SDL_Texture* texture = nullptr;
 static bool headless = false;
 
-// The panel's native size: 800x480 (the Picco), or SIM_SIZE=<w>x<h> read as the portrait picture, so native <h> x <w>.
+// The panel's native size: the board profile's (800x480 on the Picco and the X4 Classic), or SIM_SIZE=<w>x<h> read
+// as the portrait picture, so native <h> x <w>.
 namespace {
 struct PanelSize {
   int w = HalDisplay::DISPLAY_WIDTH;
@@ -36,6 +37,11 @@ struct PanelSize {
 
 PanelSize readPanelSize() {
   PanelSize p;
+  if (BoardConfig::ACTIVE.displayWidth % 8 == 0 && BoardConfig::ACTIVE.displayWidth <= HalDisplay::SIM_MAX_WIDTH &&
+      BoardConfig::ACTIVE.displayHeight <= HalDisplay::SIM_MAX_HEIGHT) {
+    p.w = BoardConfig::ACTIVE.displayWidth;
+    p.h = BoardConfig::ACTIVE.displayHeight;
+  }
   const char* v = getenv("SIM_SIZE");
   if (!v || !*v) return p;
   int portraitW = 0, portraitH = 0;

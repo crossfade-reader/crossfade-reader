@@ -45,9 +45,34 @@ repainting, and writes a 480x800, 8-bit grey PNG. The clock is fixed (09:41, 202
 `SIM_ENV=picco-sim-release` uses the release-like build instead (`[env:picco-sim-release]`: the plain version
 numbers, no test tools (`CF_DEV_TOOLS=0`) and info-level logs, as `picco-gh_release` differs from `picco`); it builds
 into its own directory on first use.
+`SIM_ENV=x4c-sim` builds and runs the X4 Classic instead (`[env:x4c-sim]`, 8a): the Picco build with the X4
+Classic's board profile, so there is no touchscreen (`BoardConfig::hasTouch()` is false, taps and swipes do nothing),
+the CrossFade screens are worked with the seven keys (`src/crossfade/ui/CfFocus.h`): Home, Settings, the Library, More
+and Apps, Music with its radio, Audiobooks and Podcasts with their players (`src/apps/audioui/AudioKeys.h`), the three Find
+screens (Audiobooks' LibriVox pages and Downloads, Podcasts' directory, the Library's Project Gutenberg), the Weather,
+Calendar and Horoscope pages, and the five games (Checkers, Chess, Solitaire, Word Search, Crossword:
+`src/apps/GameKeys.h`) by now (8a). A game's end (its dialog) is a few keys away from a saved game one move from the
+end, written into the card's `/.crosspoint/apps/<game>/game.bin` with the app's own save struct. A player
+only plays in the simulator when the card's `/.crosspoint/apps/audio/settings.bin` has the USB-C output (its `output`
+byte 0); a fresh card starts on the earbuds, which the simulator does not have, and the player stays at 0:00.
+The stub's front light stays present (Display > Light shows); `SIM_NO_FRONTLIGHT=1` takes it away, as on the reader.
+Same 480x800 picture. `open language`, `open text-settings` and `open library` still reach those lists directly:
+`SIM_ENV=x4c-sim scripts/sim_shot.sh --steps "wait 2500; key up; key confirm; wait 1500; key down" out.png` (Home,
+Up round to Settings, Confirm, Down to Display).
 `SIM_NO_FRONTLIGHT=1` makes the front light absent, as on a reader without one.
 `SIM_LOCAL_HTTP=1` lets plain `http://127.0.0.1` (or `localhost`) requests through SecureNet, so a list a server
 returns (a plug-in catalog) can be shot from a web server on the Mac with made-up data; every other host still fails.
+Find's requests (all three Finds, and their covers and downloads) are answered from the card instead: `/sim-find/index.txt`
+has a line a request, `<part of the address><TAB><file in /sim-find>[<TAB><ms the answer takes>]`, the first line whose part
+is in the address answering (`src/apps/podcasts/FindNet.cpp`, `src/radio/CardDownload.cpp`). No index: "No Wi-Fi
+connection". The answers must be made-up data in the services' own formats (LibriVox's and Apple's JSON, Project
+Gutenberg's OPDS); the third field slows an answer down, to press keys while it waits.
+The radio's station lists come from a made-up stand-in directory at once; `SIM_RADIO_WAIT_MS=<ms>` makes each list wait
+that long first, the input unread as the device's directory question leaves it (keys pressed meanwhile are taken after
+it), so "Loading…" can be shot and keys pressed during it (`src/radio/RadioService.cpp`).
+`CF_PREVIEW_COSMOS`, `CF_PREVIEW_PLACE` and `CF_PREVIEW_READING` give the Weather and Horoscope pages saved answers
+(`src/crossfade/cosmos/CosmosStore.cpp`); the Calendar page's Update reads `/data/calendars-sim/<n>.ics` from the card
+for the n-th line of `/data/calendars.txt` (`src/crossfade/calendar/CalendarFetch.cpp`). Sample data must be invented.
 `SIM_SIZE=<w>x<h>` gives the panel another reader's size, written as the portrait picture the PNG shows
 (`552x768` for the EEGO A4, `540x960` for the LilyGo T5 S3 Pro Lite; `<h>` a multiple of 8). Script coordinates
 are pixels of that picture.
@@ -63,8 +88,9 @@ One command per line, `#` starts a comment. Coordinates are pixels of the 480x80
 | `tap <x> <y>` | finger down 90 ms, up |
 | `long <x> <y> [ms]` | touch and hold (default 700 ms; the long-press threshold is 500 ms) |
 | `swipe <x1> <y1> <x2> <y2> [ms]` | drag in 8 steps (default 240 ms); 60 px or more counts as a swipe |
-| `key back\|confirm\|left\|right\|up\|down\|power` | a button press and release |
+| `key back\|confirm\|left\|right\|up\|down\|power [ms]` | a button press and release; held `ms` (default 90) so a held key repeats |
 | `shot <file.png>` | settle, then save the picture |
+| `open language\|text-settings\|library` | open that list directly (for `x4c-sim`; also `open calendar`, `boot`, `sleep`) |
 | `quit` | stop (the program also stops when the script ends) |
 
 Taps, swipes, long presses and keys are followed by a short settle. Give slow screens an explicit `wait`
@@ -97,7 +123,7 @@ All in `sim/host/src` (library `simulator`), built only by `picco-sim`:
 | firmware piece | on the Mac |
 | --- | --- |
 | `HalDisplay` (SSD1677 driver) | memory framebuffer; B/W refreshes and the overlay-grey path (LSB/MSB planes) are composed to four greys (255 / 170 / 85 / 0, evenly spaced; a real panel's tones vary with temperature and waveform). No refresh timing, ghosting, or partial-refresh artefacts. `Absolute` / `Direct` grey modes report unsupported. |
-| `HalGPIO` (InputManager, touch controller) | injected touch (down / move / up with the SDK's tap, swipe and long-press thresholds) and buttons; SDL mouse and keyboard in window mode. USB reports unplugged, the slide switch off. |
+| `HalGPIO` (InputManager, touch controller) | injected touch (down / move / up with the SDK's tap, swipe and long-press thresholds) and buttons; SDL mouse and keyboard in window mode. Touch, the slide switch and the edge keys follow the board profile (`x4c-sim`: no touch, no switch). USB reports unplugged, the slide switch off. |
 | `HalStorage` (SD card) | a host folder: `$CROSSPOINT_SIM_SD` (`scripts/sim_shot.sh` sets it to a per-run copy of `sim/sd`). USB drive mode: unsupported. |
 | `HalClock`, `HalPowerManager`, `HalFrontlight`, `HalHaptics`, `HalMemory`, `HalTiltSensor`, `HalSystem` | the Mac clock (or `SIM_NOW`), battery 78 %, a present warm/cool frontlight that drives nothing, no motor, a roomy fake heap, no tilt sensor |
 | Audio output | the engine's `SIMULATOR` stand-in earphones, which take samples in real time. FLAC and MP3 decode for real; AAC is off (`CROSSFADE_AAC=0`). |

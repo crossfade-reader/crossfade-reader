@@ -54,7 +54,9 @@ void sheetFrame(const GfxRenderer& r, int top);
 
 // The confirmation card, centred on the page: a 2 px frame across the content width, the title, the item (quoted),
 // a grey message, then the buttons: two side by side (in the given order; mirrored right to left), more one under
-// the other. A filled button is the action, an outlined one the way out. Fills each button's box; returns the card's.
+// the other. A filled button is the action, an outlined one the way out. A label too long for its button takes two
+// lines in a taller button (a pair side by side stays as tall as each other). Fills each button's box; returns the
+// card's.
 struct DialogButton {
   const char* label = nullptr;
   bool filled = false;

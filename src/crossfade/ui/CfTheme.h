@@ -45,6 +45,10 @@ class CrossFadeTheme : public LyraTheme {
   // bar along the box's foot.
   Rect drawPopup(const GfxRenderer& renderer, const char* message) const override;
   void fillPopupProgress(const GfxRenderer& renderer, const Rect& layout, int progress) const override;
+  // No button hints, on a reader with keys too (8a): the ring shows where the keys are (CfFocus.h). Touch readers
+  // drew none before either. Their room goes back to the page (UITheme::getMetrics()).
+  void drawButtonHints(GfxRenderer&, const char*, const char*, const char*, const char*) const override {}
+  void drawSideButtonHints(const GfxRenderer&, const char*, const char*) const override {}
 };
 
 namespace cf {

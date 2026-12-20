@@ -21,6 +21,7 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "apps/audioui/ListKeys.h"
 #include "audio/AudioLog.h"
 #include "audio/AudioPlayer.h"
 #include "audio/CoverArt.h"
@@ -39,6 +40,7 @@ namespace {
 
 constexpr const char* kDir = "/.crosspoint/book-find";  // the covers' pictures (audio/CoverArt.cpp fits them whole)
 constexpr const char* kLanguageFile = "/.crosspoint/book-find/language.txt";
+constexpr const char* kHiddenFile = "/.crosspoint/book-find/hidden.txt";  // one book number a line
 constexpr const char* kBooksFolder = "/books";
 constexpr int kCoverFilesMax = 300;  // pictures kept before they are all let go (at most once a start)
 
@@ -303,7 +305,9 @@ void FindBooksActivity::onEnter() {
   hooks_.ctx = this;
   hooks_.acts = &FindBooksActivity::actsHook;
   hooks_.turns = &FindBooksActivity::turnsHook;
+  hooks_.keys = &FindBooksActivity::keysHook;
   loadLanguage();
+  loadHidden();
   loadOwned();
   // The pictures fetched for Find are let go now and then, all at once (they are small, and fetched again when a
   // book's page is opened): once per start-up, when there are more than kCoverFilesMax.
@@ -346,6 +350,7 @@ void FindBooksActivity::onEnter() {
       // From the Library search's row: Search's results for that text, the menu under them.
       snprintf(query_, sizeof(query_), "%s", startText_.c_str());
       if (push(Level::Search)) want(Job::List);
+      focus_.focus().focusOn(HitRow, 0);  // keys alone: the ring comes with the first book found
     }
   }
   audio::log::line("book find: opened (language %s, %d Library books known)", language_[0] ? language_ : "all",
@@ -403,6 +408,19 @@ void FindBooksActivity::pop() {
   freeFrame(stack_[depth_]);
   stack_[depth_] = Frame{};
   depth_--;
+  // A list a book left while its page was open (hideBook()): the page that holds the row the book was opened from
+  // (the next book now), within what is left. Worked out here, where this level's title sets its rows.
+  Frame& f = top();
+  if (f.trimmed && f.list) {
+    f.trimmed = false;
+    const int n = f.list->count();
+    const int per = std::max(1, rows(f.level));
+    if (f.keyId == HitRow) {
+      f.keyValue = static_cast<int16_t>(std::max(0, std::min<int>(f.keyValue, n - 1)));
+      f.first = f.keyValue / per * per;
+    }
+    if (f.first >= n) f.first = std::max(0, (n - 1) / per * per);
+  }
   dl_ = Dl::Choose;
   job_ = Job::None;
   cleanNext_ = true;
@@ -519,6 +537,7 @@ void FindBooksActivity::searchFor(const std::string& text) {
     return;
   }
   want(Job::List);
+  focus_.focus().focusOn(HitRow, 0);  // keys alone: the ring comes with the first book found
 }
 
 void FindBooksActivity::leave() {
@@ -607,6 +626,16 @@ void FindBooksActivity::loop() {
         break;
     }
     running_ = Job::None;
+    // Keys alone: a Confirm still held was pressed while the request waited. Where the frame had nothing to choose
+    // (the list or page coming: "Loading…") its release would choose a row the page had not shown: it is none. Where
+    // the page was up (its cover, a book coming in) it is the choice of the ringed one, as it was. (Before the
+    // repaint asked for below: the table is still the frame the request was made under.)
+    if (ui::focusShown() && mappedInput.isPressed(MappedInputManager::Button::Confirm)) {
+      RenderLock lock(*this);
+      bool any = false;
+      for (int i = 0; i < hits_.size() && !any; i++) any = !skipTarget(hits_.at(i), this);
+      if (!any) confirmUp_ = false;
+    }
     requestUpdate();
     afterRequest();
     return;
@@ -651,6 +680,12 @@ void FindBooksActivity::loop() {
     return;
   }
 
+  // 8a: a reader with keys alone works the page with them (keys()); the page turns below are the touch readers'.
+  if (ui::focusShown()) {
+    // Confirm up on a pass that took no key (so none was let go in it): the next release is a choice again.
+    if (!keys() && !confirmUp_ && !mappedInput.isPressed(MappedInputManager::Button::Confirm)) confirmUp_ = true;
+    return;
+  }
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     handleBack();
     return;
@@ -696,6 +731,10 @@ void FindBooksActivity::handleTap(const int x, const int y) {
     hit = *h;
   }
   haptic_feedback::touchAction();
+  onHit(hit);
+}
+
+void FindBooksActivity::onHit(const ui::Hit& hit) {
   switch (hit.id) {
     case HitMenu:
       tapMenu(hit.value);
@@ -937,6 +976,12 @@ void FindBooksActivity::afterRequest() {
     case findnet::InputKind::Turn:
       turnPage(in.dir);
       break;
+    case findnet::InputKind::Key: {
+      ui::FocusKey k;
+      k.kind = in.key;
+      handleKey(k);
+      break;
+    }
     case findnet::InputKind::None:
       break;
   }
@@ -1002,11 +1047,12 @@ bool FindBooksActivity::fetchInto(const char* url, pg::FeedReader& reader, bool&
   const bool read = whole && reader.finish();
   // The address without its query: the search text stays out of the log.
   const char* q = strchr(url, '?');
-  audio::log::line("book find: %.*s%s: %s%s%s, HTTP %d, %llu bytes in %lu ms, %d books (%d other entries)%s%s",
-                   static_cast<int>(q ? q - url : static_cast<long>(strlen(url))), url, q ? "?..." : "",
-                   readerBroken_ ? "not read" : radio::card::resultName(o.result), o.reason[0] ? ": " : "", o.reason,
-                   o.httpStatus, static_cast<unsigned long long>(o.bytes), static_cast<unsigned long>(millis() - t0),
-                   reader.added(), reader.skipped(), reader.error()[0] ? ", XML: " : "", reader.error());
+  audio::log::line(
+      "book find: %.*s%s: %s%s%s, HTTP %d, %llu bytes in %lu ms, %d books (%d left out, %d other entries)%s%s",
+      static_cast<int>(q ? q - url : static_cast<long>(strlen(url))), url, q ? "?..." : "",
+      readerBroken_ ? "not read" : radio::card::resultName(o.result), o.reason[0] ? ": " : "", o.reason, o.httpStatus,
+      static_cast<unsigned long long>(o.bytes), static_cast<unsigned long>(millis() - t0), reader.added(),
+      reader.leftOut(), reader.skipped(), reader.error()[0] ? ", XML: " : "", reader.error());
   return read || (whole && reader.added() > 0);
 }
 
@@ -1054,10 +1100,19 @@ void FindBooksActivity::runList(const bool more) {
     return;
   }
   auto* fresh = new (listMem) pg::BookList();
-  auto* reader = new (readerMem) pg::FeedReader(fresh);
   bool noWifi = false;
-  const bool read = fetchInto(url, *reader, noWifi);
-  reader->~FeedReader();
+  bool read = false;
+  // A page whose books were all left out (sound recordings, books known not to download) shows nothing: the next
+  // one is asked for at once, kFollowPages times at most, as a person would turn past it.
+  for (int follow = 0;; follow++) {
+    auto* reader = new (readerMem) pg::FeedReader(fresh);
+    reader->hide(hidden_, hiddenCount_);
+    read = fetchInto(url, *reader, noWifi);
+    const bool again = read && follow < pg::kFollowPages && pg::followOn(*reader, *fresh) &&
+                       snprintf(url, sizeof(url), "%s", fresh->next()) < static_cast<int>(sizeof(url));
+    reader->~FeedReader();
+    if (!again) break;
+  }
   free(readerMem);
   const bool cut = !read && lastCut_;
   if (read) {
@@ -1142,6 +1197,9 @@ void FindBooksActivity::runBook() {
       p.choice = pg::firstChoice(p.book);
       f.load = Load::Ready;
       if (!p.shownAuthor[0]) pg::displayName(p.book.author, p.shownAuthor, sizeof(p.shownAuthor));
+      // Nothing of it can be downloaded (its page says why): out of the lists from now on. A book in the Library
+      // stays (its page offers Read).
+      if (!pg::readable(p.book) && !p.owned && !p.path[0]) hideBook(f.bookId);
     } else if (cut) {
       f.load = Load::Empty;
     } else {
@@ -1492,11 +1550,73 @@ const char* FindBooksActivity::languageLabel() const {
   return language_[0] ? pg::languageName(language_) : tr(STR_LIBFIND_ALL_LANGUAGES);
 }
 
+// --- Books that cannot be downloaded ------------------------------------------------------------------------------
+
+void FindBooksActivity::loadHidden() {
+  hiddenCount_ = 0;
+  HalFile f = Storage.open(kHiddenFile, O_RDONLY);
+  if (!f) return;
+  uint32_t n = 0;
+  bool digits = false;
+  char buf[64];
+  for (int got = f.read(buf, sizeof(buf)); got > 0; got = f.read(buf, sizeof(buf))) {
+    for (int i = 0; i < got; i++) {
+      const char c = buf[i];
+      if (c >= '0' && c <= '9') {
+        n = n * 10 + static_cast<uint32_t>(c - '0');
+        digits = true;
+        continue;
+      }
+      if (digits && n && hiddenCount_ < kMaxHidden) hidden_[hiddenCount_++] = n;
+      n = 0;
+      digits = false;
+    }
+  }
+  if (digits && n && hiddenCount_ < kMaxHidden) hidden_[hiddenCount_++] = n;
+  f.close();
+}
+
+void FindBooksActivity::hideBook(const uint32_t id) {
+  if (!id) return;
+  bool known = false;
+  for (int i = 0; i < hiddenCount_ && !known; i++) known = hidden_[i] == id;
+  if (!known) {
+    // The last kMaxHidden: the oldest goes first.
+    if (hiddenCount_ == kMaxHidden) {
+      memmove(hidden_, hidden_ + 1, sizeof(hidden_[0]) * (kMaxHidden - 1));
+      hiddenCount_--;
+    }
+    hidden_[hiddenCount_++] = id;
+    Storage.mkdir(kDir);
+    HalFile f = Storage.open(kHiddenFile, O_WRONLY | O_CREAT | O_TRUNC);
+    if (f) {
+      char line[16];
+      for (int i = 0; i < hiddenCount_; i++) {
+        const int len = snprintf(line, sizeof(line), "%lu\n", static_cast<unsigned long>(hidden_[i]));
+        f.write(reinterpret_cast<const uint8_t*>(line), static_cast<size_t>(len));
+      }
+      f.close();
+    }
+  }
+  // Out of the lists under the page; the row it was opened from is the next book's now.
+  for (int d = 0; d < depth_; d++) {
+    Frame& f = stack_[d];
+    if (!f.list) continue;
+    const int at = f.list->removeId(id);
+    if (at < 0) continue;
+    f.trimmed = true;
+    if (f.keyId == HitRow && f.keyValue > at) f.keyValue--;
+  }
+  audio::log::line("book find: %lu cannot be downloaded: left out of lists (%d kept)", static_cast<unsigned long>(id),
+                   hiddenCount_);
+}
+
 // --- Drawing ------------------------------------------------------------------------------------------------------
 
 void FindBooksActivity::render(RenderLock&&) {
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   const Frame& f = top();
   if (f.level == Level::Book) {
@@ -1523,6 +1643,7 @@ void FindBooksActivity::render(RenderLock&&) {
         break;
     }
   }
+  focus_.ring(renderer, hits_, &ringBoxes_);  // keys alone (none on a touch reader)
   renderer.displayBuffer(cleanNext_.exchange(false) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   frames_.fetch_add(1);
 }
@@ -1588,6 +1709,9 @@ void FindBooksActivity::drawField(const int y) {
   const int tx = ui::kSide + 12 + 24 + 10;
   ui::textFrom(r, f, tx, centred(f, y, kFieldH), query_, kInk, ui::contentRight() - 12 - tx);
   hits_.add(ui::kSide, y, ui::contentW(), kFieldH, HitField);
+  // Keys alone: its ring clear of its frame.
+  ringBoxes_.add(ui::kSide - ui::kFocusOut, y - ui::kFocusOut, ui::contentW() + 2 * ui::kFocusOut,
+                 kFieldH + 2 * ui::kFocusOut, HitField);
 }
 
 void FindBooksActivity::drawState(const Frame& f, const int y) {
@@ -1711,7 +1835,15 @@ int FindBooksActivity::drawBookTop(const Page& p, const int y) {
       ui::chevronNext(r, mx0 + last + 6, my + (n - 1) * lineBox(af) + (lineBox(af) - 16) / 2);
     }
     my += n * lineBox(af);
-    if (tappable) hits_.add(ui::mx(mx0, mw), y, mw, my - y, HitAuthor);
+    if (tappable) {
+      hits_.add(ui::mx(mx0, mw), y, mw, my - y, HitAuthor);
+      // Keys alone: the ring round the name, 7 px of paper before it and above it (the cover 6 px further), its foot
+      // in the 4 px over the language's line.
+      constexpr int kBefore = 10;
+      constexpr int kAbove = 8;
+      ringBoxes_.add(ui::mx(mx0 - kBefore, mw + kBefore + ui::kFocusOut), y - kAbove, mw + kBefore + ui::kFocusOut,
+                     my - y + kAbove + 3, HitAuthor);
+    }
     my += 4;
   }
   if (p.book.language[0]) {
@@ -1770,6 +1902,8 @@ void FindBooksActivity::drawBook(const Frame& f) {
     y += 16;
     ui::button(r, x, y, w, buttonH, tr(STR_LIBFIND_READ), true);
     hits_.add(x, y, w, buttonH, HitButton);
+    ringBoxes_.add(x - ui::kFocusOut, y - ui::kFocusOut, w + 2 * ui::kFocusOut, buttonH + 2 * ui::kFocusOut,
+                   HitButton);  // keys alone: clear of the button
     y = statusRow(y + buttonH + 12, true, tr(STR_LIBFIND_IN_YOUR_LIBRARY), nullptr);
   } else if (p.book.copyrighted || (!pg::chosen(p.book, 0) && !pg::chosen(p.book, 1))) {
     // 5f: nothing to download, said plainly.
@@ -1806,6 +1940,9 @@ void FindBooksActivity::drawBook(const Frame& f) {
           if (!can) veil(r, sx + 2, y + 2, sw - 4, segH - 4);  // over 64 MB: not offered
         }
         if (can) hits_.add(sx, y, sw, segH, HitEdition, i);
+        // Keys alone: the choice is one target, its ring round both (Settings > Audio's Output).
+        ringBoxes_.add(x - ui::kFocusOut, y - ui::kFocusOut, w + 2 * ui::kFocusOut, segH + 2 * ui::kFocusOut,
+                       HitEdition, i);
       }
       r.fillRect(x + half, y, 1, segH, true);
       y += segH;
@@ -1841,6 +1978,8 @@ void FindBooksActivity::drawBook(const Frame& f) {
         break;
     }
     if (e || dl_ == Dl::Waiting || dl_ == Dl::Downloading) hits_.add(x, y, w, buttonH, HitButton);
+    ringBoxes_.add(x - ui::kFocusOut, y - ui::kFocusOut, w + 2 * ui::kFocusOut, buttonH + 2 * ui::kFocusOut,
+                   HitButton);  // keys alone: clear of the button
     y += buttonH;
     if (dl_ == Dl::Failed) {
       // 7a-18: internal RAM short for a moment (or the network busy) reads as what it is: a load to try again (the
@@ -1882,6 +2021,293 @@ void FindBooksActivity::drawBook(const Frame& f) {
     const int top = y + 16;
     const int maxLines = (ui::screenH() - kPageBottom - top) / lineBox(df);
     if (maxLines > 0) linesIn(r, df, x, top, w, p.book.summary, maxLines, lineBox(df));
+  }
+}
+
+// --- Keys alone (8a) -------------------------------------------------------------------------------------------------
+
+// Passed over by the keys: Search's field while its list is coming (the ring comes with the rows), and the edition
+// on the right when the one on the left is offered (the choice is one target).
+bool FindBooksActivity::skipTarget(const ui::Hit& hit, const void* self) {
+  const auto* me = static_cast<const FindBooksActivity*>(self);
+  if (hit.id == HitField) {
+    const Frame& f = me->top();
+    return f.load == Load::Loading || f.load == Load::Empty;
+  }
+  if (hit.id == HitEdition && hit.value != 0) {
+    for (int i = 0; i < me->hits_.size(); i++) {
+      if (me->hits_.at(i).id == HitEdition && me->hits_.at(i).value == 0) return true;
+    }
+  }
+  return false;
+}
+
+int FindBooksActivity::walkFocus(const int delta, const bool wrap) {
+  ui::HitFocus& focus = focus_.focus();
+  const int from = focus.find(hits_, skipTarget, this);
+  if (from < 0) return focus.settle(hits_, skipTarget, this);  // nothing ringed yet: the first target is the move
+  const int to = ui::walkStep(hits_, from, delta, wrap, rtl(), nullptr, nullptr, skipTarget, this);
+  if (to < 0 || to == from) return -1;
+  focus.focusOn(hits_.at(to).id, hits_.at(to).value);
+  focus.settle(hits_, skipTarget, this);
+  return to;
+}
+
+// A page after the one shown: rows held past it, or the next ones to ask for (as turnPage() turns).
+bool FindBooksActivity::pageAfter(const Frame& f) const {
+  if (!listLevel(f.level) && f.level != Level::Categories && f.level != Level::Language) return false;
+  const int n = rowCount(f);
+  const int next = f.first + rows(f.level);
+  if (next < n) return true;
+  return listLevel(f.level) && f.list && f.list->more() && f.load == Load::Ready && n > 0;
+}
+
+void FindBooksActivity::keyShowRow(const int index) {
+  Frame& f = top();
+  const int per = std::max(1, rows(f.level));
+  focus_.focus().focusOn(HitRow, index);
+  if (index / per * per == f.first) return;  // on this page: the ring moves
+  f.first = index / per * per;
+  if (f.list && f.list->count() > 0) f.load = Load::Ready;
+  if (++turnsSinceClean_ >= 5) {  // as turnPage()
+    turnsSinceClean_ = 0;
+    cleanNext_ = true;
+  }
+}
+
+void FindBooksActivity::keyBack() {
+  if (depth_ == 0) {
+    leave();
+    return;
+  }
+  {
+    RenderLock lock(*this);
+    pop();
+    focus_.focus().focusOn(top().keyId, top().keyValue);
+  }
+  requestUpdate();
+}
+
+bool FindBooksActivity::keys() {
+  const ui::FocusKey key = keyIn_.poll(mappedInput, millis());
+  if (key.kind == ui::FocusKey::Kind::None) return false;
+  handleKey(key);
+  return true;
+}
+
+// The render lock held. Up/Down: one target a press in reading order, the page following (ListKeys.h pagedStep()).
+// thisPageOnly (a key while a request waits): only a step that stays on the page shown is taken; false for one that
+// would show another page (nothing is done).
+bool FindBooksActivity::upDownKey(const bool down, const bool repeat, const bool thisPageOnly) {
+  using apps::audioui::PagedStep;
+  Frame& f = top();
+  ui::HitFocus& focus = focus_.focus();
+  const int from = focus.find(hits_, skipTarget, this);
+  const ui::Hit at = from >= 0 ? hits_.at(from) : ui::Hit{};
+  const bool menu = f.level == Level::Menu;
+  const bool listed = !menu && f.level != Level::Book;  // a level with rows in pages
+  const int n = rowCount(f);
+  const int per = std::max(1, rows(f.level));
+  if (from < 0) {
+    if (focus.settle(hits_, skipTarget, this) >= 0) requestUpdate();  // the first target
+    return true;
+  }
+  const bool ahead = ui::walkStep(hits_, from, down ? 1 : -1, false, rtl(), nullptr, nullptr, skipTarget, this) >= 0;
+  const bool firstRowLater = listed && at.id == HitRow && at.value == f.first && f.first > 0;
+  const bool shown = menu || (listed && f.first < n && (!listLevel(f.level) || f.load == Load::Ready));
+  const PagedStep step = apps::audioui::pagedStep(down, repeat, ahead, firstRowLater, listed && pageAfter(f), shown);
+  if (thisPageOnly) {
+    const auto elsewhere = [&](const int index) { return index / per * per != f.first; };
+    if (step == PagedStep::NextPage || step == PagedStep::PrevPage) return false;
+    if (!menu && step == PagedStep::First && elsewhere(0)) return false;
+    if (!menu && step == PagedStep::Last && elsewhere(std::max(0, n - 1))) return false;
+  }
+  switch (step) {
+    case PagedStep::Walk:
+      if (walkFocus(down ? 1 : -1, false) >= 0) requestUpdate();
+      break;
+    case PagedStep::Round:
+      if (walkFocus(down ? 1 : -1, true) >= 0) requestUpdate();
+      break;
+    case PagedStep::Stay:
+      break;
+    case PagedStep::NextPage: {
+      const int next = f.first + per;
+      if (next < n) {
+        keyShowRow(next);
+      } else {
+        // Past the last page held: the next 25, the ring on the first of them once they are here.
+        f.first = next;
+        focus.focusOn(HitRow, next);
+        want(Job::More);
+      }
+      requestUpdate();
+      break;
+    }
+    case PagedStep::PrevPage:
+      keyShowRow(std::min(n, f.first) - 1);
+      requestUpdate();
+      break;
+    case PagedStep::First:
+      if (menu) {
+        focus.focusOn(HitMenu, 0);
+      } else {
+        keyShowRow(0);
+      }
+      requestUpdate();
+      break;
+    case PagedStep::Last:
+      if (menu) {
+        focus.focusOn(HitMenu, kMenuItems - 1);
+      } else {
+        keyShowRow(n - 1);
+      }
+      requestUpdate();
+      break;
+  }
+  return true;
+}
+
+void FindBooksActivity::handleKey(const ui::FocusKey& key) {
+  using Key = ui::FocusKey::Kind;
+  if (key.kind == Key::Back) {
+    keyBack();
+    return;
+  }
+  RenderLock lock(*this);
+  Frame& f = top();
+  ui::HitFocus& focus = focus_.focus();
+  const int from = focus.find(hits_, skipTarget, this);
+  const ui::Hit at = from >= 0 ? hits_.at(from) : ui::Hit{};
+  const bool listed = f.level != Level::Menu && f.level != Level::Book;  // a level with rows in pages
+  switch (key.kind) {
+    case Key::Up:
+    case Key::Down:
+      upDownKey(key.kind == Key::Down, key.repeat, false);
+      return;
+    case Key::Left:
+    case Key::Right: {
+      const int step = ui::sideStep(key.kind == Key::Right, rtl());
+      if (from >= 0 && at.id == HitEdition && f.page) {
+        // The edition on that side of the chosen one, when it is offered (as a tap on it).
+        const int to = apps::audioui::pairSide(f.page->choice, step);
+        if (to >= 0 && pg::chosen(f.page->book, to)) {
+          f.page->choice = to;
+          if (dl_ == Dl::Failed) dl_ = Dl::Choose;
+          requestUpdate();
+        }
+        return;
+      }
+      if (!listed) return;
+      const int before = f.first;
+      const bool row = from >= 0 && at.id == HitRow;
+      lock.unlock();
+      turnPage(step);  // a page before or after (none past the ends; the next ones asked for past the last held)
+      RenderLock again(*this);
+      if (row && top().first != before) focus.focusOn(HitRow, top().first);
+      return;
+    }
+    case Key::Confirm: {
+      if (!confirmUp_) {
+        confirmUp_ = true;  // pressed while a request waited, let go after it: not a choice
+        return;
+      }
+      if (from < 0 || key.repeat) return;
+      ui::Hit hit = at;
+      if (at.id == HitEdition && f.page) {
+        // Confirm on the choice picks the other one, as a tap on it (when it is offered).
+        const int other = f.page->choice == 0 ? 1 : 0;
+        if (!pg::chosen(f.page->book, other)) return;
+        hit.value = static_cast<int16_t>(other);
+      }
+      f.keyId = at.id;  // where Back brings the ring to this level
+      f.keyValue = at.value;
+      const int depth = depth_;
+      lock.unlock();
+      onHit(hit);
+      RenderLock again(*this);
+      const Frame& now = top();
+      if (depth_ > depth) {
+        // A level opened: the ring on the book's button, the language chosen, or its first row (once drawn).
+        if (now.level == Level::Book) {
+          focus.focusOn(HitButton, 0);
+        } else if (now.level == Level::Language) {
+          focus.focusOn(HitRow, language_[0] ? pg::languageIndex(language_) + 1 : 0);
+        } else {
+          focus.focusOn(HitRow, now.first);
+        }
+      } else if (depth_ < depth) {
+        focus.focusOn(now.keyId, now.keyValue);  // a language chosen: back on the menu's Language
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+// A key while a request waits (findnet). Only one that does what a tap does ends it (afterRequest() hands it to
+// handleKey(); S2, as acts() for a tap): Confirm on a target, Left/Right turning a list's page or picking the other
+// edition, Up/Down past the page's end (another page). Up/Down on the page move the ring and the request goes on.
+// While the page's cover comes in Confirm is held for it, as a tap that stays on the page is (B1); while a book comes
+// in the ring moves on its page and the download goes on: Confirm on its button stops it (as a tap), on Download
+// faster turns Bluetooth off. A Confirm pressed while an earlier request waited and let go in this one is no choice.
+bool FindBooksActivity::keysHook(void* self, const ui::FocusKey::Kind key) {
+  using Key = ui::FocusKey::Kind;
+  auto* me = static_cast<FindBooksActivity*>(self);
+  RenderLock lock(*me);
+  if (key == Key::Confirm && !me->confirmUp_) {
+    me->confirmUp_ = true;
+    return false;
+  }
+  ui::HitFocus& focus = me->focus_.focus();
+  const int at = focus.find(me->hits_, skipTarget, me);
+  const ui::Hit hit = at >= 0 ? me->hits_.at(at) : ui::Hit{};
+  if (me->running_ == Job::Cover && key == Key::Confirm && at >= 0 && hit.id != HitAuthor) {
+    if (!me->tapHeld_) {
+      me->tapHeld_ = true;
+      me->tapX_ = hit.x + hit.w / 2;
+      me->tapY_ = hit.y + hit.h / 2;
+      me->tapAtMs_ = millis();
+    }
+    return false;
+  }
+  if (me->running_ == Job::Download) {
+    if (key == Key::Confirm) {
+      if (at >= 0 && hit.id == HitFaster) {
+        lock.unlock();
+        me->fasterTap();
+        return false;
+      }
+      return at >= 0 && hit.id == HitButton;
+    }
+    if ((key == Key::Up || key == Key::Down) && me->walkFocus(key == Key::Down ? 1 : -1, true) >= 0) {
+      me->requestUpdate();
+    }
+    return false;
+  }
+  bool any = false;
+  for (int i = 0; i < me->hits_.size() && !any; i++) any = !skipTarget(me->hits_.at(i), me);
+  if (!any) return false;
+  const Frame& f = me->top();
+  switch (key) {
+    case Key::Confirm:
+      return at >= 0;
+    case Key::Left:
+    case Key::Right: {
+      const int step = ui::sideStep(key == Key::Right, rtl());
+      if (at >= 0 && hit.id == HitEdition && f.page) {
+        const int to = apps::audioui::pairSide(f.page->choice, step);
+        return to >= 0 && pg::chosen(f.page->book, to);
+      }
+      const bool listed = f.level != Level::Menu && f.level != Level::Book;
+      return listed && (step < 0 ? f.first > 0 : me->pageAfter(f));
+    }
+    case Key::Up:
+    case Key::Down:
+      return !me->upDownKey(key == Key::Down, false, true);  // moved on this page: the request goes on
+    default:
+      return false;
   }
 }
 

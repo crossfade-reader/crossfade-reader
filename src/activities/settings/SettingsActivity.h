@@ -46,6 +46,9 @@ enum class SettingAction {
   AppSetup,  // CrossFade: Settings > Display > App set-up, on every Home theme (CfAppSetupActivity): the city, the
              // calendars, the star sign and the transit stops
   HomeIndex,   // CrossFade: Settings > Display > Home index (the Index Home theme's city, shortcuts and Calendars)
+#if FREEINK_DEVICE_EEGO_A4
+  CalibrateDisplay,
+#endif
 };
 
 struct SettingInfo {
@@ -208,7 +211,7 @@ class SettingsActivity final : public UiListActivity {
   bool quickResumeTimeoutAutoEnabled = false;
 
   OptionPopup optionPopup;
-  bool redrawFontPopupBackground = false;
+  bool redrawPopupBackground = false;
 
   // Row structure (label/actionValue), rebuilt only when the setting list
   // changes; rowValues_ holds the live value text, refreshed every

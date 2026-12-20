@@ -20,7 +20,8 @@ class HalGPIO {
   inline bool deviceIsX3() const { return _deviceType == DeviceType::X3; }
   inline bool deviceIsX4() const { return _deviceType == DeviceType::X4; }
   bool isXteinkDevice() const { return false; }
-  bool hasEdgeSideButtons() const { return false; }
+  // As lib/hal/HalGPIO.cpp: the X4 Classic (x4c-sim) has its page keys on the edges; the Picco does not.
+  bool hasEdgeSideButtons() const { return BoardConfig::isX4Classic(); }
 
   void begin();
   void prepareForDeepSleep() {}
@@ -35,9 +36,10 @@ class HalGPIO {
   unsigned long getHeldTime() const;
   unsigned long getPowerButtonHeldTime() const;
   bool rawInputActive() { return false; }
-  bool hasTouch() const { return true; }
+  // From the board profile, as the firmware's: the Picco has touch and a slide switch, the X4 Classic neither.
+  bool hasTouch() const { return BoardConfig::hasTouch(); }
   bool hasHomeKey() const { return false; }
-  bool hasToggleSwitch() const { return true; }
+  bool hasToggleSwitch() const { return BoardConfig::ACTIVE.input.toggleSwitch >= 0; }
   bool isToggleSwitchOn() const { return false; }
   bool wasHomeKeyPressed() const { return false; }
   bool wasHomeKeyTapped() const { return false; }
@@ -76,6 +78,7 @@ class HalGPIO {
   void beginFrame();  // once per main-loop iteration: clears the press/release/tap edge latches
   // Injection (main thread; applied by the next update()). Coordinates are in the user-visible
   // portrait frame (480x800 for the default orientation), converted with the renderer's orientation.
+  // A board without a touchscreen (x4c-sim) drops the touch ones.
   void simTouchDown(int lx, int ly);
   void simTouchMove(int lx, int ly);
   void simTouchUp();

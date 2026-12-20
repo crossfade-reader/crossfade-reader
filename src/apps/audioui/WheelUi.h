@@ -13,6 +13,7 @@
 
 #include "AudioUi.h"
 #include "audio/AudioPlayer.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace apps::audioui {
@@ -42,6 +43,9 @@ void drawWheel(AppCanvas& d, int width, Icon left, Icon right, const char* leftL
                const char* rightLabel = nullptr);
 // The ring's "MENU" at its top, letter-spaced (a word set right to left: whole).
 void drawMenuWord(AppCanvas& d);
+// The box the word takes as drawMenuWord() sets it: its width as set, a line of its face high (the keys' ring round
+// MENU, AudioKeys.h addWheelKeys()).
+void menuWordBox(AppCanvas& d, int& x, int& y, int& w, int& h);
 // A list above the wheel (the Music menu's): rows of kListRowH from kListTop, the cursor row solid.
 // label(i, out, cap) gives row i's text; chevrons: draw the ">" at the right of each row (right to left, cf::rtl():
 // the text at the right and the chevron at the left, pointing left).

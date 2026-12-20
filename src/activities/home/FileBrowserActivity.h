@@ -53,13 +53,13 @@ class FileBrowserActivity final : public UiListActivity {
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   void onRowLongPress(int index) override;
-#if FREEINK_CAP_TOUCH
   const char* backLabelOverride() const override;
   mutable char parentName_[64] = {};
   // A folder opens.
   bool cfRowOpens(const int index) const override {
     return index >= 0 && index < static_cast<int>(files.size()) && !files[index].empty() && files[index].back() == '/';
   }
+#if FREEINK_CAP_TOUCH
   bool canSwipeDelete(int index) const override { return mode == Mode::Books && index >= 0 && index < listCount(); }
   void swipeDelete(int index) override;
 #endif

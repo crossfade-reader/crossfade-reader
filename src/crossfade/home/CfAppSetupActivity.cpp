@@ -93,17 +93,26 @@ void CfAppSetupActivity::loop() {
     finish();
     return;
   }
-  int tx = 0;
-  int ty = 0;
-  if (!mappedInput.wasScreenTapped(tx, ty)) return;
   ui::Hit hit{};
-  {
-    RenderLock lock(*this);
-    const ui::Hit* h = hits_.find(tx, ty);
-    if (!h) return;
-    hit = *h;
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
   }
-  haptic_feedback::touchAction();
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    hit = key.hit;
+  } else {
+    int tx = 0;
+    int ty = 0;
+    if (!mappedInput.wasScreenTapped(tx, ty)) return;
+    {
+      RenderLock lock(*this);
+      const ui::Hit* h = hits_.find(tx, ty);
+      if (!h) return;
+      hit = *h;
+    }
+    haptic_feedback::touchAction();
+  }
   if (hit.id == HitRow && hit.value >= 0 && hit.value < RowCount) open(static_cast<Row>(hit.value));
 }
 
@@ -143,6 +152,7 @@ void CfAppSetupActivity::render(RenderLock&&) {
     hits_.add(left, y, right - left, h, HitRow, i);
     y += h;
   }
+  focus_.ring(renderer, hits_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

@@ -12,6 +12,7 @@
 #include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
 #if CROSSFADE_AUDIO
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfList.h"
 #endif
 
@@ -81,6 +82,9 @@ inline void buildCfValueSheet(UiAppHost::UiScreen& screen, const UiSliderDialogS
   const int percent = std::max(0, std::min(100, spec.value * 100 / max));
   const int barY = top + barTop;
   ui::bar(r, ui::kSide, barY, ui::contentW(), kBarH, percent);
+  // 8a, a reader without a touchscreen: the keys' ring on the bar they move (Left/Right a small step, Up/Down a large
+  // one); Confirm takes the value, Back leaves it.
+  if (ui::focusShown()) ui::focusRing(r, ui::kSide, barY, ui::contentW(), kBarH, ui::kFocusOut);
   // The whole band, a finger's height: a touch a little off the bar still sets it.
   screen.frame().hit(fui::Rect{static_cast<int16_t>(ui::kSide), static_cast<int16_t>(barY + kBarH / 2 - 22),
                                static_cast<int16_t>(ui::contentW()), 44},

@@ -43,6 +43,9 @@ struct State {
   int16_t pressedValue = INT16_MIN;  // the value of the key drawn pressed (none: INT16_MIN, no key has it)
 };
 
+// Whether the key is drawn black (Done; the other way round when it is the pressed key).
+bool keyDark(const freeink::ui::KeyboardKey& key, const State& st);
+
 // One key, drawn in its box (r: the renderer the activity draws with).
 void drawKey(const GfxRenderer& r, int x, int y, int w, int h, const freeink::ui::KeyboardKey& key, const State& st);
 
@@ -140,6 +143,11 @@ void draw(Frame& frame, const GfxRenderer& r, const freeink::ui::KeyboardLayout&
     }
   });
 }
+
+// The box of the key at row, col of the layout as draw() places it (kKeyH high); false when that key is not drawn.
+// 8a: the keys' selection (KeyboardEntryActivity selRow, selCol), ringed on a reader without a touchscreen.
+bool keyBoxAt(const freeink::ui::KeyboardLayout& layout, int top, const State& st, int row, int col, int& x, int& y,
+              int& w, int& h);
 
 // The box of the key with this value as draw() places it (kKeyH high); false when the layout has no such key.
 bool keyBox(const freeink::ui::KeyboardLayout& layout, int top, const State& st, int16_t value, int& x, int& y, int& w,

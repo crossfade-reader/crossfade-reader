@@ -7,6 +7,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 #include <Utf8.h>
 
 #include <algorithm>
@@ -35,14 +36,16 @@ constexpr size_t SELECTION_PAGE_WINDOW = 3;
 // ASCII tokens need separators; Han/Kana tokens take at least three bytes.
 constexpr size_t MAX_PLAIN_WORDS = (MAX_LINE_BYTES + 1) / 2;
 
-// Styled-path ceiling: the laid-out Pages keep the whole definition resident
-// (TextBlock arenas ≈ text + ~7 bytes/word plus per-line objects), roughly
-// doubling the string's footprint while this activity is stacked over the
-// reader and word-select. Bigger definitions take the span-based plain-text
-// path, which holds no per-page copies.
-constexpr size_t MAX_STYLED_HTML_BYTES = 16 * 1024;
+// Styled-path ceiling: the dictionary's own (Dictionary::MAX_DEFINITION_BYTES,
+// asserted below). The laid-out Pages are on the card (DictionaryPages), so a
+// definition's length costs card space and layout time, not RAM. A longer text
+// (a catalogue description opened from DetailsActivity) takes the span-based
+// plain-text path.
+constexpr size_t MAX_STYLED_HTML_BYTES = 64 * 1024;
 
 }  // namespace
+
+static_assert(MAX_STYLED_HTML_BYTES == Dictionary::MAX_DEFINITION_BYTES, "every definition the dictionary gives fits");
 
 // Heap-owned only while preparing plain selection pages; keep the loop task's stack small.
 struct DictionaryDefinitionActivity::PlainSelectionLine {
@@ -153,6 +156,9 @@ bool DictionaryDefinitionActivity::prepareDefinition(Definition& next, const boo
 
 void DictionaryDefinitionActivity::onExit() {
   Activity::onExit();
+  // The styled pages' file goes with the viewer.
+  content.pages.clear();
+  content.shown.reset();
   if (auto* fcm = renderer.getFontCacheManager()) {
     fcm->releaseSdFontCaches();
   }
@@ -196,6 +202,8 @@ bool DictionaryDefinitionActivity::layoutHtmlPages(Definition& next) {
   }
   definition.clear();
   definition.shrink_to_fit();
+  next.shown.reset();
+  next.shownIndex = -1;
   next.totalPages = static_cast<int>(pages.size());
   next.currentPage = 0;
   return true;
@@ -555,9 +563,21 @@ void DictionaryDefinitionActivity::startSelection(const int x, const int y) {
     }
     pages = lookup->selectionPages;
   } else {
-    pages = std::span(content.pages)
-                .subspan(content.selectionPage,
-                         std::min<size_t>(SELECTION_PAGE_WINDOW, content.pages.size() - content.selectionPage));
+    // The styled pages the selection may span, from the card: otherwise only the page on screen is in RAM.
+    psram::Scope psramFirst;
+    const size_t count = std::min<size_t>(SELECTION_PAGE_WINDOW, content.pages.size() - content.selectionPage);
+    lookup->selectionPages.reserve(count);
+    for (size_t p = 0; p < count; ++p) {
+      auto page = content.pages.load(content.selectionPage + p);
+      if (!page) {
+        LOG_ERR("DICT", "Cannot load definition pages for selection");
+        lookup->selectionPages.clear();
+        showMessage(StrId::STR_DICT_READ_FAILED);
+        return;
+      }
+      lookup->selectionPages.push_back(std::move(page));
+    }
+    pages = lookup->selectionPages;
   }
   const auto body = bodyArea();
   auto selection =
@@ -677,12 +697,11 @@ void DictionaryDefinitionActivity::loop() {
 // for the real paint.
 void DictionaryDefinitionActivity::drawBody(const int fontId, const int x, const int startY,
                                             const int currentPage) const {
-  const auto& pages = content.pages;
   const auto& lines = content.lines;
   const auto& definition = content.text;
   const int linesPerPage = content.linesPerPage;
-  if (!pages.empty()) {
-    pages[currentPage]->render(renderer, fontId, x, startY);
+  if (!content.pages.empty()) {
+    if (content.shown) content.shown->render(renderer, fontId, x, startY);
     return;
   }
   const int lineHeight = renderer.getLineHeight(fontId, PLAIN_TEXT_LINE_SPACING);
@@ -703,6 +722,13 @@ void DictionaryDefinitionActivity::drawBody(const int fontId, const int x, const
 void DictionaryDefinitionActivity::render(RenderLock&&) {
   const int currentPage = std::atomic_ref(content.currentPage).load();
   const int totalPages = content.totalPages;
+  if (!content.pages.empty() && content.shownIndex != currentPage) {
+    // One styled page in RAM at a time, read from the card as a chapter's page is (Section::loadPage).
+    content.shown.reset();
+    psram::Scope psramFirst;
+    content.shown = content.pages.load(currentPage);
+    content.shownIndex = content.shown ? currentPage : -1;
+  }
   renderer.clearScreen();
 
   const auto& metrics = UITheme::getInstance().getMetrics();

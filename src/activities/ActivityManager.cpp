@@ -411,8 +411,8 @@ void ActivityManager::goToFileBrowser(std::string path) {
 
 void ActivityManager::goToLibrary(const bool returnToPlace) {
 #if CROSSFADE_AUDIO
-  // The CrossFade Library is used by touch; a board without touch keeps the stock one.
-  if (cf::active() && mappedInput.hasTouch()) {
+  // The CrossFade Library, worked by touch or, on a board without touch, by the keys (8a).
+  if (cf::active()) {
     auto library = makeUniqueNoThrow<cf::library::CfLibraryActivity>(renderer, mappedInput, returnToPlace);
     if (!library) {
       LOG_ERR("ACT", "OOM: library activity");
@@ -482,6 +482,10 @@ void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::
 }
 
 void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
+#if CROSSFADE_AUDIO
+  // 8a, keys: a book opened after Home was shown is not one opened from the Library (Back in it goes Home).
+  cf::library::forgetLibraryBook();
+#endif
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
     const auto& activityName = currentActivity->name;
     if (activityName == "FileBrowser") {

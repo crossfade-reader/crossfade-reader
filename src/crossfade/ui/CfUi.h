@@ -98,8 +98,11 @@ int pageHeader(const GfxRenderer& r, int top, const char* backLabel, const char*
 // Registers it as the header back target, as pageHeader does.
 void backLink(const GfxRenderer& r, int x, int top, int h, const char* label);
 
-// Uppercase grey label; padTop / padBottom as the mock-ups' padding. Returns the y after it.
-int sectionLabel(const GfxRenderer& r, int y, int padTop, int padBottom, const char* text);
+// Uppercase grey label; padTop / padBottom as the mock-ups' padding. Returns the y after it. maxLines > 1: a label
+// wider than the content wraps to that many lines (a page that lays out from the y returned, with the height for it).
+int sectionLabel(const GfxRenderer& r, int y, int padTop, int padBottom, const char* text, int maxLines = 1);
+// The height sectionLabel() takes with these arguments.
+int sectionLabelHeight(const GfxRenderer& r, int padTop, int padBottom, const char* text, int maxLines = 1);
 
 // How a row reads. Quiet: a status line in a row's place ("Looking…", "None found"): its label and chevron at
 // kGrey (small text comes out black without the panel's greys). Off: a control that is there but cannot be used
@@ -162,8 +165,10 @@ inline void segmentSpan(const int* segX, const int n, const int i, int& x, int& 
 // A 2 px bordered bar with the first percent filled.
 void bar(const GfxRenderer& r, int x, int y, int w, int h, int percent);
 // A bordered button with centred text; buttonHeight() is the card and dialog buttons' height at the chosen text
-// size (48 at the least).
+// size (48 at the least). A label too wide for one line is shortened with "…", unless the button is as tall as
+// buttonHeight(r, w, label) gives for it: then it takes two lines (the dialog card's buttons).
 int buttonHeight();
+int buttonHeight(const GfxRenderer& r, int w, const char* label);
 void button(const GfxRenderer& r, int x, int y, int w, int h, const char* label, bool inverted = false);
 
 // Card: 2 px border at x = kSide, width contentW(). Title (20 px bold) with a right status, a grey note,
@@ -180,6 +185,9 @@ void button(const GfxRenderer& r, int x, int y, int w, int h, const char* label,
 int card(const GfxRenderer& r, int y, const char* title, const char* status, const char* note, const char* buttonLabel,
          int& btnY, bool measureOnly = false, bool statusBelow = false, bool brandMark = false, bool dim = false,
          int reservedNoteH = 0, int* noteTopOut = nullptr);
+// The card's button as drawn, from the btnY card() gave (the keys' ring goes around it).
+inline int cardButtonX() { return kSide + 2 + 18; }
+inline int cardButtonW() { return contentW() - 4 - 36; }
 
 // "1 of 2" footer with a "next" link. pageIndex is 0-based.
 void pageFooter(const GfxRenderer& r, int pageIndex, int pageCount, const char* nextLabel);

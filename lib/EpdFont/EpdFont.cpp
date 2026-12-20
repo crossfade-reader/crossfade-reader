@@ -7,7 +7,7 @@
 #include "ShapingTokens.h"
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
-                            int* maxY, const EpdFont* fallback) const {
+                            int* maxY, const EpdFont* fallback, const bool replaceMissing) const {
   *minX = startX;
   *minY = startY;
   *maxX = startX;
@@ -36,7 +36,10 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
 
     EpdGlyph solidFallback;
     const EpdFont* face = fontForCodepoint(cp, fallback);
-    if (fallback && !face) continue;
+    if (fallback && !face) {
+      if (!replaceMissing || isCombining) continue;
+      face = this;
+    }
     const EpdGlyph* glyph = face->getGlyphMetrics(cp, solidFallback);
     if (!glyph) {
       // Keep cursor movement stable when a base glyph is missing, but don't attach subsequent
@@ -86,10 +89,11 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   }
 }
 
-void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback) const {
+void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback,
+                                const bool replaceMissing) const {
   int minX = 0, minY = 0, maxX = 0, maxY = 0;
 
-  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback);
+  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback, replaceMissing);
 
   *w = maxX - minX;
   *h = maxY - minY;

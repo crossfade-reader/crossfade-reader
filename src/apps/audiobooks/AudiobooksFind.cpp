@@ -61,6 +61,7 @@ namespace apps::audiobooks {
 using namespace apps::audioui;
 namespace lv = librivox;
 namespace findnet = apps::podcasts::findnet;
+using Kind = cf::ui::FocusKey::Kind;
 
 namespace {
 
@@ -180,6 +181,9 @@ struct AudiobooksApp::FindState {
     bool noWifi = false;
     bool moreFailed = false;       // the next page could not be read
     lv::BookList* list = nullptr;  // list levels (PSRAM)
+    // 8a, keys alone: the target the ring was on when a level was opened over this one (Back brings it there again).
+    int16_t keyId = 0;
+    int16_t keyValue = 0;
   };
   static constexpr int kMaxDepth = 6;
 
@@ -369,6 +373,8 @@ void AudiobooksApp::openFind() {
   f.hooks.ctx = this;
   f.hooks.acts = &AudiobooksApp::findActsHook;
   f.hooks.turns = &AudiobooksApp::findTurnsHook;
+  f.hooks.keys = &AudiobooksApp::findKeysHook;
+  keys_.focusOn(kKeyFindMenu, 0);  // keys alone: the menu opens with the ring on Search
   // The language chosen last; at first the reader's interface language's when LibriVox has books in it.
   char saved[48] = "";
   {
@@ -424,6 +430,7 @@ void AudiobooksApp::closeFind() {
     find_->job = FindState::Job::None;
   }
   screen_ = Screen::Library;
+  keys_.focusOn(kKeyFind);  // keys alone: the ring back on the Find row
   covers_.clear();
   full_ = true;
 }
@@ -524,6 +531,9 @@ void AudiobooksApp::drawFind() {
   f.buttonY = -1;
   f.statusY = -1;
   const FindState::Frame& fr = f.top();
+  // Keys alone: a list that is coming has no targets (the ring comes with its rows).
+  const bool keyed = !FindState::listLevel(fr.level) || fr.load == FindState::Load::Ready ||
+                     fr.load == FindState::Load::Failed;
   if (fr.level == FLevel::Page) {
     drawFindPage();
   } else {
@@ -550,6 +560,8 @@ void AudiobooksApp::drawFind() {
       }
       d_.drawFastVLine(mirrorX(d_, f.segX + tw, 1), sy, kSegH, true);
       titleW = width_ - 2 * kPageMargin - f.segW - 12;
+      // Keys alone: the choice is one target (Left/Right pick a side, Confirm the other: Settings > Audio's Output).
+      if (keyed) keys_.add(mirrorX(d_, f.segX, f.segW), sy, f.segW, kSegH, kKeyFindSegment);
     }
     drawPageHeader(d_, width_, f.title(f.depth), f.back(), titleW);
     if (fr.level == FLevel::Results) {
@@ -560,6 +572,8 @@ void AudiobooksApp::drawFind() {
       magnifier(d_, mirrorX(d_, kPageMargin + 14, 22), fy + (kFieldH - 22) / 2, 22);
       const Face qf = bodyFace();
       textFrom(d_, qf, kPageMargin + 46, fy + (kFieldH - lineHeight(d_, qf)) / 2, f.query, w - 46 - 14);
+      // Keys alone: its ring clear of its frame.
+      if (keyed) keys_.add(kPageMargin, fy - cf::ui::kFocusOut, w, kFieldH + 2 * cf::ui::kFocusOut, kKeyFindField);
     }
     f.coversDirty = true;  // 7a-19: the rows shown may have changed
     if (fr.level == FLevel::Menu) {
@@ -603,6 +617,7 @@ void AudiobooksApp::drawFindMenu() {
     textFrom(d_, tf, tx, y + (f.menuH - lineHeight(d_, tf)) / 2, labels[i], labelW);
     chevron(d_, width_, y, f.menuH);
     if (i + 1 < kMenuItems) d_.drawFastHLine(kPageMargin, y + f.menuH - 1, width_ - 2 * kPageMargin, true);
+    keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, f.menuH, kKeyFindMenu, i);  // keys alone
   }
   // The credit LibriVox asks for, at the foot over a rule (wrapped, never cut).
   const Face cf = metaFace();
@@ -644,6 +659,7 @@ void AudiobooksApp::drawFindState(const int y) {
     const int bx = mirrorX(d_, kPageMargin, f.tryAgainW);
     thickRect(d_, bx, by, f.tryAgainW, kTryAgainH, 2, true);
     textCenter(d_, bf, bx + f.tryAgainW / 2, by + (kTryAgainH - lineHeight(d_, bf)) / 2, tr(STR_CF_RS_TRY_AGAIN));
+    keys_.add(bx, by, f.tryAgainW, kTryAgainH, kKeyFindTry);  // keys alone
     return;
   }
   textFrom(d_, tf, kPageMargin, y, tr(STR_ABFIND_NO_BOOKS_FOUND), w);
@@ -718,6 +734,8 @@ void AudiobooksApp::drawFindBookRow(const int y, const int i, const bool rule) {
   if (meta.second[0]) textFrom(d_, metaFace(), tx, ty + layout_.metaLine, meta.second, tw);
   if (e.onCard) findCheck(d_, mirrorX(d_, width_ - kPageMargin - kCheck, kCheck), y + (h - kCheck) / 2, kCheck);
   if (rule) d_.drawFastHLine(kPageMargin, y + h - 1, width_ - 2 * kPageMargin, true);
+  // Keys alone; not while the list is asked for again (Title | Author: its rows stay until the new ones come).
+  if (f.top().load != FindState::Load::Loading) keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyFindRow, i);
 }
 
 // One line (frames 4b, 4e): a genre (a chevron), or a language (the ✓ on the one chosen).
@@ -742,6 +760,7 @@ void AudiobooksApp::drawFindLineRow(const int y, const int i, const bool rule) {
     chevron(d_, width_, y, h);
   }
   if (rule) d_.drawFastHLine(kPageMargin, y + h - 1, width_ - 2 * kPageMargin, true);
+  keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyFindRow, i);  // keys alone
 }
 
 // A LibriVox book's page (frames 5a-5f): the title on as many lines as it takes (up to four), the cover with the
@@ -880,6 +899,8 @@ void AudiobooksApp::drawFindPage() {
     outlined(tr(STR_LIBFIND_NOT_AVAILABLE));
     f.buttonY = -1;
   }
+  // Keys alone: the ring on the page's one button whatever it says (clear of its frame), Confirm as a tap on it.
+  keys_.add(kPageMargin, by - cf::ui::kFocusOut, w, kButtonH + 2 * cf::ui::kFocusOut, kKeyFindButton);
   // 7a-18: the book coming in with nothing of it on the card yet: its time left under the button, once known. Then,
   // with Bluetooth on and nothing playing, the row that turns Bluetooth off for speed.
   if (qi >= 0 && q.at(qi).done == 0 && q.stateAt(qi) == dlq::State::Running) {
@@ -1002,6 +1023,7 @@ void AudiobooksApp::findSearchFor(const char* text) {
   while (f.depth > 0) f.pop();
   f.push(FLevel::Results);
   f.want(FindState::Job::List);
+  keys_.focusOn(kKeyFindRow, 0);  // keys alone: the ring comes with the first book found
   full_ = true;
 }
 
@@ -1240,6 +1262,7 @@ void AudiobooksApp::noteFindStatusRow(const int y, const int h) {
   if (!find_) return;
   find_->statusY = y;
   find_->statusH = h;
+  keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyFindStatus);  // keys alone: it opens Downloads
 }
 
 void AudiobooksApp::destroyFind() {
@@ -1623,6 +1646,7 @@ bool AudiobooksApp::findCoverStep() {
                      radio::card::resultName(o.result), o.reason, f.coverFailsInRow,
                      again ? ": asked again once the network is back" : "");
   }
+  findRequestDone();
   const findnet::Input in = findnet::takeInput();
   if (in.kind == findnet::InputKind::None) return false;
   switch (in.kind) {
@@ -1634,6 +1658,9 @@ bool AudiobooksApp::findCoverStep() {
       break;
     case findnet::InputKind::Turn:
       findTurn(in.dir);
+      break;
+    case findnet::InputKind::Key:
+      findInputKey(in.key);
       break;
     case findnet::InputKind::None:
       break;
@@ -1659,6 +1686,9 @@ void AudiobooksApp::findAfterRequest() {
       return;
     case findnet::InputKind::Turn:
       findTurn(in.dir);
+      return;
+    case findnet::InputKind::Key:
+      findInputKey(in.key);
       return;
     case findnet::InputKind::None:
       break;
@@ -1693,6 +1723,7 @@ bool AudiobooksApp::runFindRequest() {
     case FindState::Job::None:
       break;
   }
+  findRequestDone();
   findAfterRequest();
   full_ = true;
   return true;
@@ -1704,6 +1735,12 @@ bool AudiobooksApp::runFindRequest() {
 bool AudiobooksApp::findTick() {
   if (!find_ || screen_ != Screen::Find) return false;
   findnet::shown();
+  // Keys alone: Confirm is up on a pass after a request (tick() runs on a pass that took no key, so none was let go).
+  if (!findConfirmUp_ && !mappedInputManager.isPressed(MappedInputManager::Button::Confirm)) findConfirmUp_ = true;
+  if (findKeyMoved_) {
+    findKeyMoved_ = false;  // the ring moved while the last request waited: drawn now, before the next one
+    return true;
+  }
   FindState& f = *find_;
   if (f.job == FindState::Job::None) {
     const FindState::Frame& fr = f.top();
@@ -1729,6 +1766,249 @@ bool AudiobooksApp::findTick() {
   }
   if (runFindRequest()) return true;
   return findCoverStep();
+}
+
+// --- Keys alone (8a) -------------------------------------------------------------------------------------------------
+//
+// Find worked with the keys on a reader without a touchscreen (apps/audioui/AudioKeys.h): its targets go to keys_ as
+// they are drawn (the menu's items, the rows, Search's field and its Title | Author, Try again, the page's one button,
+// its status row and Download faster); a list that is coming has none, so the ring comes with its rows. Up/Down move
+// the ring one target a press in reading order, the page following (ListKeys.h pagedStep(): past a page's last row the
+// next page, asked for when it is not held; a press at the ends goes round to the first or the last row, a held key
+// stops). Left/Right turn a list's page (right to left the other way round), the ring to its first row; on Title |
+// Author they pick that side. Confirm does what a tap there does. Back is the back link, the ring on the row the level
+// was opened from.
+
+bool AudiobooksApp::findPageAfter() const {
+  const FindState::Frame& fr = find_->top();
+  if (fr.level == FLevel::Menu || fr.level == FLevel::Page) return false;
+  return findTurns(1);
+}
+
+void AudiobooksApp::findSearchSide(const int step) {
+  FindState& f = *find_;
+  if (f.top().level != FLevel::Results) return;
+  const int to = pairSide(f.authorMode ? 1 : 0, step);
+  if (to < 0) return;
+  // As a tap on that half: the same words looked up the other way; the ring stays on the choice.
+  f.authorMode = to == 1;
+  f.top().top = 0;
+  f.want(FindState::Job::List);
+  keys_.focusOn(kKeyFindSegment);
+  full_ = true;
+}
+
+void AudiobooksApp::findKeyBack() {
+  if (!find_) return;
+  const bool leaves = find_->depth == 0;
+  findBack();
+  if (leaves || !find_) return;  // closeFind(): the ring on the list's Find row
+  keys_.focusOn(find_->top().keyId, find_->top().keyValue);
+}
+
+App::KeyResult AudiobooksApp::findKey(const cf::ui::FocusKey& key) {
+  if (!find_ || key.release) return KeyResult::None;
+  FindState& f = *find_;
+  FindState::Frame& fr = f.top();
+  cf::ui::Hit at{};
+  const bool on = keys_.current(at);
+  const bool menu = fr.level == FLevel::Menu;
+  const bool listed = !menu && fr.level != FLevel::Page;  // a level with rows in pages
+  const int n = f.count(fr);
+  switch (key.kind) {
+    case Kind::Back:
+      findKeyBack();
+      return KeyResult::Redraw;
+    case Kind::Up:
+    case Kind::Down: {
+      const bool down = key.kind == Kind::Down;
+      int from = -1;
+      const PagedStep step = findUpDown(down, key.repeat, from);
+      if (from < 0) return keys_.walk(1, false) < 0 ? KeyResult::None : KeyResult::Redraw;  // the first target
+      const auto showRow = [&](const int index) {
+        const int page = findPageOf(index);
+        keys_.focusOn(kKeyFindRow, index);
+        if (page == fr.top) return;  // on this page: the ring moves (a fast refresh)
+        fr.top = page;
+        f.coverFailsInRow = 0;  // as findTurn(): this page's covers are tried
+        full_ = true;           // another page: as a page turn
+      };
+      switch (step) {
+        case PagedStep::Walk:
+          return keys_.walk(down ? 1 : -1, false) < 0 ? KeyResult::None : KeyResult::Redraw;
+        case PagedStep::Round:
+          return keys_.walk(down ? 1 : -1, true) < 0 ? KeyResult::None : KeyResult::Redraw;
+        case PagedStep::Stay:
+          return KeyResult::None;
+        case PagedStep::NextPage:
+          if (!findTurn(1)) return KeyResult::None;
+          keys_.focusOn(kKeyFindRow, f.top().top);  // a page asked for: once its rows are here
+          return KeyResult::Redraw;
+        case PagedStep::PrevPage: {
+          if (!findTurn(-1)) return KeyResult::None;
+          const FindState::Frame& now = f.top();
+          keys_.focusOn(kKeyFindRow, std::min(f.count(now), now.top + findPageRows(now.top)) - 1);
+          return KeyResult::Redraw;
+        }
+        case PagedStep::First:
+          if (menu) {
+            keys_.focusOn(kKeyFindMenu, 0);
+          } else {
+            showRow(0);
+          }
+          return KeyResult::Redraw;
+        case PagedStep::Last:
+          if (menu) {
+            keys_.focusOn(kKeyFindMenu, kMenuItems - 1);
+          } else {
+            showRow(n - 1);
+          }
+          return KeyResult::Redraw;
+      }
+      return KeyResult::None;
+    }
+    case Kind::Left:
+    case Kind::Right: {
+      const int step = cf::ui::sideStep(key.kind == Kind::Right, cf::rtl());
+      if (on && at.id == kKeyFindSegment) {
+        findSearchSide(step);
+        return KeyResult::Redraw;
+      }
+      // A list: its page before or after (none past the ends); a row's ring to the new page's first row.
+      if (!listed || !findTurn(step)) return KeyResult::None;
+      if (on && at.id == kKeyFindRow) keys_.focusOn(kKeyFindRow, f.top().top);
+      return KeyResult::Redraw;
+    }
+    case Kind::Confirm: {
+      if (!findConfirmUp_) {
+        findConfirmUp_ = true;  // pressed while a request waited, let go after it: not a choice
+        return KeyResult::None;
+      }
+      if (!on || key.repeat) return KeyResult::None;
+      if (at.id == kKeyFindSegment) {
+        findSearchSide(f.authorMode ? -1 : 1);  // the other one, as a tap on it
+        return KeyResult::Redraw;
+      }
+      fr.keyId = static_cast<int16_t>(at.id);  // where Back brings the ring to this level
+      fr.keyValue = static_cast<int16_t>(at.value);
+      const int depth = f.depth;
+      findTap(at.x + at.w / 2, at.y + at.h / 2);
+      if (screen_ != Screen::Find || !find_) return closeRequested_ ? KeyResult::Close : KeyResult::Redraw;
+      const FindState::Frame& now = find_->top();
+      if (find_->depth > depth) {
+        // A level opened: the ring on its button, the language chosen, or its first row (once they are drawn).
+        if (now.level == FLevel::Page) {
+          keys_.focusOn(kKeyFindButton);
+        } else if (now.level == FLevel::Languages) {
+          keys_.focusOn(kKeyFindRow, std::max(0, lv::languageIndex(find_->language)));
+        } else {
+          keys_.focusOn(kKeyFindRow, now.top);
+        }
+      } else if (find_->depth < depth) {
+        keys_.focusOn(now.keyId, now.keyValue);  // a language chosen: back on the menu's Language
+      }
+      return KeyResult::Redraw;
+    }
+    default:
+      return KeyResult::None;
+  }
+}
+
+apps::audioui::PagedStep AudiobooksApp::findUpDown(const bool down, const bool repeat, int& from) const {
+  const FindState& f = *find_;
+  const FindState::Frame& fr = f.top();
+  cf::ui::Hit at{};
+  keys_.current(at);
+  const bool menu = fr.level == FLevel::Menu;
+  const bool listed = !menu && fr.level != FLevel::Page;
+  from = keys_.find();
+  const bool ahead = from >= 0 && cf::ui::walkStep(keys_.hits(), from, down ? 1 : -1, false, cf::rtl()) >= 0;
+  const bool firstRowLater = listed && at.id == kKeyFindRow && at.value == fr.top && fr.top > 0;
+  const bool rows = menu || (listed && fr.top < f.count(fr));
+  return pagedStep(down, repeat, ahead, firstRowLater, listed && findPageAfter(), rows);
+}
+
+bool AudiobooksApp::findUpDownTurns(const bool down) const {
+  const FindState& f = *find_;
+  const FindState::Frame& fr = f.top();
+  int from = -1;
+  const PagedStep step = findUpDown(down, false, from);
+  if (from < 0) return false;  // nothing ringed yet: the first target, on this page
+  const bool listed = fr.level != FLevel::Menu && fr.level != FLevel::Page;
+  switch (step) {
+    case PagedStep::NextPage:
+    case PagedStep::PrevPage:
+      return true;
+    case PagedStep::First:
+      return listed && findPageOf(0) != fr.top;
+    case PagedStep::Last:
+      return listed && findPageOf(std::max(0, f.count(fr) - 1)) != fr.top;
+    default:
+      return false;
+  }
+}
+
+// A Confirm still held as a request ends was pressed while it waited. Where the frame had nothing to choose (the list
+// or page coming: "Loading…", no targets) its release would choose a row the page had not shown: it is none. Where the
+// page was up (a cover coming in under the rows) it is the choice of the ringed one, as it was.
+void AudiobooksApp::findRequestDone() {
+  if (cf::ui::focusShown() && keys_.hits().size() == 0 &&
+      mappedInputManager.isPressed(MappedInputManager::Button::Confirm)) {
+    findConfirmUp_ = false;
+  }
+}
+
+// A key while a request waits (findnet). Only one that does what a tap does ends it (S2, as findActsHook() for a tap):
+// Confirm on a target, Left/Right turning a list's page or picking Title | Author, Up/Down past the page's end (another
+// page). Up/Down on the page move the ring now and the request goes on (the ring is drawn once it is done). On the
+// page while its cover comes in, Confirm is held for it as a tap that stays on the page is (B1). A Confirm pressed
+// while an earlier request waited and let go in this one is no choice.
+bool AudiobooksApp::findKeysHook(void* self, const cf::ui::FocusKey::Kind key) {
+  auto* app = static_cast<AudiobooksApp*>(self);
+  if (!app->find_ || app->screen_ != Screen::Find || app->keys_.hits().size() == 0) return false;
+  FindState& f = *app->find_;
+  cf::ui::Hit at{};
+  const bool on = app->keys_.current(at);
+  switch (key) {
+    case Kind::Confirm:
+      if (!app->findConfirmUp_) {
+        app->findConfirmUp_ = true;
+        return false;
+      }
+      if (f.coverRunning && f.top().level == FLevel::Page) {
+        if (!f.tapHeld && on) {
+          f.tapHeld = true;
+          f.tapX = at.x + at.w / 2;
+          f.tapY = at.y + at.h / 2;
+          f.tapAtMs = millis();
+        }
+        return false;
+      }
+      return on;
+    case Kind::Left:
+    case Kind::Right: {
+      if (on && at.id == kKeyFindSegment) return true;
+      const FLevel level = f.top().level;
+      const bool listed = level != FLevel::Menu && level != FLevel::Page;
+      return listed && app->findTurns(cf::ui::sideStep(key == Kind::Right, cf::rtl()));
+    }
+    case Kind::Up:
+    case Kind::Down: {
+      if (app->findUpDownTurns(key == Kind::Down)) return true;
+      cf::ui::FocusKey k;
+      k.kind = key;
+      if (app->findKey(k) == KeyResult::Redraw) app->findKeyMoved_ = true;
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
+void AudiobooksApp::findInputKey(const cf::ui::FocusKey::Kind key) {
+  cf::ui::FocusKey k;
+  k.kind = key;
+  if (findKey(k) == KeyResult::Close) closeRequested_ = true;
 }
 
 }  // namespace apps::audiobooks

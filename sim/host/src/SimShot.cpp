@@ -24,6 +24,8 @@ bool simShow(const char* words);
 }
 // src/activities/util/KeyboardEntryActivity.cpp: the keyboard's press feedback ("kbd <stock|one|area>").
 bool simKeyboardFeedback(const char* mode);
+// src/crossfade/ui/CfFocusSim.cpp: "open language" / "open text-settings" / "open library".
+bool simOpenScreen(const char* page);
 
 namespace {
 struct Cmd {
@@ -181,18 +183,21 @@ void tick() {
     phase = Phase::Move;
     nextAt = now + 60;
   } else if (c.op == "key") {
+    // "key down 1500" holds the key 1.5 s (a held key repeats); a plain press is 90 ms.
     const int b = c.args.empty() ? -1 : buttonByName(c.args[0]);
-    if (b < 0) return fail(c, "needs back|confirm|left|right|up|down|power");
+    if (b < 0) return fail(c, "needs back|confirm|left|right|up|down|power [ms]");
     gpio.simButton(static_cast<uint8_t>(b), true);
     heldButton = b;
     phase = Phase::KeyHold;
-    nextAt = now + 90;
+    nextAt = now + num(c, 1, 90);
   } else if (c.op == "shot") {
     if (c.args.empty()) return fail(c, "needs a file");
     pendingShot = c.args[0];
     beginSettle(num(c, 1, 500));
   } else if (c.op == "open") {
-    if (c.args.empty() || !cf::calendar::simOpen(c.args[0].c_str())) return fail(c, "needs calendar|calendar-settings|boot|sleep");
+    if (c.args.empty() || !(cf::calendar::simOpen(c.args[0].c_str()) || simOpenScreen(c.args[0].c_str()))) {
+      return fail(c, "needs calendar|calendar-settings|boot|sleep|language|text-settings|library");
+    }
     beginSettle(500);
   } else if (c.op == "sleephub") {
     std::string words;

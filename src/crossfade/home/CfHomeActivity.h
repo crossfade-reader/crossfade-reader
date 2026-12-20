@@ -13,6 +13,7 @@
 #include "activities/Activity.h"
 #include "crossfade/recent/RecentItems.h"
 #include "crossfade/recent/RecentMerge.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -86,6 +87,30 @@ class CfHomeActivity final : public Activity {
   void openShortcut(int index);
   int continuePercent_ = -1;  // how far the first recent item is read (a book), 0-100; -1 when not known
   bool swipeTile(int x, int y, int delta);
+  // What a tap on one of Home's targets does (a tap, or Confirm on the keys' focus).
+  void tapHit(const ui::Hit& hit);
+  // A Tiles widget fetches (the Transit tile's tap, the Calendar tile's "Tap to load"): one Wi-Fi session.
+  void fetchWidgets();
+  void fetchCalendars(int tileIndex);
+  // 8a, a reader without a touchscreen (crossfade/ui/CfFocus.h). The keys' pass; true when it took the pass.
+  // Fade and Solid: Up/Down move through the cover and the words, Left/Right turn the carousel. Tiles and Index (the
+  // owner's mapping, after the older button firmware's Cosmos home): Up/Down walk the outline block to block, one a
+  // press (walkRank(): Tiles the Continue block, the tiles across each row and down, the now-playing bar; Index the
+  // blocks over the table top to bottom, then the table by its printed numbers, the bar); Left/Right turn the
+  // outlined tile's pages in place (a tile of one page: nothing; in the now-playing bar they move along it, as
+  // before); on Tiles Confirm held kTileRefreshMs refreshes the outlined tile.
+  bool homeKeys();
+  static int walkRank(const ui::Hit& hit, const void* ctx);
+  ui::FocusKeys walkKeys_;  // Tiles and Index: their keys (Fade and Solid use focus_'s own)
+  // The widget tile's page, turned by delta (round); false when it has one page only.
+  bool turnTilePage(int index, int delta);
+  void refreshTile(int index);
+  static constexpr unsigned long kTileRefreshMs = 3000;
+  // The keys' focus and the boxes its ring goes around where they are not the tap targets (the words, the cover,
+  // the now-playing bar's buttons). Render task fills ringBoxes_, as hits_.
+  ui::PageFocus focus_{skipTarget};
+  ui::HitTable ringBoxes_;
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
   uint8_t tilePage_[10] = {};  // the page each widget tile shows
   uint32_t calendarVersion_ = 0;  // cf::calendar::version() last drawn
   uint32_t cosmosVersion_ = 0;  // cf::cosmos::version() last drawn

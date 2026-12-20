@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "crossfade/ui/CfFocus.h"
+
 // Podcasts' Find (7a-14): its requests. On the device they go out on the radio's Wi-Fi and network code
 // (radio/RadioDevice.h, fetchUrl()): Wi-Fi joined beside the earbud link and kept for a few minutes after the last
 // use, the network taken from the radio's reader task under a lease, so a station that plays keeps its buffered
@@ -11,7 +13,8 @@
 //
 // Main task. A request waits (1 to 4 s beside the earbuds, longer while Wi-Fi joins); meanwhile the buttons and the
 // screen are read here as the main loop would read them. Back, a tap on something the screen acts on, or a page turn
-// ends the request at once; takeInput() hands that input to the screen afterwards. The side buttons stay the volume.
+// ends the request at once; takeInput() hands that input to the screen afterwards. The side buttons stay the volume
+// (8a: on a reader with keys alone they are the screen's Up and Down: InputHooks::keys).
 namespace apps::podcasts::findnet {
 
 // Busy (7a-19): a station that plays had too little sound in hand to lend the network (radio/RadioHandoff.h
@@ -37,13 +40,19 @@ struct InputHooks {
   void* ctx = nullptr;
   bool (*acts)(void* ctx, int x, int y) = nullptr;  // a tap there does something
   bool (*turns)(void* ctx, int dir) = nullptr;      // a page turn (dir +1 next, -1 back) does something
+  // 8a, a reader without a touchscreen (cf::ui::focusShown()): Up, Down, Left, Right (on the press) or Confirm (on the
+  // release), as the screen's keys take them. True: the screen takes it now; the request ends and the key is handed
+  // over (InputKind::Key). The side buttons are not the volume there. Null: Left/Right are page turns (turns), the
+  // rest wait for the screen.
+  bool (*keys)(void* ctx, cf::ui::FocusKey::Kind key) = nullptr;
 };
-enum class InputKind : uint8_t { None, Back, Tap, Turn };
+enum class InputKind : uint8_t { None, Back, Tap, Turn, Key };
 struct Input {
   InputKind kind = InputKind::None;
   int x = 0;
   int y = 0;
   int dir = 0;
+  cf::ui::FocusKey::Kind key = cf::ui::FocusKey::Kind::None;  // Key
 };
 
 // GET url: the answer's first cap bytes in body (valid until the next request). enough(ctx, body, n): true when the

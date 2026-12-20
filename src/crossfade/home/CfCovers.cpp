@@ -182,18 +182,36 @@ audio::blankart::Kind signFor(const recent::Item& item) {
 }
 }  // namespace
 
-void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, const int x, const int y,
-                const int size) {
-  const bool inverted = display.isInverted();
+void centreBox(const Thumb& t, const recent::Item& item, const int x, const int y, const int size, int& bx, int& by,
+               int& bw, int& bh) {
   const bool book = item.kind == recent::Kind::Book;
   if (t.valid()) {
     // Fit inside the slot (thumbnails are made at its size, so this is 1:1 except for an unusually wide book).
     const float scale = std::min(1.0f, std::min(static_cast<float>(size) / t.w,
                                                 static_cast<float>(book ? bookThumbH(size) : size) / t.h));
-    const int dw = static_cast<int>(t.w * scale);
-    const int dh = static_cast<int>(t.h * scale);
-    const int dx = x + (size - dw) / 2;
-    const int dy = y + (size - dh) / 2;
+    bw = static_cast<int>(t.w * scale);
+    bh = static_cast<int>(t.h * scale);
+  } else {
+    // The grey tile: a book keeps its upright shape so it still reads as a book in the square slot.
+    bw = book ? kBookThumbW * size / kAlbumThumb : size;
+    bh = book ? bookThumbH(size) : size;
+  }
+  bx = x + (size - bw) / 2;
+  by = y + (size - bh) / 2;
+}
+
+void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, const int x, const int y,
+                const int size) {
+  const bool inverted = display.isInverted();
+  int dx = 0;
+  int dy = 0;
+  int dw = 0;
+  int dh = 0;
+  centreBox(t, item, x, y, size, dx, dy, dw, dh);
+  if (t.valid()) {
+    const bool book = item.kind == recent::Kind::Book;
+    const float scale = std::min(1.0f, std::min(static_cast<float>(size) / t.w,
+                                                static_cast<float>(book ? bookThumbH(size) : size) / t.h));
     for (int yy = 0; yy < dh; ++yy) {
       const int sy = scale >= 1.0f ? yy : static_cast<int>(yy / scale);
       for (int xx = 0; xx < dw; ++xx) {
@@ -203,14 +221,9 @@ void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, 
     }
     return;
   }
-  // No picture: a grey tile with a white sign for what the item is (audio::blankart). A book keeps its upright
-  // shape so it still reads as a book in the square slot.
-  const int tw = book ? kBookThumbW * size / kAlbumThumb : size;
-  const int th = book ? bookThumbH(size) : size;
-  const int tx = x + (size - tw) / 2;
-  const int ty = y + (size - th) / 2;
-  fill(r, tx, ty, tw, th, kBlankTile);
-  audio::blankart::drawSign(signFor(item), tx, ty + (th - tw) / 2, tw, [&](const int px, const int py) {
+  // No picture: a grey tile with a white sign for what the item is (audio::blankart), in centreBox()'s shape.
+  fill(r, dx, dy, dw, dh, kBlankTile);
+  audio::blankart::drawSign(signFor(item), dx, dy + (dh - dw) / 2, dw, [&](const int px, const int py) {
     pixel(r, px, py, kPaper);
     if (inverted) r.drawPixel(px, py, true);
   });

@@ -727,6 +727,12 @@ void SleepActivity::onEnter() {
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     }
+#if FREEINK_DEVICE_EEGO_A4
+    // Under the popup, before the sleep screen replaces it: the measurement
+    // lightens dark areas of whatever is shown. Only on USB power: it adds
+    // about 9 s to every sleep.
+    if (BoardConfig::isEegoA4() && gpio.isUsbConnected()) display.refreshVcom();
+#endif
     releaseSdFontCachesForDecode(renderer);
     if (sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       return renderCoverSleepScreen();
@@ -751,6 +757,11 @@ void SleepActivity::onEnter() {
   } else {
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
   }
+#if FREEINK_DEVICE_EEGO_A4
+  // Under the popup (or the screen shown), before the sleep screen replaces it
+  // (see above). Quick Resume keeps its frame, so it never measures.
+  if (BoardConfig::isEegoA4() && gpio.isUsbConnected()) display.refreshVcom();
+#endif
 
   // Every mode below replaces the whole screen. One clean straight to the new
   // image leaves the old screen visible, so clean to white first (BLANK is that clean).

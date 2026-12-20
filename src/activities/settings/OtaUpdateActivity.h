@@ -2,6 +2,7 @@
 
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
+#include "crossfade/ui/CfFocus.h"
 #include "network/OtaUpdater.h"
 
 class OtaUpdateActivity : public Activity {
@@ -43,6 +44,7 @@ class OtaUpdateActivity : public Activity {
   // Cancel/Update confirmation over the version info (replaces the old
   // hand-rolled bottom tap rects).
   OptionPopup confirmPopup;
+  cf::ui::ReleaseKeys cfRelease;
 
   void onWifiSelectionComplete(bool success);
   void runUpdateInstall();

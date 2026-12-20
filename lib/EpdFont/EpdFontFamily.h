@@ -42,11 +42,24 @@ class EpdFontFamily {
   const EpdGlyph* getGlyph(uint32_t cp, Style style = REGULAR) const;
   const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback, Style style = REGULAR,
                                   const EpdFontData** glyphData = nullptr) const;
-  void setGlyphFallback(const EpdFontFamily* fallback) { glyphFallback = fallback; }
+  // The interface fonts' fallback: a character this family lacks comes from `fallback`; one neither has is left out.
+  void setGlyphFallback(const EpdFontFamily* fallback) {
+    glyphFallback = fallback;
+    readerFallback = false;
+  }
+  // A reading family's fallback (ReaderFallbackFont.h): a character this family lacks comes from `fallback`; one
+  // neither has is this family's own U+FFFD, as without a fallback. The renderer treats the family as one font:
+  // hasGlyphFallback() stays false.
+  void setReaderFallback(const EpdFontFamily* fallback) {
+    glyphFallback = fallback;
+    readerFallback = fallback != nullptr;
+  }
 #if CROSSPOINT_VECTOR_FONTS
   void setGlyphLoadFailureFlag(const std::atomic<bool>* failure) { glyphLoadFailed = failure; }
 #endif
-  bool hasGlyphFallback() const { return glyphFallback != nullptr; }
+  bool hasGlyphFallback() const { return glyphFallback != nullptr && !readerFallback; }
+  // A reading family draws `cp` from its reader fallback (its own font lacks it, the fallback has it).
+  bool fromReaderFallback(uint32_t cp, Style style = REGULAR) const;
   /// Returns true if the resolved style's font can render `cp` directly
   /// (interval coverage only — see EpdFont::hasCodepoint).
   bool hasCodepoint(uint32_t cp, Style style = REGULAR) const;
@@ -63,6 +76,7 @@ class EpdFontFamily {
   const EpdFont* boldItalic;
   float sizeInPixels;
   const EpdFontFamily* glyphFallback = nullptr;
+  bool readerFallback = false;  // glyphFallback was set by setReaderFallback()
 #if CROSSPOINT_VECTOR_FONTS
   const std::atomic<bool>* glyphLoadFailed = nullptr;
 #endif

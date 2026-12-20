@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:relevance="http://a9.com/-/opensearch/extensions/relevance/1.0/">
+<id>http://www.gutenberg.org/ebooks/19573.opds</id>
+<updated>2026-12-20T15:31:16Z</updated>
+<title>Alice's Adventures in Wonderland by Lewis Carroll</title>
+<subtitle>Free eBooks since 1971.</subtitle>
+<author>
+<name>Project Gutenberg</name>
+<uri>https://www.gutenberg.org</uri>
+<email>webmaster@gutenberg.org</email>
+</author>
+<icon>https://www.gutenberg.org/gutenberg/favicon.ico</icon>
+<link rel="search" type="application/opensearchdescription+xml" title="Project Gutenberg Catalog Search" href="https://www.gutenberg.org/catalog/osd-books.xml"/>
+<link rel="self" title="This Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks/19573.opds"/>
+<link rel="alternate" type="text/html" title="HTML Page" href="/ebooks/19573"/>
+<link rel="start" title="Start Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks.opds/"/>
+<opensearch:itemsPerPage>25</opensearch:itemsPerPage>
+<opensearch:startIndex>1</opensearch:startIndex>
+<entry>
+<updated>2026-12-20T15:31:16Z</updated>
+<title>Alice's Adventures in Wonderland</title>
+<content type="xhtml">
+<div xmlns="http://www.w3.org/1999/xhtml">
+<p>
+Title:
+Alice's Adventures in Wonderland
+</p>
+<p>
+Note:
+Wikipedia page about this book: https:<a href="//en.wikipedia.org/wiki/Alice">//en.wikipedia.org/wiki/Alice</a>
+</p>
+<p>Author: Carroll, Lewis, 1832-1898</p>
+<p>EBook No.: 19573</p>
+<p>Published: Oct 20, 2006</p>
+<p>Downloads: 549</p>
+<p>Language: English</p>
+<p>Subject: Fantasy fiction</p><p>Subject: Children's stories</p><p>Subject: Imaginary places -- Juvenile fiction</p><p>Subject: Alice (Fictitious character from Carroll) -- Juvenile fiction</p>
+<p>LoCC: Language and Literatures: English literature</p><p>LoCC: Language and Literatures: Juvenile belles lettres</p>
+<p>Category: Sound</p>
+<p>Rights: Public domain in the USA.</p>
+</div>
+</content>
+<id>urn:gutenberg:19573:0</id>
+<published>2006-10-20T00:00:00+00:00</published>
+<rights>Public domain in the USA.</rights>
+<author>
+<name>Carroll, Lewis</name>
+</author>
+<category scheme="http://purl.org/dc/terms/LCSH" term="Fantasy fiction"/><category scheme="http://purl.org/dc/terms/LCSH" term="Children's stories"/><category scheme="http://purl.org/dc/terms/LCSH" term="Imaginary places -- Juvenile fiction"/><category scheme="http://purl.org/dc/terms/LCSH" term="Alice (Fictitious character from Carroll) -- Juvenile fiction"/>
+<category scheme="http://purl.org/dc/terms/LCC" term="PR" label="Language and Literatures: English literature"/><category scheme="http://purl.org/dc/terms/LCC" term="PZ" label="Language and Literatures: Juvenile belles lettres"/>
+<category scheme="http://purl.org/dc/terms/DCMIType" term="Sound"/>
+<dcterms:language>en</dcterms:language>
+<relevance:score>1</relevance:score>
+<link type="image/jpeg" rel="http://opds-spec.org/image" href="https://www.gutenberg.org/cache/epub/19573/pg19573.cover.medium.jpg"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image/thumbnail" href="https://www.gutenberg.org/cache/epub/19573/pg19573.cover.small.jpg"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/7.opds" title="By Carroll, Lewis…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/138.opds" title="On Fantasy fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/1415.opds" title="On Children's stories…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/4873.opds" title="On Imaginary places -- Juvenile fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/31575.opds" title="On Alice (Fictitious character from Carroll) -- Juvenile fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/bookshelf/20.opds" title="In Children's Literature…"/>
+</entry>
+</feed>

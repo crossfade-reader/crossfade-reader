@@ -8,16 +8,24 @@
 // Every game is a full-screen App with raw touch: its draw() clears the whole screen and draws the page
 // again (the panel's fast refresh shows only what changed). Taps go to the app's handleTouch(); a tap on the back
 // link arrives as AppButton::Back through HeaderBackTapTarget, as does a swipe from the left edge.
+//
+// On a reader without a touchscreen (8a) the games take the keys instead (App::takesFocusKeys(), focusKey()): the
+// key mapping is GameKeys.h's; the ring and the cursors are drawn only there (keysOnly()), so a touch reader's pages
+// are as they were.
 
 #include <I18n.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <utility>
 
 #include "App.h"
 #include "AppCanvas.h"
+#include "GameKeys.h"
 #include "components/HeaderBackTapTarget.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfGfx.h"
 #include "crossfade/ui/CfUi.h"
 
@@ -56,6 +64,73 @@ class ScreenChange {
 };
 
 inline const GfxRenderer& gfx(AppCanvas& d) { return d.gfx(); }
+
+// --- Keys alone (8a) -------------------------------------------------------------------------------------------
+
+// True on a reader without a touchscreen: the keys move a ring and the boards' cursors, and the games draw them.
+inline bool keysOnly() { return ui::focusShown(); }
+
+// The keys' ring round a row, a button or a control as the games draw them: kFocusLine px of black from kFocusOut px
+// outside its box, so that paper keeps it off the box's own frame (or off a solid button). Kept on the screen.
+inline void ringAround(AppCanvas& d, const int x, const int y, const int w, const int h) {
+  const int out = ui::kFocusOut;
+  const int x0 = std::max(0, x - out);
+  const int y0 = std::max(0, y - out);
+  const int x1 = std::min(pageW(), x + w + out);
+  const int y1 = std::min(pageH(), y + h + out);
+  ui::focusRing(d.gfx(), x0, y0, x1 - x0, y1 - y0);
+}
+
+// At the end of a page's draw(): the ring round the target the keys are on (keys-only readers; nothing otherwise).
+inline void ring(AppCanvas& d, keys::GameFocus& focus, const ui::HitTable& hits) {
+  if (!keysOnly()) return;
+  ui::Hit box{};
+  if (focus.ringBox(hits, box)) ringAround(d, box.x, box.y, box.w, box.h);
+}
+
+// The keys on a page with a ring (GameFocus::key()), with the reader's reading direction.
+inline keys::GameFocus::Act pageKey(keys::GameFocus& focus, const ui::FocusKey& key, const ui::HitTable& hits,
+                                    int* page = nullptr, const int pages = 1) {
+  return focus.key(key, hits, cf::rtl(), page, pages);
+}
+
+// Confirm on a ringed target: what a tap at its centre does (the app's own handleTouch()). True when it was drawn.
+inline bool tapRinged(App& app, const ui::HitTable& hits, const int id) {
+  for (int i = 0; i < hits.size(); ++i) {
+    const ui::Hit& h = hits.at(i);
+    if (h.id != id) continue;
+    app.handleTouch(AppTouch::Tap, h.x + h.w / 2, h.y + h.h / 2);
+    return true;
+  }
+  return false;
+}
+
+// What a page with a ring (a menu, a dialog) makes of a key: Moved and a Tap redraw; Back is the app's own.
+inline App::KeyResult pageResult(App& app, const keys::GameFocus::Act& act, const ui::HitTable& hits) {
+  using A = keys::GameFocus::Act::Kind;
+  switch (act.kind) {
+    case A::Moved:
+      return App::KeyResult::Redraw;
+    case A::Tap:
+      return tapRinged(app, hits, act.id) ? App::KeyResult::Redraw : App::KeyResult::None;
+    case A::Back:
+      return app.handleInput(AppButton::Back) ? App::KeyResult::Redraw : App::KeyResult::Close;
+    case A::None:
+      break;
+  }
+  return App::KeyResult::None;
+}
+
+// The board cursor of Checkers and Chess (the older firmware's AppUi::drawBoardCursor()): a heavy frame inside the
+// square; on a black square (the picked-up piece's) a white line inside its edge instead.
+inline void boardCursor(AppCanvas& d, const int x, const int y, const int cell, const bool onBlack) {
+  const int thick = std::max(3, cell / 12);
+  if (onBlack) {
+    for (int i = thick - 2; i < thick; i++) d.drawRect(x + i, y + i, cell - 2 * i, cell - 2 * i, GxEPD_WHITE);
+    return;
+  }
+  for (int i = 0; i < thick; i++) d.drawRect(x + i, y + i, cell - 2 * i, cell - 2 * i, GxEPD_BLACK);
+}
 
 inline void clearPage(AppCanvas& d) { d.gfx().fillRect(0, 0, pageW(), pageH(), false); }
 
@@ -238,6 +313,11 @@ class Help {
     text_ = text;
     page_ = 0;
   }
+  // A text the help keeps itself (8a: the keys' how-to, put together by keys::keysHowTo()).
+  void open(std::string text) {
+    own_ = std::move(text);
+    open(own_.c_str());
+  }
   void close() { text_ = nullptr; }
   bool isOpen() const { return text_ != nullptr; }
 
@@ -254,6 +334,29 @@ class Help {
     } else if (id == kHitHelpNext) {
       if (page_ + 1 < pages_) page_++;
       else close();
+    }
+  }
+
+  // Keys alone (GameKeys.h, the older firmware's HelpPager): a direction turns the page (Up and Left back, Down and
+  // Right on, Left/Right as the reading goes; no going round), Confirm is the ringed Next / Done, Back as back().
+  // True when the page changed (or closed).
+  bool key(const ui::FocusKey& key) {
+    using K = ui::FocusKey::Kind;
+    switch (key.kind) {
+      case K::Confirm:
+        tap(kHitHelpNext);
+        return true;
+      case K::Back:
+        back();
+        return true;
+      case K::None:
+        return false;
+      default: {
+        const int next = keys::helpPage(page_, pages_, key.kind, cf::rtl());
+        if (next == page_) return false;
+        page_ = next;
+        return true;
+      }
     }
   }
 
@@ -310,12 +413,17 @@ class Help {
     const int by = pageH() - kButtonH - 20;
     const int bw = (pageW() - 2 * kSide - 12) / 2;
     if (pages_ > 1) button(d, hits, kHitHelpPrev, kSide, by, bw, kButtonH, tr(STR_GAME_PREVIOUS), false);
-    button(d, hits, kHitHelpNext, pages_ > 1 ? kSide + bw + 12 : kSide, by, pages_ > 1 ? bw : pageW() - 2 * kSide,
-           kButtonH, page_ + 1 < pages_ ? tr(STR_GAME_NEXT) : tr(STR_GAME_DONE), true);
+    const int nx = pages_ > 1 ? kSide + bw + 12 : kSide;
+    const int nw = pages_ > 1 ? bw : pageW() - 2 * kSide;
+    button(d, hits, kHitHelpNext, nx, by, nw, kButtonH, page_ + 1 < pages_ ? tr(STR_GAME_NEXT) : tr(STR_GAME_DONE),
+           true);
+    // Keys alone: Confirm is this button.
+    if (keysOnly()) ringAround(d, nx, by, nw, kButtonH);
   }
 
  private:
   const char* text_ = nullptr;
+  std::string own_;  // open(std::string)'s text
   int page_ = 0;
   int pages_ = 1;
 

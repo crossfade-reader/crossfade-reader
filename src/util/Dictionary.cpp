@@ -27,6 +27,24 @@ constexpr const char* DICT_TMP_FILE = "/.crosspoint/dict.tmp";
 // request that would only just fit is refused rather than left to abort mid-read.
 constexpr uint32_t DEFINITION_HEAP_HEADROOM_BYTES = 8 * 1024;
 
+// Whether a definition buffer of `bytes` (0: no new buffer) can be taken with the
+// headroom above it. Internal RAM's largest block alone is the wrong measure on a
+// board with PSRAM: malloc places a request over 4096 bytes there
+// (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), and so are the transient extraction
+// buffers the headroom stands for. With audio playing, internal RAM's largest
+// block is 7-10 KB while PSRAM has megabytes, and a 23 KB combined definition
+// was refused (Picco, 20 Dec).
+bool definitionBufferFits(const size_t bytes) {
+  constexpr size_t kPsramThresholdBytes = 4096;
+  constexpr size_t kSmallSlackBytes = 1024;
+  const size_t wanted = bytes + DEFINITION_HEAP_HEADROOM_BYTES;
+  const size_t internalLargest = ESP.getMaxAllocHeap();
+  if (internalLargest >= wanted) return true;
+  const auto psram = HalMemory::getPsramHeap();
+  if (psram.totalBytes == 0 || psram.largestBlockBytes < wanted) return false;
+  return bytes > kPsramThresholdBytes || internalLargest >= bytes + kSmallSlackBytes;
+}
+
 // Sampled-offset sidecar header, shared by the .qidx (over .idx) and .sidx
 // (over .syn) sidecars: magic, version, sample interval, sample count, the
 // source file size the sidecar was built from (staleness check), and the total
@@ -194,7 +212,7 @@ Dictionary::LookupResult decodeInlineFields(std::string& text, size_t start, boo
         text.resize(written);
         return Dictionary::LookupResult::Found;
       }
-      if (ESP.getMaxAllocHeap() < decodedSize + 1 + DEFINITION_HEAP_HEADROOM_BYTES) {
+      if (!definitionBufferFits(decodedSize + 1)) {
         LOG_ERR("DICT", "Low heap for %u byte decoded definition", static_cast<unsigned>(decodedSize));
         return Dictionary::LookupResult::LowMemory;
       }
@@ -693,7 +711,7 @@ bool Dictionary::readDefinition(const DictLocation& location, std::string& out, 
   const size_t requiredBytes = (append ? originalSize : 0) + size;
   // String growth may double capacity; a reserved append needs no new buffer.
   const size_t allocationBytes = requiredBytes > out.capacity() ? std::max(requiredBytes, 2 * out.capacity()) + 1 : 0;
-  if (ESP.getMaxAllocHeap() < allocationBytes + DEFINITION_HEAP_HEADROOM_BYTES) {
+  if (!definitionBufferFits(allocationBytes)) {
     LOG_ERR("DICT", "Low heap for %lu byte definition", static_cast<unsigned long>(requiredBytes));
     return fail(LookupResult::LowMemory);
   }
@@ -976,7 +994,7 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       if (labelSize + definitionSize > MAX_DEFINITION_BYTES - combinedSize) continue;
       combinedSize += labelSize + definitionSize;
     }
-    if (ESP.getMaxAllocHeap() < combinedSize + DEFINITION_HEAP_HEADROOM_BYTES) {
+    if (!definitionBufferFits(combinedSize)) {
       LOG_ERR("DICT", "Low heap for combined %lu byte definition", static_cast<unsigned long>(combinedSize));
       setResult(LookupResult::LowMemory);
       return false;
@@ -998,7 +1016,7 @@ bool Dictionary::lookup(const char* word, std::string& definitionOut, std::strin
       const size_t requiredBytes = definitionOut.size() + entrySize;
       if (requiredBytes > definitionOut.capacity()) {
         const size_t allocationBytes = std::max(requiredBytes, 2 * definitionOut.capacity()) + 1;
-        if (ESP.getMaxAllocHeap() < allocationBytes + DEFINITION_HEAP_HEADROOM_BYTES) {
+        if (!definitionBufferFits(allocationBytes)) {
           LOG_ERR("DICT", "Low heap for combined decoded definition");
           setResult(LookupResult::LowMemory);
           return false;

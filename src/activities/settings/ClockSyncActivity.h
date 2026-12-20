@@ -1,6 +1,7 @@
 #pragma once
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 
 // Manual NTP resync action. Runs a forced sync (bypassing the once-per-device debounce),
 // reports success/failure, then waits for Back. If WiFi is not connected yet, it reuses the
@@ -21,6 +22,7 @@ class ClockSyncActivity final : public Activity {
   State state = SYNCING;
   char syncedTime[16] = {0};
   bool shouldTearDownWifiOnExit = false;
+  cf::ui::ReleaseKeys cfRelease;
 
   void runSync();
   void launchWifiSelection();

@@ -14,6 +14,7 @@
 #include "components/UiAppHelpers.h"
 #include "crossfade/ui/CfTheme.h"
 #if CROSSFADE_AUDIO
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfList.h"
 #endif
 
@@ -34,7 +35,8 @@
 // sheet with a tick on the current value, an action menu a bottom sheet led
 // by its subject, a prompt a card with its buttons side by side; menus and
 // prompts shown with plain show() say what they are with asActions() /
-// asDialog() before it.
+// asDialog() before it. On a reader without a touchscreen (8a,
+// crossfade/ui/CfFocus.h) the keys' ring marks selectedIndex there.
 class OptionPopup {
  public:
   // How the CrossFade look draws it. show() is a Picker, show() with a
@@ -93,6 +95,9 @@ class OptionPopup {
 
   bool handleInput(MappedInputManager& input, const std::function<void()>& requestUpdate) {
     if (!active) return false;
+#if CROSSFADE_AUDIO
+    if (cfSheet() && cf::ui::focusShown()) return handleFocusKeys(input, requestUpdate);
+#endif
 
     const freeink::ui::InputSnapshot snap = touchSnapshotFrom(input);
     if (snap.touchPressed || snap.touchReleased || snap.touchHeld) {
@@ -379,8 +384,9 @@ class OptionPopup {
     const bool paged = count > perPage;
     if (paged) perPage = std::max(1, (maxH - rowsOff - kFoot - kPageRowH) / rowH);
     const int pages = (count + perPage - 1) / perPage;
-    // Open on the page with the current value; a swipe or "Next page" turns it.
+    // Open on the page with the current value; a swipe or "Next page" turns it. Keys: the page with the ring.
     if (followSelection.exchange(false)) firstOption = chosen / perPage * perPage;
+    if (followFocus.exchange(false)) firstOption = shownPos(selectedIndex.load()) / perPage * perPage;
     const int scroll = pendingScroll.exchange(0);
     if (scroll != 0) firstOption += scroll > 0 ? perPage : -perPage;
     if (pendingNextPage.exchange(false)) firstOption = firstOption + perPage < count ? firstOption + perPage : 0;
@@ -412,6 +418,7 @@ class OptionPopup {
       row.oneLine = true;  // the sheet's rows are of one height
       if (picker && index == chosen) row.end = ui::RowEnd::Tick;
       ui::itemRow(r, y, rowH, row, k + 1 < shown);
+      if (ui::focusShown() && firstOption + k == shownPos(selectedIndex.load())) ui::focusRow(r, y, rowH);
       frame.hit(fui::Rect{static_cast<int16_t>(ui::kSide), static_cast<int16_t>(y),
                           static_cast<int16_t>(ui::contentW()), static_cast<int16_t>(rowH)},
                 ACTION_OPTION, static_cast<int16_t>(index), fui::InputTouch);
@@ -459,23 +466,12 @@ class OptionPopup {
   void renderCfDialog(const GfxRenderer& r, Frame& frame) const {
     namespace fui = freeink::ui;
     namespace ui = cf::ui;
-    constexpr int kMaxButtons = 4;
-    const int count = std::min(static_cast<int>(ownedStrings.size()), kMaxButtons);
     ui::DialogButton buttons[kMaxButtons];
     int order[kMaxButtons];
-    int n = 0;
-    const auto wayOut = [&](const int i) {
-      return ownedStrings[i] == tr(STR_CANCEL) || ownedStrings[i] == tr(STR_NO) || ownedStrings[i] == tr(STR_BACK);
-    };
-    for (int i = 0; i < count; ++i) {
-      if (wayOut(i)) order[n++] = i;
-    }
-    for (int i = 0; i < count; ++i) {
-      if (!wayOut(i)) order[n++] = i;
-    }
+    const int count = dialogOrder(order);
     for (int k = 0; k < count; ++k) {
       buttons[k].label = ownedStrings[order[k]].c_str();
-      buttons[k].filled = !wayOut(order[k]) || count == 1;
+      buttons[k].filled = !isWayOut(order[k]) || count == 1;
     }
     const ui::Box card =
         ui::dialogCard(r, title.empty() ? nullptr : title.c_str(), headline.empty() ? nullptr : headline.c_str(),
@@ -485,10 +481,104 @@ class OptionPopup {
               ACTION_CHROME, 0, fui::InputTouch);
     for (int k = 0; k < count; ++k) {
       const ui::DialogButton& b = buttons[k];
+      if (ui::focusShown() && order[k] == selectedIndex.load()) ui::focusRing(r, b.x, b.y, b.w, b.h, ui::kFocusOut);
       frame.hit(fui::Rect{static_cast<int16_t>(b.x), static_cast<int16_t>(b.y), static_cast<int16_t>(b.w),
                           static_cast<int16_t>(b.h)},
                 ACTION_OPTION, static_cast<int16_t>(order[k]), fui::InputTouch);
     }
+  }
+#endif
+
+#if CROSSFADE_AUDIO
+  static constexpr int kMaxButtons = 4;
+  // A dialog's buttons in the order they are laid out from the start edge: the way out (Cancel, No) first. Returns
+  // how many.
+  bool isWayOut(const int i) const {
+    return ownedStrings[i] == tr(STR_CANCEL) || ownedStrings[i] == tr(STR_NO) || ownedStrings[i] == tr(STR_BACK);
+  }
+  int dialogOrder(int* order) const {
+    const int count = std::min(static_cast<int>(ownedStrings.size()), kMaxButtons);
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+      if (isWayOut(i)) order[n++] = i;
+    }
+    for (int i = 0; i < count; ++i) {
+      if (!isWayOut(i)) order[n++] = i;
+    }
+    return n;
+  }
+  // A sheet's options as shown (an action menu leaves out its Cancel): the place of option `index` (0 for one not
+  // shown), and the option at place `pos`.
+  int shownPos(const int index) const {
+    if (look == Look::Picker) return index;
+    int n = 0;
+    for (int i = 0; i < static_cast<int>(ownedStrings.size()); ++i) {
+      if (isCancel(i)) continue;
+      if (i == index) return n;
+      ++n;
+    }
+    return 0;
+  }
+  int shownCount() const { return look == Look::Picker ? static_cast<int>(ownedStrings.size()) : actionCount(); }
+  int shownIndex(const int pos) const { return look == Look::Picker ? pos : actionIndex(pos); }
+
+  // 8a, keys: Up/Down step the ring through the options as shown (wrapping on a press, stopping on a held key), and
+  // so do Left/Right through a dialog's buttons as they sit; on a sheet Left/Right turn its page, the ring on the
+  // page's first option. Confirm chooses, Back closes.
+  bool handleFocusKeys(MappedInputManager& input, const std::function<void()>& requestUpdate) {
+    using Key = cf::ui::FocusKey::Kind;
+    const cf::ui::FocusKey key = focusKeys.poll(input, millis());
+    if (key.kind == Key::None) return true;
+    if (key.kind == Key::Back) {
+      active = false;
+      requestUpdate();
+      return true;
+    }
+    if (look == Look::Dialog) {
+      int order[kMaxButtons];
+      const int count = dialogOrder(order);
+      int k = 0;
+      while (k < count && order[k] != selectedIndex.load()) ++k;
+      if (k == count) k = 0;
+      if (key.kind == Key::Confirm) {
+        selectedIndex = order[k];
+        confirmSelection();
+        requestUpdate();
+        return true;
+      }
+      const bool side = key.kind == Key::Left || key.kind == Key::Right;
+      const int delta = side ? cf::ui::sideStep(key.kind == Key::Right, cf::rtl()) : key.kind == Key::Down ? 1 : -1;
+      const int next = cf::ui::focusStep(k, count, delta, !key.repeat && !side);
+      if (next >= 0 && order[next] != selectedIndex.load()) {
+        selectedIndex = order[next];
+        requestUpdate();
+      }
+      return true;
+    }
+    const int count = shownCount();
+    if (count <= 0) return true;
+    const int pos = shownPos(selectedIndex.load());
+    if (key.kind == Key::Confirm) {
+      selectedIndex = shownIndex(pos);
+      confirmSelection();
+      requestUpdate();
+      return true;
+    }
+    int next = pos;
+    if (key.kind == Key::Up || key.kind == Key::Down) {
+      next = cf::ui::focusStep(pos, count, key.kind == Key::Down ? 1 : -1, !key.repeat);
+    } else {
+      const int per = std::max(1, visibleOptions.load());
+      const int pages = (count + per - 1) / per;
+      const int page = cf::ui::focusStep(pos / per, pages, cf::ui::sideStep(key.kind == Key::Right, cf::rtl()),
+                                         !key.repeat);
+      next = page * per;
+    }
+    if (next < 0 || next == pos) return true;
+    selectedIndex = shownIndex(next);
+    followFocus = true;
+    requestUpdate();
+    return true;
   }
 #endif
 
@@ -512,6 +602,7 @@ class OptionPopup {
     visibleOptions = 1;
     pendingScroll = 0;
     followSelection = true;
+    followFocus = false;
     onSelectCallback = std::move(onSelect);
     message.clear();
     uiReady = false;
@@ -540,6 +631,10 @@ class OptionPopup {
   mutable std::atomic<int> visibleOptions{1};
   mutable std::atomic<int> pendingScroll{0};
   mutable std::atomic<bool> followSelection{true};
+  mutable std::atomic<bool> followFocus{false};  // keys: the sheet turns to the page with selectedIndex
+#if CROSSFADE_AUDIO
+  cf::ui::FocusKeys focusKeys;
+#endif
   std::function<void(int)> onSelectCallback;
   // Written by the render task (frame registration), routed by the loop task;
   // uiReady closes the rebuild window exactly like UiListActivity::uiReady.

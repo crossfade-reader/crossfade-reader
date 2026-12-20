@@ -13,6 +13,7 @@
 #if FREEINK_CAP_TOUCH
 #include "components/UiAppHelpers.h"
 #endif
+#include "crossfade/ui/CfGfx.h"
 #include "crossfade/ui/CfTheme.h"
 #include "fontIds.h"
 
@@ -181,6 +182,13 @@ void UiListActivity::loop() {
   if (routeListTouch()) return;
 
   if (cfLook()) {
+#if CROSSFADE_AUDIO
+    // No touchscreen: the keys move the ring (CfFocus.h).
+    if (cf::ui::focusShown()) {
+      cfFocusKeys();
+      return;
+    }
+#endif
     // A page at a time: a vertical swipe or a page button turns the page; nothing moves a selection.
     const auto swipe = mappedInput.wasSwipe();
     if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
@@ -328,6 +336,35 @@ void UiListActivity::cfPageTrampoline(const fui::ActionEvent&, void* user) {
 void UiListActivity::cfRequestPage(const int step) {
   cfPager_.request(step);
   requestUpdate();
+}
+
+void UiListActivity::cfSideKey(const int step, const bool repeat) {
+  // A press goes round from the last page to the first; a held key stops at the end.
+  if (repeat) {
+    cfPager_.requestFocusPage(step);
+  } else {
+    cfPager_.requestFocusPage(step > 0 ? CfListPager::kNextWrapping : CfListPager::kPreviousWrapping);
+  }
+  requestUpdate();
+}
+
+void UiListActivity::cfFocusKeys() {
+#if CROSSFADE_AUDIO
+  using Kind = cf::ui::FocusKey::Kind;
+  const cf::ui::FocusKey key = cfKeys_.poll(mappedInput, millis());
+  if (key.kind == Kind::Up || key.kind == Kind::Down) {
+    const int delta = key.kind == Kind::Down ? 1 : -1;
+    const int first = cfFirstRow();
+    const int row = activeNav().selected - first;
+    const int next = cf::ui::focusStep(row, listCount(), delta, !key.repeat);
+    if (next >= 0 && next != row) {
+      cfPager_.noteFocusMove(delta, key.repeat);
+      moveSelectionTo(next + first);
+    }
+  } else if (key.kind == Kind::Left || key.kind == Kind::Right) {
+    cfSideKey(cf::ui::sideStep(key.kind == Kind::Right, cf::rtl()), key.repeat);
+  }
+#endif
 }
 
 void UiListActivity::drawList(UiScreen& screen, fui::ListProps& props) {

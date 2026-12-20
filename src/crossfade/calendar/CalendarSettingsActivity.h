@@ -8,6 +8,7 @@
 
 #include "CalendarData.h"
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::calendar {
@@ -31,6 +32,8 @@ class CalendarSettingsActivity final : public Activity {
 
   std::string backLabel_;
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;  // the keys' ring round the Update button (8a)
+  ui::PageFocus focus_;
   uint32_t version_ = 0;
   bool updating_ = false;
 };

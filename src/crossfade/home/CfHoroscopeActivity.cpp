@@ -4,6 +4,7 @@
 #if CROSSFADE_AUDIO
 
 #include <BidiUtils.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <I18n.h>
@@ -138,6 +139,12 @@ void CfHoroscopeActivity::loop() {
     finish();
     return;
   }
+  // 8a: a reader with keys alone works the page with them; the swipes, page buttons and taps below are the touch
+  // readers'.
+  if (ui::focusShown()) {
+    keys();
+    return;
+  }
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up) {
     turn(1);
@@ -159,6 +166,20 @@ void CfHoroscopeActivity::loop() {
   }
   if (id == HitUpdate) update();
   if (id == HitSetUp) openSetUp();
+}
+
+// 8a, the keys (a reader without a touchscreen): the older button firmware's reading pages, where every turn button
+// turned them. Left/Right turn the pages; Up/Down move the ring where the page has a target (Update on the first page
+// while today's reading is missing, "Set up ›" when the page is not set up) and turn the pages past it. A press at the
+// last page goes round to the first, a held key stops there (CfFocus.h PageFocus). Confirm acts as a tap there.
+void CfHoroscopeActivity::keys() {
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, true, &page_, &pages_);
+  if (p.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+  } else if (p.kind == ui::FocusPass::Kind::Tap) {
+    if (p.hit.id == HitUpdate) update();
+    if (p.hit.id == HitSetUp) openSetUp();
+  }
 }
 
 namespace {
@@ -378,6 +399,7 @@ void CfHoroscopeActivity::renderNotSetUp() {
   hits_.add(ui::kSide, sy - 10, ui::contentW(), lineBox(sf) + 20, HitSetUp);
   pages_ = 1;
   page_ = 0;
+  focus_.ring(renderer, hits_);  // keys alone: the ring on "Set up ›" (none on a touch reader)
   renderer.displayBuffer(cleanNext_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   cleanNext_ = false;
 }
@@ -385,6 +407,7 @@ void CfHoroscopeActivity::renderNotSetUp() {
 void CfHoroscopeActivity::render(RenderLock&&) {
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   if (!cosmos::configured(cosmos::Kind::Reading)) {
     renderNotSetUp();
@@ -417,8 +440,9 @@ void CfHoroscopeActivity::render(RenderLock&&) {
     snprintf(updated + n, sizeof(updated) - n, n ? " \xC2\xB7 %s" : "%s", note_);
   }
   const Face mf = face::caption();
-  const bool footTight =
-      updated[0] && textWidth(renderer, sf, updated) + 12 + textWidth(renderer, mf, tr(STR_CF_SWIPE_MORE)) > pageW();
+  // The way on: a swipe on a touch reader, the keys' Down (or Right) without a touchscreen (8a).
+  const char* more = BoardConfig::hasTouch() ? tr(STR_CF_SWIPE_MORE) : tr(STR_CF_SWIPE_MORE_KEYS);
+  const bool footTight = updated[0] && textWidth(renderer, sf, updated) + 12 + textWidth(renderer, mf, more) > pageW();
   const int footStep = lineBox(sf) + 2;
   const auto footTopFor = [&](const int footLines) {
     return ui::screenH() - 16 - lineBox(sf) - (footLines - 1) * footStep;
@@ -456,6 +480,15 @@ void CfHoroscopeActivity::render(RenderLock&&) {
       }
       continue;
     }
+    if (l.kind == Line::Transit) {
+      // A transit's name too long for one line wraps (up to three); its first line carries the space over it.
+      bool first = true;
+      for (auto& wrapped : renderer.wrappedText(hf.id, l.text.c_str(), pageW(), 3, hf.style)) {
+        rows.push_back({l.kind, false, first, psram::String(wrapped.c_str(), wrapped.size()), l.value, l.n});
+        first = false;
+      }
+      continue;
+    }
     rows.push_back({l.kind, false, false, l.text, l.value, l.n});
   }
   // 7a-26: the internal heap with the page's text and lines laid out (all of it held now), against when it opened.
@@ -475,7 +508,7 @@ void CfHoroscopeActivity::render(RenderLock&&) {
       case Line::Scores:
         return scoreCardHeight(renderer, pageW());
       case Line::Transit:
-        return kTransitOver + lineBox(hf);
+        return (r.first ? kTransitOver : 0) + lineBox(hf);
       case Line::When:
         return whenH;
       case Line::Tip:
@@ -498,8 +531,16 @@ void CfHoroscopeActivity::render(RenderLock&&) {
       int need = rowH(rows[i]);
       // A label stays with the row under it (and a transit's head with it); a transit's head with its small line
       // and two lines of its text.
-      size_t keep = rows[i].kind == Line::Label ? 1 : rows[i].kind == Line::Transit ? 3 : 0;
-      if (rows[i].kind == Line::Label && i + 1 < rows.size() && rows[i + 1].kind == Line::Transit) keep = 4;
+      // A transit's name on more than one line keeps all of them.
+      const auto nameLines = [&](size_t at) {
+        size_t n = 0;
+        while (at + n < rows.size() && rows[at + n].kind == Line::Transit && (n == 0 || !rows[at + n].first)) ++n;
+        return n;
+      };
+      size_t keep = rows[i].kind == Line::Label ? 1 : rows[i].kind == Line::Transit ? nameLines(i) + 2 : 0;
+      if (rows[i].kind == Line::Label && i + 1 < rows.size() && rows[i + 1].kind == Line::Transit) {
+        keep = nameLines(i + 1) + 3;
+      }
       // A tip's lines stay together.
       if (rows[i].kind == Line::Tip && rows[i].first) {
         while (i + keep + 1 < rows.size() && rows[i + keep + 1].kind == Line::Tip && !rows[i + keep + 1].first) ++keep;
@@ -561,6 +602,9 @@ void CfHoroscopeActivity::render(RenderLock&&) {
         frame(renderer, bx, by, bw, kBtnH, 2);
         text(renderer, bf, bx + 16, baseline(bf, by + (kBtnH - lineBox(bf)) / 2), label);
         hits_.add(bx, by - 6, bw, kBtnH + 12, HitUpdate);
+        // Keys alone: the ring kFocusOut px round the button (its tap target is taller than it).
+        ringBoxes_.add(bx - ui::kFocusOut, by - ui::kFocusOut, bw + 2 * ui::kFocusOut, kBtnH + 2 * ui::kFocusOut,
+                       HitUpdate);
       }
       right -= bw + 12;
     }
@@ -590,7 +634,7 @@ void CfHoroscopeActivity::render(RenderLock&&) {
         y += scoreCardHeight(renderer, pageW());
         break;
       case Line::Transit: {
-        const int over = top || rows[i - 1].kind == Line::Label ? 4 : kTransitOver;
+        const int over = !row.first ? 0 : top || rows[i - 1].kind == Line::Label ? 4 : kTransitOver;
         ui::textFrom(renderer, hf, kX, baseline(hf, y + over), row.text.c_str(), kInk, pageW());
         y += over + lineBox(hf);
         break;
@@ -636,12 +680,13 @@ void CfHoroscopeActivity::render(RenderLock&&) {
   renderer.fillRect(kX, ruleY, pageW(), 1, true);
   int moreW = 0;
   if (page_ + 1 < pages_) {
-    moreW = ui::textTo(renderer, mf, kX + pageW(), baseline(sf, footTop), tr(STR_CF_SWIPE_MORE)) + 12;
+    moreW = ui::textTo(renderer, mf, kX + pageW(), baseline(sf, footTop), more) + 12;
   }
   if (updated[0]) {
     ui::textFrom(renderer, sf, kX, baseline(sf, footTop + (footLines - 1) * footStep), updated, kInk,
                  footLines == 2 ? pageW() : pageW() - moreW);
   }
+  focus_.ring(renderer, hits_, &ringBoxes_);  // keys alone (none on a touch reader)
   renderer.displayBuffer(cleanNext_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   cleanNext_ = false;
 }

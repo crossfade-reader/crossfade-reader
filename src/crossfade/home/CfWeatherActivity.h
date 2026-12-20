@@ -6,6 +6,7 @@
 
 #include "activities/Activity.h"
 #include "crossfade/cosmos/CosmosData.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -21,6 +22,9 @@ namespace cf::home {
 // on the Large one), the Index masthead's weather or a Weather shortcut opens it. Nothing is fetched by opening
 // it: the Update button fetches (cf::cosmos::refresh(), which refuses while LE Audio holds the radio) and the line
 // at the foot says why when it could not.
+// 8a, a reader with keys alone (CfFocus.h), as the older button firmware's weather page: Left/Right turn the pages
+// (right to left the other way), Up/Down too (as the side buttons do on a touch reader), Confirm is Update (the ring
+// is on it, the one thing to choose: the page dots are passed over), Back leaves.
 class CfWeatherActivity final : public Activity {
  public:
   // backLabel: the word after the back chevron; nullptr: "Home".
@@ -47,8 +51,12 @@ class CfWeatherActivity final : public Activity {
   void drawHourly(int y, const cosmos::Weather& w);
   void drawWeek(int y, const cosmos::Weather& w);
   void drawAirSun(int y, const cosmos::Weather& w);
+  // Keys alone (8a).
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
+  void keys();
 
   ui::HitTable hits_;
+  ui::PageFocus focus_{skipTarget};
   int page_ = 0;
   int pages_ = 1;  // as the last frame had them
   bool updating_ = false;

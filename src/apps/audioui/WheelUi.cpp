@@ -84,6 +84,33 @@ void drawMenuWord(AppCanvas& d) {
   }
 }
 
+void menuWordBox(AppCanvas& d, int& x, int& y, int& w, int& h) {
+  const Face f{sansLarge().id, EpdFontFamily::BOLD};
+  const char* menu = tr(STR_MUSIC_MENU);
+  w = textWidth(d, f, menu);
+  if (!cf::rtlText(menu)) {
+    int letters = 0;
+    for (const char* p = menu; *p; p++) {
+      if ((static_cast<uint8_t>(*p) & 0xC0) != 0x80) letters++;
+    }
+    // drawMenuWord(): each character's advance and 2 px after all but the last.
+    w = 0;
+    for (const char* p = menu; *p;) {
+      char ch[5] = {};
+      int n = 0;
+      do {
+        ch[n++] = *p++;
+      } while (*p && n < 4 && (static_cast<uint8_t>(*p) & 0xC0) == 0x80);
+      w += textWidth(d, f, ch) + (*p ? 2 : 0);
+    }
+    x = wheelCx() - (textWidth(d, f, menu) + 2 * (letters - 1)) / 2;
+  } else {
+    x = wheelCx() - w / 2;
+  }
+  y = wheelCy() - wheelR() + 28;
+  h = lineHeight(d, f);
+}
+
 void drawWheel(AppCanvas& d, const int width, const Icon left, const Icon right, const char* leftLabel,
                const char* rightLabel) {
   d.fillRect(0, kWheelTop, width, 3, true);

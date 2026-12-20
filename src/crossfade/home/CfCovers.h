@@ -52,6 +52,8 @@ bool makeBookThumb(const std::string& bookPath, int h);
 // Centre slot (x, y, size x size): album art fills it; a book stands upright, centred, never cropped. A missing
 // picture draws the placeholder (a black card with the title and subtitle, as the mock-up's book).
 void drawCentre(const GfxRenderer& r, const Thumb& t, const recent::Item& item, int x, int y, int size);
+// The box drawCentre() covers in the slot (the keys' ring goes around it).
+void centreBox(const Thumb& t, const recent::Item& item, int x, int y, int size, int& bx, int& by, int& bw, int& bh);
 
 // The item's picture fitted inside the box (x, y, w, h), centred, never cropped; without a picture, the grey tile
 // with its sign. For the Tiles theme's Continue block.

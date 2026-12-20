@@ -6,6 +6,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <PsramAlloc.h>
 
 #include <algorithm>
 #include <utility>
@@ -52,9 +53,15 @@ bool DetailsActivity::needsLayout() const {
 void DetailsActivity::layoutDescription() {
   pages.clear();
   laidOutRect = descriptionRect;
-  if (!buildDictionaryHtmlPages(renderer, spec.description, static_cast<uint16_t>(descriptionRect.width),
-                                static_cast<uint16_t>(descriptionRect.height), pages) ||
-      pages.empty()) {
+  DictionaryPages laidOut;
+  // The summary shows the first page only; More lays out the whole text.
+  if (buildDictionaryHtmlPages(renderer, spec.description, static_cast<uint16_t>(descriptionRect.width),
+                               static_cast<uint16_t>(descriptionRect.height), laidOut, /*firstPages=*/1)) {
+    psram::Scope psramFirst;
+    if (auto first = laidOut.load(0)) pages.push_back(std::move(first));
+  }
+  laidOut.clear();
+  if (pages.empty()) {
     LOG_INF("DETAILS", "Styled description unavailable; using plain text");
     pages.clear();
     spec.description = htmlToPlainText(spec.description, DETAILS_HEADING_MARKER);
@@ -63,9 +70,7 @@ void DetailsActivity::layoutDescription() {
     // The same target cannot style a label line, so the heading marker goes too.
     std::replace(spec.description.begin(), spec.description.end(), DETAILS_HEADING_MARKER, ' ');
     spec.descriptionHtml = false;
-    return;
   }
-  pages.resize(1);  // the summary shows one page; More lays out the rest
 }
 
 void DetailsActivity::loop() {

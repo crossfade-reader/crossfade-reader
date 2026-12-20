@@ -116,11 +116,13 @@ void KOReaderAuthActivity::render(RenderLock&&) {
 }
 
 void KOReaderAuthActivity::loop() {
+  // With the keys (8a) Back and Confirm leave when let go, pressed on the result (ReleaseKeys): taken on the press,
+  // the release of Back went back a second screen and that of Confirm opened the ringed row again.
+  cfRelease.pass(mappedInput, state);
   if (state == SUCCESS || state == FAILED) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+    if (cfRelease.back(mappedInput) || cfRelease.confirm(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
       finish();
     }
   }

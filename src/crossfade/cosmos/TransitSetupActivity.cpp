@@ -557,12 +557,17 @@ void TransitSetupActivity::loop() {
     }
     const bool wasSearch = screen_ == Screen::Stations && w_->keyboard;
     const bool toStations = screen_ == Screen::Lines || (screen_ == Screen::Directions && w_->lineSkipped);
+    if (wasSearch && ui::focusShown()) {
+      RenderLock lock(*this);
+      focus_.focus().focusOn(HitField, 0);  // keys: the keyboard goes, the ring back on the field
+    }
     back();
     if (wasSearch || toStations) findStations();
     requestUpdate();
     return;
   }
-  // Pages: a vertical swipe or the side buttons.
+  if (ui::focusShown() && keys()) return;
+  // Pages: a vertical swipe or the side buttons (keys alone: keys()).
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up) {
     turnPage(1);
@@ -573,14 +578,16 @@ void TransitSetupActivity::loop() {
     return;
   }
   bool turned = false;
-  ButtonNavigator::onNextPress([&] {
-    turnPage(1);
-    turned = true;
-  });
-  ButtonNavigator::onPreviousPress([&] {
-    turnPage(-1);
-    turned = true;
-  });
+  if (!ui::focusShown()) {
+    ButtonNavigator::onNextPress([&] {
+      turnPage(1);
+      turned = true;
+    });
+    ButtonNavigator::onPreviousPress([&] {
+      turnPage(-1);
+      turned = true;
+    });
+  }
   if (turned) return;
   int tx = 0;
   int ty = 0;
@@ -598,6 +605,51 @@ void TransitSetupActivity::loop() {
   if (!found) return;
   haptic_feedback::touchAction();
   onTap(hit);
+}
+
+// 8a, a reader without a touchscreen: the keys move the ring over the screen's targets and turn its pages at their
+// ends (a new page of stations is looked up, as turnPage() does); Confirm is a tap on the ringed target. The search's
+// keyboard is worked the same way: its keys are targets (by direction, as the rows), Confirm types the ringed one.
+bool TransitSetupActivity::skipTarget(const ui::Hit& hit, const void*) { return hit.id == HitFooter; }
+
+bool TransitSetupActivity::keys() {
+  const int pages = pageCount();
+  const int before = page_;
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, true, &page_, &pages);
+  switch (p.kind) {
+    case ui::FocusPass::Kind::Moved:
+      if (page_ != before && screen_ == Screen::Stations) findStations();
+      requestUpdate();
+      return true;
+    case ui::FocusPass::Kind::Tap:
+      if (p.hit.id == HitKey) {
+        // A key of the search keyboard, as a tap on it. Done closes the keyboard: the ring to the first station.
+        KeyBox keyBoxes[kMaxKeys];
+        const int n = layoutKeys(renderer.getScreenWidth(), keyboardTop(), w_->digits, keyBoxes);
+        if (p.hit.value < 0 || p.hit.value >= n) return true;
+        const char key = keyBoxes[p.hit.value].key;
+        type(key);
+        if (key == KeyDone) {
+          RenderLock lock(*this);
+          focus_.focus().focusOn(HitStation, 0);
+        }
+        requestUpdate();
+        return true;
+      }
+      if (p.hit.id == HitField && !w_->keyboard && w_->list == List::Ready) {
+        // The keyboard comes up with the ring on its first key.
+        RenderLock lock(*this);
+        focus_.focus().focusOn(HitKey, 0);
+      }
+      onTap(p.hit);
+      return true;
+    case ui::FocusPass::Kind::Side:
+      return true;
+    case ui::FocusPass::Kind::Back:
+    case ui::FocusPass::Kind::None:
+      break;
+  }
+  return false;
 }
 
 // --- Drawing ----------------------------------------------------------------------------------------------------
@@ -819,7 +871,13 @@ void TransitSetupActivity::drawStations() {
     hairline(r, ui::kSide, y, w);
   }
   const int limit = w_->keyboard ? keyboardTop() - 8 : ui::footerTop();
-  for (int i = 0; i < w_->rowCount && y + h <= limit; ++i) {
+  // Keys alone (review minor 5): the keyboard's keys and Done are targets too, 31 or so of the table's 40 places with
+  // the field, Clear and the rows. The keys go into the table before the rows (the keyboard sits under them, so the
+  // picture is the same), and a row is drawn only while it can still be a target: a panel with room for more rows
+  // never leaves Done, or a row it shows, out of the keys' reach.
+  const bool keysFirst = w_->keyboard && ui::focusShown();
+  if (keysFirst) drawKeyboard();
+  for (int i = 0; i < w_->rowCount && y + h <= limit && !(keysFirst && hits_.full()); ++i) {
     const tr_::StationRow& row = w_->rows[i];
     // The marks at the right: all that fit beside the whole name, and never less than half the row's worth.
     const int nameW = textWidth(r, nf, row.name);
@@ -831,7 +889,7 @@ void TransitSetupActivity::drawStations() {
     y += h;
   }
   if (w_->keyboard) {
-    drawKeyboard();
+    if (!keysFirst) drawKeyboard();
   } else {
     footer(pageCount(), tr(STR_TRANSIT_MORE_STATIONS));
   }
@@ -853,9 +911,12 @@ void TransitSetupActivity::drawKeyboard() {
     if (k.key == KeyDone) {
       r.fillRect(k.x, k.y, k.w, k.h, true);
       textWhite(r, sf, cx - textWidth(r, sf, tr(STR_DONE)) / 2, baseline(sf, k.y + (k.h - lineBox(sf)) / 2), tr(STR_DONE));
+      if (ui::focusShown()) hits_.add(k.x, k.y, k.w, k.h, HitKey, i);
       continue;
     }
     const bool held = (k.key == KeyShift && w_->shift) || (k.key == KeyDigits && w_->digits);
+    // 8a, keys alone: the key is a target (drawn as on a touch reader; the keys' ring goes round it).
+    if (ui::focusShown()) hits_.add(k.x, k.y, k.w, k.h, HitKey, i);
     frame(r, k.x, k.y, k.w, k.h, held ? 3 : 1);
     switch (k.key) {
       case KeyShift:
@@ -965,7 +1026,10 @@ void TransitSetupActivity::drawCredits() {
 }
 
 void TransitSetupActivity::render(RenderLock&&) {
-  if (popup_.processRender(renderer, mappedInput)) return;
+  // Keys (8a): under a popup the page is drawn again without its ring, so that only the popup's shows (as the Library
+  // and Settings do).
+  const bool keysUnderPopup = ui::focusShown() && popup_.isActive();
+  if (!keysUnderPopup && popup_.processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
   hits_.clear();
   if (!w_) return;
@@ -990,7 +1054,35 @@ void TransitSetupActivity::render(RenderLock&&) {
       drawCredits();
       break;
   }
+  // The keys: a screen of its own starts on its first target.
+  if (screen_ != ringScreen_) {
+    ringScreen_ = screen_;
+    focus_.focus().reset();
+  }
+  if (keysUnderPopup) {
+    popup_.processRender(renderer, mappedInput);
+    return;
+  }
+  ring();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+// Render task: the keys' ring, a key's (keyRing(): in the gap round it; on a black key a line of paper inside) or a
+// target's as PageFocus draws it.
+void TransitSetupActivity::ring() {
+  if (!ui::focusShown()) return;
+  const int at = focus_.settle(hits_);
+  if (at < 0) return;
+  const ui::Hit& h = hits_.at(at);
+  if (h.id != HitKey) {
+    ui::ringOn(renderer, h);
+    return;
+  }
+  KeyBox keyBoxes[kMaxKeys];
+  const int n = layoutKeys(renderer.getScreenWidth(), keyboardTop(), w_->digits, keyBoxes);
+  if (h.value < 0 || h.value >= n) return;
+  const KeyBox& k = keyBoxes[h.value];
+  ui::keyRing(renderer, k.x, k.y, k.w, k.h, k.key == KeyDone);
 }
 
 }  // namespace cf::cosmos

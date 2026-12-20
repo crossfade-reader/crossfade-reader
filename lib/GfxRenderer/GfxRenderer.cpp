@@ -2389,7 +2389,9 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       const bool isSmallCap = smallCapCp != cp;
       cp = smallCapCp;
-      int32_t advFP = sdIt->second->getAdvance(cp, styleIdx);
+      // The card font's table has its U+FFFD's advance for a character it lacks; one the reader fallback draws
+      // (EpdFontFamily::setReaderFallback) is measured from that glyph instead.
+      int32_t advFP = font.fromReaderFallback(cp, style) ? 0 : sdIt->second->getAdvance(cp, styleIdx);
       if (advFP == 0 || (syntheticGlyph::isSolid(cp) && !font.hasCodepoint(cp, style))) {
         EpdGlyph solidFallback;
         const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);

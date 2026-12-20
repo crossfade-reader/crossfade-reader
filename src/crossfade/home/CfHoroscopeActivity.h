@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 #include "util/PsramFirst.h"
 
@@ -23,6 +24,9 @@ namespace cf::home {
 // tile that is set up, or a Horoscope shortcut, opens it. Nothing is fetched by opening it: while today's reading is
 // missing, the head has an Update button (cf::cosmos::refresh(), as the weather page's), and the foot says why when
 // it could not fetch.
+// 8a, a reader with keys alone (CfFocus.h PageFocus), as the older button firmware's reading pages: every direction
+// key turns the reading's pages (Left/Right the other way right to left), Up/Down after moving the ring on and off
+// Update where the first page has it; Confirm acts as a tap on the ringed Update or "Set up ›"; Back leaves.
 class CfHoroscopeActivity final : public Activity {
  public:
   // backLabel: the word after the back chevron; nullptr: "Home".
@@ -55,8 +59,11 @@ class CfHoroscopeActivity final : public Activity {
   void update(bool tapped = true);
   void openSetUp();
   void renderNotSetUp();
+  void keys();  // 8a
 
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;  // keys alone: Update's ring, clear of its frame
+  ui::PageFocus focus_;
   bool updating_ = false;
   bool updateOnOpen_ = false;
   char note_[64] = {};  // why the last Update here did not fetch

@@ -11,7 +11,8 @@
 # Every run boots the simulator fresh on a throw-away copy of the sample SD card (sim/sd, made by
 # scripts/sim_make_sd.py), so shots do not depend on earlier runs. Set SIM_KEEP=1 to keep that copy,
 # SIM_WINDOW=1 to watch in a window instead of headless, SIM_SD=<dir> to use another card image,
-# SIM_ENV=picco-sim-release for the release-like build (CrossFade's plain version, no test tools).
+# SIM_ENV=picco-sim-release for the release-like build (CrossFade's plain version, no test tools); SIM_ENV=x4c-sim for
+# the X4 Classic (keys, no touchscreen): "key down 1500" holds a key, "open language|text-settings|library" a list.
 # SIM_SIZE=<w>x<h> for another reader's screen (e.g. 552x768, 540x960; default 480x800).
 # SIM_SLOW_PANEL=1 makes refreshes take about as long as the Picco's (frame 450 ms, small area 150 ms).
 set -eu
@@ -31,7 +32,7 @@ build() {
 case "${1:-}" in
   --list) ls "$HERE/sim/screens" | sed 's/\.txt$//'; exit 0 ;;
   --build) build; echo "built $BIN"; exit 0 ;;
-  "" | -h | --help) sed -n '2,17p' "$HERE/scripts/sim_shot.sh" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  "" | -h | --help) sed -n '2,18p' "$HERE/scripts/sim_shot.sh" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 MODE=screen

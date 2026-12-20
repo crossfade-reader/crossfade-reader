@@ -5,6 +5,7 @@
 #if CROSSFADE_AUDIO
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -29,6 +30,8 @@ class CfHomeIndexActivity final : public Activity {
   void readCity();
 
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;  // the keys' rings: the boxes and the Add button (8a)
+  ui::PageFocus focus_;
   bool choosing_ = false;
   char city_[40] = {};  // the looked-up place name, or the location as typed
 };

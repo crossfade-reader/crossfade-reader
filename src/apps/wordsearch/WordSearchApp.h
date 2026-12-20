@@ -9,6 +9,11 @@
  * own: full screen, Inter faces. Drag from a word's first letter to its last, or tap the first letter and
  * then the last one. A grey band shows the word being marked; found words are ringed in the grid and struck
  * through in the list.
+ *
+ * Keys alone (8a, GameKeys.h), as the older button firmware's Word Search (WriteInk, branch `picco`): a cursor on the
+ * grid (a heavy frame inside the square) moved by the direction keys, stopping at the edges; Confirm on a word's first
+ * letter, then on its last; Back drops the first letter, then goes to the menu. On the menu the level is one stop of
+ * the ring and Confirm moves it on (the older firmware's "Level" row); Theme opens the list of themes.
  */
 
 #include <Arduino.h>
@@ -189,6 +194,39 @@ class WordSearchApp final : public App {
     return false;
   }
 
+  // Keys alone (GameKeys.h): the menu, the themes and the won dialog take a ring, the grid a cursor.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const ui::FocusKey& key) override {
+    using K = ui::FocusKey::Kind;
+    using A = keys::GameFocus::Act::Kind;
+    if (key.release) return KeyResult::None;
+    if (help_.isOpen()) {
+      if (key.kind == K::Back) return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+      return help_.key(key) ? KeyResult::Redraw : KeyResult::None;
+    }
+    switch (screen_) {
+      case Screen::Playing:
+        return gridKey(key);
+      case Screen::Themes: {
+        const keys::GameFocus::Act act = pageKey(focus_, key, hits_, &themePage_, themePages());
+        if (act.kind == A::Tap || act.kind == A::Back) menuFirst_ = themeRowId();  // back on the Theme row
+        return pageResult(*this, act, hits_);
+      }
+      case Screen::Menu: {
+        const keys::GameFocus::Act act = pageKey(focus_, key, hits_);
+        if (act.kind == A::Tap && act.id == kHitLevel) {
+          settings_.level = static_cast<uint8_t>(keys::nextChoice(settings_.level, kLevelCount));  // the "Level" row
+          saveSettings();
+          return KeyResult::Redraw;
+        }
+        return pageResult(*this, act, hits_);
+      }
+      case Screen::Won:
+        return pageResult(*this, pageKey(focus_, key, hits_), hits_);
+    }
+    return KeyResult::None;
+  }
+
   void draw() override {
     clearPage(d_);
     hits_.clear();
@@ -196,19 +234,25 @@ class WordSearchApp final : public App {
       help_.draw(d_, hits_);
       return;
     }
+    const int chosenTheme = kHitTheme + (settings_.theme == kAnyTheme ? 0 : settings_.theme + 1);
+    focus_.begin(static_cast<int>(screen_), screen_ == Screen::Themes ? chosenTheme
+                                            : screen_ == Screen::Menu ? menuFirst_
+                                                                      : -1);
+    menuFirst_ = -1;
     switch (screen_) {
       case Screen::Menu:
         drawMenu();
-        return;
+        break;
       case Screen::Themes:
         drawThemes();
-        return;
+        break;
       case Screen::Playing:
       case Screen::Won:
         drawPuzzle();
         if (screen_ == Screen::Won) drawWon();
-        return;
+        break;
     }
+    if (screen_ != Screen::Playing) ring(d_, focus_, hits_);
   }
 
  private:
@@ -247,6 +291,32 @@ class WordSearchApp final : public App {
   bool dragged_ = false;
   int touchRow_ = 0;
   int touchCol_ = 0;
+  // Keys alone: the ring on the menu, the themes and the dialog; the menu's row it comes back to (-1: the first).
+  keys::GameFocus focus_;
+  int menuFirst_ = -1;
+
+  int themeRowId() const { return kHitRow + (hasSaved_ ? 2 : 1); }
+
+  // Keys alone, on the grid (the older firmware's handlePlaying()): every key clears the "Not a word" note.
+  KeyResult gridKey(const ui::FocusKey& key) {
+    using K = ui::FocusKey::Kind;
+    const bool hadNote = status_ != nullptr;
+    status_ = nullptr;
+    if (key.kind == K::Back) return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+    if (key.kind == K::Confirm) {
+      if (!anchored()) {
+        anchorRow_ = row_;
+        anchorCol_ = col_;
+      } else if (row_ == anchorRow_ && col_ == anchorCol_) {
+        anchorRow_ = anchorCol_ = -1;  // on the first letter again: dropped, as a tap there does
+      } else {
+        endWord();
+      }
+      return KeyResult::Redraw;
+    }
+    if (keys::moveOnBoard(row_, col_, puzzle_.size, puzzle_.size, key.kind)) return KeyResult::Redraw;
+    return hadNote ? KeyResult::Redraw : KeyResult::None;
+  }
 
   bool anchored() const { return anchorRow_ >= 0; }
   int foundCount() const { return __builtin_popcount(found_); }
@@ -353,7 +423,12 @@ class WordSearchApp final : public App {
         screen_ = Screen::Themes;
         break;
       case MenuItem::HowTo:
-        help_.open(tr(STR_GAME_WORDSEARCH_HOWTO));
+        if (keysOnly()) {
+          // 8a: the paragraphs on taps in the keys' words (GameKeys.h keysHowTo()).
+          help_.open(keys::keysHowTo(tr(STR_GAME_WORDSEARCH_HOWTO), {{1, tr(STR_GAME_WORDSEARCH_HOWTO_PLAY_KEYS)}}, 2));
+        } else {
+          help_.open(tr(STR_GAME_WORDSEARCH_HOWTO));
+        }
         break;
     }
     return true;
@@ -477,6 +552,10 @@ class WordSearchApp final : public App {
       for (int i = 0; i < 3; i++)
         d_.drawRect(gx + anchorCol_ * cs + i, gy + anchorRow_ * cs + i, cs - 2 * i, cs - 2 * i, GxEPD_BLACK);
     }
+    // Keys alone: the cursor (the older firmware's: 4 px inside the square).
+    if (screen_ == Screen::Playing && keysOnly()) {
+      for (int i = 0; i < 4; i++) d_.drawRect(gx + col_ * cs + i, gy + row_ * cs + i, cs - 2 * i, cs - 2 * i, GxEPD_BLACK);
+    }
 
     // The word list, struck through when found.
     const cf::Face wf = cf::face::rowLabel();
@@ -571,6 +650,7 @@ class WordSearchApp final : public App {
     ui::segmented(d_.gfx(), kSide, y, pageW() - 2 * kSide, kRowH, names, 3, settings_.level, cf::face::bodyStrong(),
                   segX, false, /*mirror=*/false);
     for (int i = 0; i < 3; i++) hits_.add(segX[i], y, segX[i + 1] - segX[i], kRowH, kHitLevel + i);
+    focus_.join(kHitLevel, 3);  // keys alone: one stop, Confirm moves it on
     return y + kRowH + kRowGap + 6;
   }
 
@@ -590,6 +670,7 @@ class WordSearchApp final : public App {
     const int bw = (pageW() - 2 * kSide - 12) / 2;
     button(d_, hits_, kHitPrev, kSide, by, bw, kButtonH, tr(STR_GAME_PREVIOUS), false);
     button(d_, hits_, kHitNextPage, kSide + bw + 12, by, bw, kButtonH, tr(STR_GAME_NEXT), themePage_ + 1 < themePages());
+    focus_.passOver(kHitPrev, kHitNextPage);  // keys alone: Left/Right turn the pages
   }
 
 };

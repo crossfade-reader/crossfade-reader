@@ -160,6 +160,9 @@ void ClearCacheActivity::clearCache() {
 }
 
 void ClearCacheActivity::loop() {
+  // With the keys (8a) Back on the result leaves when let go, pressed on it (ReleaseKeys): taken on the press, its
+  // release went back a second screen.
+  cfRelease.pass(mappedInput, state);
   if (state == WARNING) {
     confirmPopup.handleInput(mappedInput, [this] { requestUpdate(); });
     // The selection callback can change state through beginClear().
@@ -173,7 +176,7 @@ void ClearCacheActivity::loop() {
   if (state == SUCCESS || state == FAILED) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
+    if (cfRelease.back(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
       goBack();
     }
     return;

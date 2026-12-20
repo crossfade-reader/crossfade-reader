@@ -24,6 +24,9 @@
 #include "crossfade/ui/CfFonts.h"
 #include "crossfade/ui/CfGeometry.h"
 #include "crossfade/ui/CfGfx.h"
+#include "MappedInputManager.h"
+
+extern MappedInputManager mappedInputManager;
 
 namespace apps::podcasts {
 
@@ -101,10 +104,10 @@ void chevron(AppCanvas& d, const int width, const int y, const int rowH) {
 
 // --- Making it --------------------------------------------------------------------------------------------------
 
-FindPane* FindPane::make(CoverMaker& covers) {
+FindPane* FindPane::make(CoverMaker& covers, KeyPage& keys) {
   void* mem = psram::alloc(sizeof(FindPane));
   if (!mem) return nullptr;
-  return new (mem) FindPane(covers);
+  return new (mem) FindPane(covers, keys);
 }
 
 void FindPane::destroy(FindPane* pane) {
@@ -127,6 +130,8 @@ void FindPane::open() {
   hooks_.ctx = this;
   hooks_.acts = &FindPane::actsHook;
   hooks_.turns = &FindPane::turnsHook;
+  hooks_.keys = &FindPane::keysHook;
+  keys_.focusOn(kKeyMenu, 0);  // keys alone: the menu opens with the ring on Search
   loadCountry();
   // The pictures fetched for Find are let go now and then, all at once (they are small, and fetched again when
   // wanted): once per start-up, when there are more than kCoverFilesMax.
@@ -318,6 +323,8 @@ void FindPane::drawSearchField(AppCanvas& d) {
   magnifier(d, mirrorX(d, kPageMargin + 14, 22), kTop + (kFieldH - 22) / 2, 22);
   const Face f = bodyFace();
   textFrom(d, f, kPageMargin + 46, kTop + (kFieldH - lineHeight(d, f)) / 2, query_, w - 46 - 14);
+  // Keys alone: its ring clear of its frame (not while the list comes: the ring comes with the rows).
+  if (!listComing()) keys_.add(kPageMargin, kTop - cf::ui::kFocusOut, w, kFieldH + 2 * cf::ui::kFocusOut, kKeyField);
 }
 
 void FindPane::drawMenu(AppCanvas& d) {
@@ -348,6 +355,7 @@ void FindPane::drawMenu(AppCanvas& d) {
     textFrom(d, f, tx, y + (menuH_ - lineHeight(d, f)) / 2, labels[i], labelW);
     chevron(d, width_, y, menuH_);
     if (i < 3) d.drawFastHLine(kPageMargin, y + menuH_ - 1, width_ - 2 * kPageMargin, true);
+    keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, menuH_, kKeyMenu, i);  // keys alone
   }
 }
 
@@ -377,6 +385,7 @@ void FindPane::drawState(AppCanvas& d) {
     const int bx = mirrorX(d, kPageMargin, tryAgainW_);
     thickRect(d, bx, by, tryAgainW_, kTryAgainH, 2, true);
     textCenter(d, bf, bx + tryAgainW_ / 2, by + (kTryAgainH - lineHeight(d, bf)) / 2, tr(STR_CF_RS_TRY_AGAIN));
+    keys_.add(bx, by, tryAgainW_, kTryAgainH, kKeyTry);  // keys alone
     return;
   }
   textFrom(d, f, kPageMargin, y, tr(STR_PODCAST_NO_SHOWS_FOUND), w);
@@ -408,6 +417,7 @@ void FindPane::drawRows(AppCanvas& d) {
       drawLineRow(d, y, t + r);
     }
     if (r + 1 < rows && t + r + 1 < n) d.drawFastHLine(kPageMargin, y + h - 1, width_ - 2 * kPageMargin, true);
+    keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyRow, t + r);  // keys alone
   }
   drawCount(d, y0 + rows * h + 2);
 }
@@ -528,6 +538,8 @@ void FindPane::drawShow(AppCanvas& d) {
     d.fillRect(kPageMargin, by, w, kButtonH, true);
     textCenter(d, lf, width_ / 2, ly, label, w - 20, false);
   }
+  // Keys alone: the ring on the page's one button whatever it says (clear of it), Confirm as a tap on it.
+  keys_.add(kPageMargin, by - cf::ui::kFocusOut, w, kButtonH + 2 * cf::ui::kFocusOut, kKeyButton);
   int dy = by + kButtonH + 20;
   if (subscribeFailed_) {
     textFrom(d, strongFace(), kPageMargin, dy, tr(STR_PODCAST_NOT_SUBSCRIBED), w);
@@ -796,6 +808,7 @@ void FindPane::searchFor(const char* text) {
   }
   top() = 0;
   wantList();
+  keys_.focusOn(kKeyRow, 0);  // keys alone: the ring comes with the first show found
 }
 
 // --- Requests (main task, on a tick) ------------------------------------------------------------------------------
@@ -812,6 +825,14 @@ void FindPane::afterRequest(Act& act) {
     case findnet::InputKind::Turn:
       turn(in.dir);
       break;
+    case findnet::InputKind::Key: {
+      cf::ui::FocusKey k;
+      k.kind = in.key;
+      bool redraw = false;
+      bool turned = false;
+      act = key(k, redraw, turned);
+      break;
+    }
     case findnet::InputKind::None:
       break;
   }
@@ -1013,6 +1034,12 @@ bool FindPane::busy() const {
 
 bool FindPane::tick(Act& act) {
   act = Act::None;
+  // Keys alone: Confirm is up on a pass after a request (tick() runs on a pass that took no key, so none was let go).
+  if (!confirmUp_ && !mappedInputManager.isPressed(MappedInputManager::Button::Confirm)) confirmUp_ = true;
+  if (keyMoved_) {
+    keyMoved_ = false;  // the ring moved while the last request waited: drawn now, before the next one
+    return true;
+  }
   // A level whose list or page still wants something (a request cut short by a press that left it here).
   if (job_ == Job::None) {
     const Level l = level();
@@ -1064,12 +1091,14 @@ bool FindPane::tick(Act& act) {
         break;
     }
     Act pressed = Act::None;
+    requestDone();
     afterRequest(pressed);
     if (pressed != Act::None) act = pressed;
     return true;
   }
   if (coverStep()) {
     Act pressed = Act::None;
+    requestDone();
     const findnet::Input in = findnet::takeInput();
     if (in.kind == findnet::InputKind::None) return false;  // a picture came: its thumbnail is made next
     switch (in.kind) {
@@ -1082,6 +1111,14 @@ bool FindPane::tick(Act& act) {
       case findnet::InputKind::Turn:
         turn(in.dir);
         break;
+      case findnet::InputKind::Key: {
+        cf::ui::FocusKey k;
+        k.kind = in.key;
+        bool redraw = false;
+        bool turned = false;
+        pressed = key(k, redraw, turned);
+        break;
+      }
       case findnet::InputKind::None:
         break;
     }
@@ -1089,6 +1126,218 @@ bool FindPane::tick(Act& act) {
     return true;
   }
   return false;
+}
+
+// --- Keys alone (8a) -------------------------------------------------------------------------------------------------
+
+bool FindPane::listComing() const {
+  if (!listLevel(level())) return false;
+  char key[sizeof(listKey_)];
+  listKey(key, sizeof(key));
+  return job_ == Job::List || listState_ == ListState::Empty || strcmp(key, listKey_) != 0;
+}
+
+FindPane::Act FindPane::keyBack() {
+  const Act act = back();
+  if (act != Act::Leave) keys_.focusOn(stack_[depth_].keyId, stack_[depth_].keyValue);
+  return act;  // Leave: the app puts the ring on its Find row
+}
+
+// The page that holds row `index`, the ring on it. True: another page.
+bool FindPane::keyShowRow(const int index) {
+  const int rows = pageRows(level());
+  const int page = rows > 0 ? index / rows * rows : 0;
+  keys_.focusOn(kKeyRow, index);
+  if (page == topNow()) return false;
+  top() = page;
+  coversDirty_ = true;
+  coverFailsInRow_ = 0;
+  return true;
+}
+
+FindPane::Act FindPane::key(const cf::ui::FocusKey& key, bool& redraw, bool& turned) {
+  using Kind = cf::ui::FocusKey::Kind;
+  redraw = false;
+  turned = false;
+  if (key.release) return Act::None;
+  cf::ui::Hit at{};
+  const bool on = keys_.current(at);
+  const Level l = level();
+  const bool menu = l == Level::Menu;
+  const bool listed = !menu && l != Level::Show;  // a level with rows in pages
+  const int n = count(l);
+  switch (key.kind) {
+    case Kind::Back:
+      redraw = true;
+      turned = true;
+      return keyBack();
+    case Kind::Up:
+    case Kind::Down: {
+      const bool down = key.kind == Kind::Down;
+      int from = -1;
+      const PagedStep step = upDown(down, key.repeat, from);
+      if (from < 0) {
+        redraw = keys_.walk(1, false) >= 0;  // nothing ringed yet: the first target
+        return Act::None;
+      }
+      switch (step) {
+        case PagedStep::Walk:
+          redraw = keys_.walk(down ? 1 : -1, false) >= 0;
+          break;
+        case PagedStep::Round:
+          redraw = keys_.walk(down ? 1 : -1, true) >= 0;
+          break;
+        case PagedStep::Stay:
+          break;
+        case PagedStep::NextPage:
+          if (turn(1)) {
+            keys_.focusOn(kKeyRow, topNow());
+            redraw = turned = true;
+          }
+          break;
+        case PagedStep::PrevPage:
+          if (turn(-1)) {
+            keys_.focusOn(kKeyRow, std::min(n, topNow() + pageRows(l)) - 1);
+            redraw = turned = true;
+          }
+          break;
+        case PagedStep::First:
+          if (menu) {
+            keys_.focusOn(kKeyMenu, 0);
+          } else {
+            turned = keyShowRow(0);
+          }
+          redraw = true;
+          break;
+        case PagedStep::Last:
+          if (menu) {
+            keys_.focusOn(kKeyMenu, count(Level::Menu) - 1);
+          } else {
+            turned = keyShowRow(n - 1);
+          }
+          redraw = true;
+          break;
+      }
+      return Act::None;
+    }
+    case Kind::Left:
+    case Kind::Right:
+      // A list: its page before or after (none past the ends); a row's ring to the new page's first row.
+      if (!listed || !turn(cf::ui::sideStep(key.kind == Kind::Right, cf::rtl()))) return Act::None;
+      if (on && at.id == kKeyRow) keys_.focusOn(kKeyRow, topNow());
+      redraw = turned = true;
+      return Act::None;
+    case Kind::Confirm: {
+      if (!confirmUp_) {
+        confirmUp_ = true;  // pressed while a request waited, let go after it: not a choice
+        return Act::None;
+      }
+      if (!on || key.repeat) return Act::None;
+      stack_[depth_].keyId = at.id;  // where Back brings the ring to this level
+      stack_[depth_].keyValue = at.value;
+      const int depth = depth_;
+      const Act act = tap(at.x + at.w / 2, at.y + at.h / 2);
+      redraw = turned = true;  // as a tap: drawn whole
+      if (depth_ > depth) {
+        // A level opened: the ring on the show's button, the country chosen, or its first row (once drawn).
+        if (level() == Level::Show) {
+          keys_.focusOn(kKeyButton);
+        } else if (level() == Level::Countries) {
+          keys_.focusOn(kKeyRow, std::max(0, dir::countryIndex(country_)));
+        } else {
+          keys_.focusOn(kKeyRow, topNow());
+        }
+      } else if (depth_ < depth) {
+        keys_.focusOn(stack_[depth_].keyId, stack_[depth_].keyValue);  // a country chosen: back on Country
+      }
+      return act;
+    }
+    default:
+      return Act::None;
+  }
+}
+
+PagedStep FindPane::upDown(const bool down, const bool repeat, int& from) const {
+  cf::ui::Hit at{};
+  keys_.current(at);
+  const Level l = level();
+  const bool menu = l == Level::Menu;
+  const bool listed = !menu && l != Level::Show;
+  from = keys_.find();
+  const bool ahead = from >= 0 && cf::ui::walkStep(keys_.hits(), from, down ? 1 : -1, false, cf::rtl()) >= 0;
+  const bool firstRowLater = listed && at.id == kKeyRow && at.value == topNow() && topNow() > 0;
+  const bool rows = menu || (listed && count(l) > 0);
+  return pagedStep(down, repeat, ahead, firstRowLater, listed && turnsHook(const_cast<FindPane*>(this), 1), rows);
+}
+
+bool FindPane::upDownTurns(const bool down) const {
+  int from = -1;
+  const PagedStep step = upDown(down, false, from);
+  if (from < 0) return false;  // nothing ringed yet: the first target, on this page
+  const Level l = level();
+  const bool listed = l != Level::Menu && l != Level::Show;
+  const int rows = pageRows(l);
+  const auto pageOf = [rows](const int index) { return rows > 0 ? index / rows * rows : 0; };
+  switch (step) {
+    case PagedStep::NextPage:
+    case PagedStep::PrevPage:
+      return true;
+    case PagedStep::First:
+      return listed && pageOf(0) != topNow();
+    case PagedStep::Last:
+      return listed && pageOf(std::max(0, count(l) - 1)) != topNow();
+    default:
+      return false;
+  }
+}
+
+// A Confirm still held as a request ends was pressed while it waited. Where the frame had nothing to choose (the list
+// coming: "Loading…", no targets) its release would choose a row the page had not shown: it is none. Where the page
+// was up (a cover coming in under the rows, a show's description) it is the choice of the ringed one, as it was.
+void FindPane::requestDone() {
+  if (cf::ui::focusShown() && keys_.hits().size() == 0 &&
+      mappedInputManager.isPressed(MappedInputManager::Button::Confirm)) {
+    confirmUp_ = false;
+  }
+}
+
+// A key while a request waits (findnet). Only one that does what a tap does ends it (S2, as acts() for a tap): Confirm
+// on a target, Left/Right turning a list's page, Up/Down past the page's end (another page). Up/Down on the page move
+// the ring now and the request goes on (the ring is drawn once it is done). A Confirm pressed while an earlier request
+// waited and let go in this one is no choice.
+bool FindPane::keysHook(void* self, const cf::ui::FocusKey::Kind key) {
+  using Kind = cf::ui::FocusKey::Kind;
+  auto* p = static_cast<FindPane*>(self);
+  if (p->keys_.hits().size() == 0) return false;
+  cf::ui::Hit at{};
+  const bool on = p->keys_.current(at);
+  switch (key) {
+    case Kind::Confirm:
+      if (!p->confirmUp_) {
+        p->confirmUp_ = true;
+        return false;
+      }
+      return on;
+    case Kind::Left:
+    case Kind::Right: {
+      const Level l = p->level();
+      const bool listed = l != Level::Menu && l != Level::Show;
+      return listed && turnsHook(p, cf::ui::sideStep(key == Kind::Right, cf::rtl()));
+    }
+    case Kind::Up:
+    case Kind::Down: {
+      if (p->upDownTurns(key == Kind::Down)) return true;
+      cf::ui::FocusKey k;
+      k.kind = key;
+      bool redraw = false;
+      bool turned = false;
+      p->key(k, redraw, turned);
+      if (redraw) p->keyMoved_ = true;
+      return false;
+    }
+    default:
+      return false;
+  }
 }
 
 // --- The country --------------------------------------------------------------------------------------------------

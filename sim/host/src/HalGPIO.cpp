@@ -117,12 +117,17 @@ void HalGPIO::beginFrame() {
 }
 
 void HalGPIO::simTouchDown(int lx, int ly) {
+  if (!hasTouch()) return;
   Pending p{Pending::TouchDown}; logicalToNorm(lx, ly, &p.nx, &p.ny); push(p);
 }
 void HalGPIO::simTouchMove(int lx, int ly) {
+  if (!hasTouch()) return;
   Pending p{Pending::TouchMove}; logicalToNorm(lx, ly, &p.nx, &p.ny); push(p);
 }
-void HalGPIO::simTouchUp() { push(Pending{Pending::TouchUp}); }
+void HalGPIO::simTouchUp() {
+  if (!hasTouch()) return;
+  push(Pending{Pending::TouchUp});
+}
 void HalGPIO::simButton(uint8_t b, bool down) {
   if (b >= NUM_BUTTONS) return;
   Pending p{down ? Pending::ButtonDown : Pending::ButtonUp}; p.button = b; push(p);

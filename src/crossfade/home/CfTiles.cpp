@@ -5,6 +5,7 @@
 
 #if CROSSFADE_AUDIO
 
+#include <BoardConfig.h>
 #include <CalTime.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
@@ -215,6 +216,9 @@ void newEpisodes(const Entry& e, Content& c) {
   }
 }
 
+// "Tap to load", or on a reader without a touchscreen (8a) "Select to load": a press of Select is the tap there.
+const char* tapLoad() { return BoardConfig::hasTouch() ? tr(STR_CF_TILE_TAP_LOAD) : tr(STR_CF_TILE_TAP_LOAD_KEYS); }
+
 void frontLight(Content& c) {
   copy(c.label, sizeof(c.label), tr(STR_CF_FRONT_LIGHT));
   if (!Frontlight.present()) {
@@ -223,10 +227,10 @@ void frontLight(Content& c) {
   }
   if (Frontlight.isOn()) {
     snprintf(c.big, sizeof(c.big), tr(STR_CF_TILE_LIGHT_ON_FORMAT), static_cast<int>(Frontlight.brightness()));
-    copy(c.small, sizeof(c.small), tr(STR_CF_TILE_TAP_OFF));
+    copy(c.small, sizeof(c.small), BoardConfig::hasTouch() ? tr(STR_CF_TILE_TAP_OFF) : tr(STR_CF_TILE_TAP_OFF_KEYS));
   } else {
     copy(c.big, sizeof(c.big), tr(STR_CF_TILE_OFF));
-    copy(c.small, sizeof(c.small), tr(STR_CF_TILE_TAP_ON));
+    copy(c.small, sizeof(c.small), BoardConfig::hasTouch() ? tr(STR_CF_TILE_TAP_ON) : tr(STR_CF_TILE_TAP_ON_KEYS));
   }
 }
 
@@ -432,7 +436,7 @@ void stop(const Entry& e, const int index, const int /*page*/, Content& c) {
   const int n = transitPages(index, pages);
   c.plain = false;
   // The words, should the tile's own drawing have no memory to work with.
-  copy(c.big, sizeof(c.big), n <= 0 ? tr(STR_CF_TILE_NOT_YET) : tr(STR_CF_TILE_TAP_LOAD));
+  copy(c.big, sizeof(c.big), n <= 0 ? tr(STR_CF_TILE_NOT_YET) : tapLoad());
   c.pages = static_cast<uint8_t>(n > 0 && e.size == Size::Wide ? n : 1);
 }
 
@@ -1242,12 +1246,14 @@ bool drawTransit(const GfxRenderer& r, const Placed& p, const Entry& e, const in
   const char* action = "";
   switch (state) {
     case StopState::NeverFetched:
-      action = tr(STR_CF_TILE_TAP_LOAD);
+      action = tapLoad();
       break;
     case StopState::Passed:
       // 6d: an answer that came with nothing for this line and direction (the 6c run: 6 trains, all the other way)
       // is said as such under its time; "Tap to refresh" is for arrivals that have all gone by.
-      action = noneSoon(count, failed) ? tr(STR_CF_TILE_NO_ARRIVALS) : tr(STR_CF_TILE_TAP_REFRESH);
+      action = noneSoon(count, failed) ? tr(STR_CF_TILE_NO_ARRIVALS)
+               : BoardConfig::hasTouch()  ? tr(STR_CF_TILE_TAP_REFRESH)
+                                          : tr(STR_CF_TILE_TAP_REFRESH_KEYS);
       break;
     case StopState::Updating:
       action = tr(STR_CF_TILE_UPDATING);
@@ -1523,7 +1529,7 @@ const char* calCue(const CalState state) {
     case CalState::Failed:
       return tr(STR_TAP_TO_RETRY);
     case CalState::NeverFetched:
-      return tr(STR_CF_TILE_TAP_LOAD);
+      return tapLoad();
     case CalState::Nothing:
       return tr(STR_CF_TILE_CAL_NOTHING_COMING);
     case CalState::Events:

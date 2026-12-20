@@ -3,10 +3,12 @@
 #if CROSSFADE_AUDIO
 
 #include <BlePageTurner.h>
+#include <BoardConfig.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>
+#include <HalTiltSensor.h>
 #include <I18n.h>
 #include <KOReaderCredentialStore.h>
 #include <WiFi.h>
@@ -80,6 +82,9 @@ constexpr Spec kSpecs[] = {
     {S::Display, NONE, "refreshFrequency", A::None, StrId::STR_CF_REFRESH_FREQUENCY, K::Auto, NONE},
     {S::Display, NONE, "hideBatteryPercentage", A::None, StrId::STR_CF_HIDE_BATTERY, K::Auto, NONE},
     {S::Display, NONE, "fadingFix", A::None, NONE, K::Auto, NONE},
+#if FREEINK_DEVICE_EEGO_A4
+    {S::Display, NONE, nullptr, A::CalibrateDisplay, NONE, K::Auto, NONE},  // the EEGO A4's panel (SettingsActivity)
+#endif
     // Home: the theme's own row where it has one, and App set-up on every theme. Each names the heading, so the
     // first one a theme shows starts the section.
     {S::Display, StrId::STR_CF_HOME, nullptr, A::HomeTiles, NONE, K::Auto, NONE},
@@ -123,6 +128,7 @@ constexpr Spec kSpecs[] = {
     {S::Controls, NONE, "sideButtonLayout", A::None, NONE, K::Auto, NONE},
     {S::Controls, NONE, "sideButtonFollowOrientation", A::None, StrId::STR_CF_SIDE_FOLLOW, K::Auto, NONE},
     {S::Controls, NONE, "frontButtonFollowOrientation", A::None, NONE, K::Auto, NONE},
+    {S::Controls, NONE, nullptr, A::RemapFrontButtons, NONE, K::Auto, NONE},  // a reader with keys alone (8a)
     {S::Controls, NONE, "longPressMenuFunction", A::None, NONE, K::Auto, NONE},
     {S::Controls, NONE, "shortPwrBtn", A::None, NONE, K::Auto, NONE},
     {S::Controls, NONE, "doublePwrBtn", A::None, NONE, K::Auto, NONE},
@@ -221,6 +227,11 @@ bool actionRow(const SettingAction action, SettingInfo& out) {
     case A::ClockSettings:
       if (!halClock.isAvailable()) return false;
       out = SettingInfo::Action(StrId::STR_CLOCK, action);
+      return true;
+    case A::RemapFrontButtons:
+      // 8a: the stock Controls > Front buttons screen's row, on the one Controls page; a reader with keys alone.
+      if (BoardConfig::hasTouch()) return false;
+      out = SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, action);
       return true;
     default:
       return false;
@@ -386,6 +397,37 @@ int firstRowTop(const SettingsSection section, const GfxRenderer& r, const bool 
   return readerPreview(r, kHeaderBottom + 14, !measureOnly);
 }
 
+// The screen (of `pages`, starting at starts[]) that row `row` is on.
+int screenOf(const int* starts, const int pages, const int row) {
+  int p = 0;
+  while (p + 1 < pages && starts[p + 1] <= row) ++p;
+  return p;
+}
+
+// 8a, keys: the keys' ring on the focused row and where the screen goes for it (SectionView, the root page). focus is
+// held to the rows; follow brings its screen into view; toFirst (a key turned the screen) puts it on that screen's
+// first row.
+void settleFocus(int& focus, int& page, bool& follow, bool& toFirst, const int* starts, const int pages, const int n) {
+  if (!ui::focusShown() || n <= 0) return;
+  focus = std::max(0, std::min(focus, n - 1));
+  if (toFirst) {
+    page = std::max(0, std::min(page, pages - 1));
+    focus = starts[page];
+  } else if (follow) {
+    page = screenOf(starts, pages, focus);
+  }
+  follow = false;
+  toFirst = false;
+}
+
+// A key's step through the screens: a press goes round, a held key stops at the ends. False when it stays.
+bool stepScreen(int& page, const int pages, const int step, const bool repeat) {
+  const int next = ui::focusStep(page, pages, step, !repeat);
+  if (next < 0 || next == page) return false;
+  page = next;
+  return true;
+}
+
 }  // namespace
 
 // --- arrange ---------------------------------------------------------------------------------------------------
@@ -467,10 +509,14 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
   }
   int starts[kMaxScreens];
   const int firstTopMeasured = firstRowTop(section, r, true);
-  // Reader: a section's first row is not left alone at a screen's foot (Page starts the second screen). Screens
-  // come out even at the section breaks rather than full and a stub (7b2).
+  // Each screen as full as it goes: the next screen's rows come up rather than leave a large gap at its foot (8a; the
+  // even screens of 7b2 ended a screen at a section break however much room was left under it). A section that goes
+  // on to the next screen has its label drawn again there. Reader: a section's first row is not left alone at a
+  // screen's foot (Page starts the second screen).
   pages_ = paginate(rows, n, firstTopMeasured, kHeaderBottom, bottomAlone(), bottomPaged(), starts, kMaxScreens,
-                    section == S::Reader ? 2 : 1, /*even=*/true);
+                    section == S::Reader ? 2 : 1);
+  for (int i = 0; i < n && i < kMaxKinds; ++i) kinds_[i] = static_cast<uint8_t>(looks[i].kind);
+  settleFocus(focus_, page_, follow_, toFirst_, starts, pages_, n);
   page_ = std::min(page_, pages_ - 1);
   const int from = starts[page_];
   const int to = page_ + 1 < pages_ ? starts[page_ + 1] : n;
@@ -535,7 +581,12 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
         ui::card(r, y, ssid.empty() ? tr(STR_CF_NO_NETWORK) : ssid.c_str(), status, tr(STR_CF_WIFI_CARD_NOTE),
                  tr(STR_CF_CHOOSE_NETWORK), btnY);
         if (btnY) hits_.add(ui::kSide, btnY, ui::contentW(), ui::buttonHeight(), HitRow, i);
-        break;
+        // The keys' ring goes around the card's button, what Confirm does.
+        if (btnY && i == focus_ && ringShown_ && ui::focusShown()) {
+          ui::focusRing(r, ui::cardButtonX(), btnY, ui::cardButtonW(), ui::buttonHeight(), ui::kFocusOut);
+        }
+        y += l.height;
+        continue;
       }
       case Kind::Auto:
       default: {
@@ -553,6 +604,7 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
         break;
       }
     }
+    if (i == focus_ && ringShown_ && ui::focusShown()) ui::focusRow(r, y, l.height);
     y += l.height;
   }
 
@@ -563,6 +615,7 @@ void SectionView::draw(const GfxRenderer& r, const SettingsSection section, cons
 }
 
 SectionView::Action SectionView::input(const MappedInputManager& in, const std::vector<SettingInfo>& settings) {
+  if (ui::focusShown()) return keys(in, settings);
   Action act;
   // page_ and the hits are the render task's too.
   RenderLock lock;
@@ -655,6 +708,88 @@ SectionView::Action SectionView::input(const MappedInputManager& in, const std::
   return act;
 }
 
+SectionView::Action SectionView::keys(const MappedInputManager& in, const std::vector<SettingInfo>& settings) {
+  Action act;
+  if (in.wasReleased(MappedInputManager::Button::Back)) return act;  // the screen's Back
+  using Key = ui::FocusKey::Kind;
+  const ui::FocusKey key = keys_.poll(in, millis());
+  act.kind = Action::Consumed;
+  const int n = static_cast<int>(settings.size());
+  if (key.kind == Key::None || n == 0) return act;
+  RenderLock lock;
+  focus_ = std::max(0, std::min(focus_, n - 1));
+  const Kind kind = focus_ < kMaxKinds ? static_cast<Kind>(kinds_[focus_]) : Kind::Auto;
+  const SettingInfo& s = settings[focus_];
+  switch (key.kind) {
+    case Key::Up:
+    case Key::Down: {
+      const int next = ui::focusStep(focus_, n, key.kind == Key::Down ? 1 : -1, !key.repeat);
+      if (next >= 0 && next != focus_) {
+        focus_ = next;
+        follow_ = true;
+        act.kind = Action::Repaint;
+      }
+      return act;
+    }
+    case Key::Left:
+    case Key::Right: {
+      const bool right = key.kind == Key::Right;
+      if (kind == Kind::Segmented) {
+        // The option on that side of the chosen one (right to left the first is at the right): the firmware's toggle.
+        const int target = currentValue(s) + ui::sideStep(right, rtl());
+        if (target >= 0 && target < optionCount(s) && target != currentValue(s)) {
+          act.kind = Action::Activate;
+          act.row = focus_;
+        }
+        return act;
+      }
+      if (kind == Kind::Bar) {
+        // A level bar fills from its left end on every page: Right is more.
+        const bool brightness = s.key && strcmp(s.key, "frontlightBrightness") == 0;
+        const int before = brightness ? Frontlight.brightness() : Frontlight.warmth();
+        const int level = std::max(brightness ? 1 : 0, std::min(100, before + (right ? 10 : -10)));
+        if (level == before) return act;
+        if (brightness) {
+          Frontlight.setBrightness(static_cast<uint8_t>(level));
+          SETTINGS.frontlightBrightness = static_cast<uint8_t>(level);
+        } else {
+          Frontlight.setWarmth(static_cast<uint8_t>(level));
+          SETTINGS.frontlightWarmth = static_cast<uint8_t>(level);
+        }
+        SETTINGS.saveToFile();
+        act.kind = Action::Repaint;
+        return act;
+      }
+      // Any other row: the next or the previous screen, the ring on its first row (as on the lists).
+      if (stepScreen(page_, pages_, ui::sideStep(right, rtl()), key.repeat)) {
+        toFirst_ = true;
+        act.kind = Action::Repaint;
+      }
+      return act;
+    }
+    case Key::Confirm:
+      switch (kind) {
+        case Kind::Bar:
+          return act;  // Left and Right set it
+        case Kind::LightSwitch: {
+          const bool on = !Frontlight.isOn();
+          Frontlight.setOn(on);
+          SETTINGS.frontlightOn = on ? 1 : 0;
+          SETTINGS.saveToFile();
+          act.kind = Action::Repaint;
+          return act;
+        }
+        default:
+          // A tap on the row (on a segmented row of two, the other option: the firmware's toggle).
+          act.kind = Action::Activate;
+          act.row = focus_;
+          return act;
+      }
+    default:
+      return act;
+  }
+}
+
 // --- Settings root ---------------------------------------------------------------------------------------------
 
 namespace {
@@ -665,10 +800,16 @@ const char* rootSubtitle(const int i, char* buf, const size_t cap) {
     case S::General:
       return tr(STR_CF_SUB_GENERAL);
     case S::Display:
+      // 8a: on a reader without a touchscreen, only what it has (no front light: no "light").
+      if (!BoardConfig::hasTouch() && !Frontlight.present()) return tr(STR_CF_SUB_DISPLAY_KEYS_NO_LIGHT);
       return tr(STR_CF_SUB_DISPLAY);
     case S::Reader:
       return tr(STR_CF_SUB_READER);
     case S::Controls:
+      // 8a: on a reader without a touchscreen, no "touch", and "tilt" only with a tilt sensor.
+      if (!BoardConfig::hasTouch()) {
+        return halTiltSensor.isAvailable() ? tr(STR_CF_SUB_CONTROLS_KEYS) : tr(STR_CF_SUB_CONTROLS_KEYS_NO_TILT);
+      }
       return tr(STR_CF_SUB_CONTROLS);
     case S::Library:
       return tr(STR_CF_SUB_LIBRARY);
@@ -699,6 +840,7 @@ void drawRoot(const GfxRenderer& r, ui::HitTable& hits, const int rowCount, Root
   }
   int starts[kMaxScreens];
   view.pages = paginate(rows, n, kRootTop, kRootTop, bottomAlone(), bottomPaged(), starts, kMaxScreens);
+  settleFocus(view.focus, view.page, view.follow, view.toFirst, starts, view.pages, n);
   view.page = std::max(0, std::min(view.page, view.pages - 1));
   const int from = starts[view.page];
   const int to = view.page + 1 < view.pages ? starts[view.page + 1] : n;
@@ -707,12 +849,49 @@ void drawRoot(const GfxRenderer& r, ui::HitTable& hits, const int rowCount, Root
     const int h = rows[i].height;
     ui::listRow(r, y, h, I18N.get(SETTINGS_SECTION_TITLES[i]), rootSubtitle(i, buf, sizeof(buf)), true, i + 1 < to);
     hits.add(ui::kSide, y, ui::contentW(), h, 1, i);
+    if (i == view.focus && ui::focusShown()) ui::focusRow(r, y, h);
     y += h;
   }
   if (view.pages > 1) {
     ui::pageFooter(r, view.page, view.pages,
                    view.page + 1 < view.pages ? tr(STR_CF_NEXT_PAGE) : tr(STR_CF_FIRST_PAGE));
     hits.add(ui::mx(ui::screenW() / 2, ui::screenW() / 2), ui::footerTop() + 2, ui::screenW() / 2, 52, 2, 0);
+  }
+}
+
+SectionView::Action rootKeys(const MappedInputManager& in, const int rowCount, RootView& view) {
+  SectionView::Action act;
+  if (in.wasReleased(MappedInputManager::Button::Back)) return act;  // the screen's Back
+  using Key = ui::FocusKey::Kind;
+  const ui::FocusKey key = view.keys.poll(in, millis());
+  act.kind = SectionView::Action::Consumed;
+  if (key.kind == Key::None || rowCount <= 0) return act;
+  RenderLock lock;
+  view.focus = std::max(0, std::min(view.focus, rowCount - 1));
+  switch (key.kind) {
+    case Key::Up:
+    case Key::Down: {
+      const int next = ui::focusStep(view.focus, rowCount, key.kind == Key::Down ? 1 : -1, !key.repeat);
+      if (next >= 0 && next != view.focus) {
+        view.focus = next;
+        view.follow = true;
+        act.kind = SectionView::Action::Repaint;
+      }
+      return act;
+    }
+    case Key::Left:
+    case Key::Right:
+      if (stepScreen(view.page, view.pages, ui::sideStep(key.kind == Key::Right, rtl()), key.repeat)) {
+        view.toFirst = true;
+        act.kind = SectionView::Action::Repaint;
+      }
+      return act;
+    case Key::Confirm:
+      act.kind = SectionView::Action::Activate;
+      act.row = view.focus;
+      return act;
+    default:
+      return act;
   }
 }
 

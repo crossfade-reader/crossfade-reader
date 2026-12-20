@@ -17,6 +17,7 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <ReaderFallbackFont.h>
 #include <SPI.h>
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
@@ -868,8 +869,14 @@ void setupDisplayAndFonts(bool seamless = false) {
   }
   fontCacheManager.setFontDecompressor(&fontDecompressor);
   renderer.setFontCacheManager(&fontCacheManager);
+  // 8a: what the reading font lacks comes from the reader's fallback font at the same size (nothing is loaded until a
+  // page needs it; none without vector fonts).
+  notosans14FontFamily.setReaderFallback(readerfallback::family(14));
   renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
 #ifndef OMIT_FONTS
+  notosans12FontFamily.setReaderFallback(readerfallback::family(12));
+  notosans16FontFamily.setReaderFallback(readerfallback::family(16));
+  notosans18FontFamily.setReaderFallback(readerfallback::family(18));
   renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);

@@ -3,13 +3,16 @@
 
 class EpdFont {
   void getTextBounds(const char* string, int startX, int startY, int* minX, int* minY, int* maxX, int* maxY,
-                     const EpdFont* fallback) const;
+                     const EpdFont* fallback, bool replaceMissing) const;
 
  public:
   const EpdFontData* data;
   explicit EpdFont(const EpdFontData* data) : data(data) {}
   ~EpdFont() = default;
-  void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr) const;
+  // replaceMissing (a reading family's fallback, EpdFontFamily::setReaderFallback): a character neither this font nor
+  // `fallback` has is measured as this font's U+FFFD, as drawn, instead of left out (combining marks are left out).
+  void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
+                         bool replaceMissing = false) const;
 
   const EpdGlyph* getGlyph(uint32_t cp) const;
 

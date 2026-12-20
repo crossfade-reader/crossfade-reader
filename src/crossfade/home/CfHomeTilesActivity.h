@@ -6,6 +6,7 @@
 
 #include "CfTiles.h"
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -26,8 +27,11 @@ class CfHomeTilesActivity final : public Activity {
   void drawChooser();
   void pick(tiles::Kind kind);
   void cycleSize(int index);
+  void focusRow();
 
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;  // the keys' rings: the arrows, the size button, the name (8a)
+  ui::PageFocus focus_;
   bool choosing_ = false;
   int target_ = -1;  // the tile being changed; the layout's count when adding one
 };

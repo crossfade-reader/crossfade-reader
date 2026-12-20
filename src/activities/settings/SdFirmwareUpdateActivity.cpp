@@ -192,11 +192,13 @@ void SdFirmwareUpdateActivity::performUpdate() {
 }
 
 void SdFirmwareUpdateActivity::loop() {
+  // With the keys (8a) Back and Confirm leave when let go, pressed on the failure (ReleaseKeys): taken on the press,
+  // the release of Back went back a second screen and that of Confirm opened the update again.
+  cfRelease.pass(mappedInput, static_cast<int>(state));
   if (state == State::FAILED) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+    if (cfRelease.back(mappedInput) || cfRelease.confirm(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
       if (recoveryMode) {
         // Go back to picker so user can try a different .bin
         state = State::PICKING;

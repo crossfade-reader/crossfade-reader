@@ -11,6 +11,12 @@
  * Tap a square to select its word, tap it again to turn between across and down. Type (or a tap on the clue
  * bar) opens the reader's on-screen keyboard with the word so far ('.' for an empty square); the letters
  * typed fill the word. Clues lists every clue, Tools checks the grid or reveals a letter or a word.
+ *
+ * Keys alone (8a, GameKeys.h), as the older button firmware's Crossword (WriteInk, branch `picco`): the selected
+ * square is the cursor, moved by the direction keys past blocks; pressed across the word's direction it first turns
+ * the word that way. Confirm opens the keyboard on the word. Type, Clues and Tools under the grid are a press of Down
+ * from its foot away (the older firmware had Clues and the tools in its pause menu); Left/Right move along them, Up
+ * goes back to the grid. Back goes to the menu, as the back link does.
  */
 
 #include <Arduino.h>
@@ -189,6 +195,34 @@ class CrosswordApp final : public App {
     afterChange();
   }
 
+  // Keys alone (GameKeys.h): the menu, the lists, Tools and the solved dialog take a ring, the grid a cursor.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const ui::FocusKey& key) override {
+    using K = ui::FocusKey::Kind;
+    using A = keys::GameFocus::Act::Kind;
+    if (key.release) return KeyResult::None;
+    if (help_.isOpen()) {
+      if (key.kind == K::Back) return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+      return help_.key(key) ? KeyResult::Redraw : KeyResult::None;
+    }
+    switch (screen_) {
+      case Screen::Playing:
+        return gridKey(key);
+      case Screen::List: {
+        const keys::GameFocus::Act act = pageKey(focus_, key, hits_, &listPage_, listPages());
+        if (act.kind == A::Back) menuFirst_ = kHitRow + (hasSaved_ ? 2 : 1);  // back on "Choose a puzzle"
+        return pageResult(*this, act, hits_);
+      }
+      case Screen::Clues:
+        return pageResult(*this, pageKey(focus_, key, hits_, &cluePage_, cluePages()), hits_);
+      case Screen::Menu:
+      case Screen::Tools:
+      case Screen::Solved:
+        return pageResult(*this, pageKey(focus_, key, hits_), hits_);
+    }
+    return KeyResult::None;
+  }
+
   void draw() override {
     clearPage(d_);
     hits_.clear();
@@ -196,27 +230,37 @@ class CrosswordApp final : public App {
       help_.draw(d_, hits_);
       return;
     }
+    // Keys alone: where the ring starts on a page: the next unsolved puzzle, the clue of the word being played.
+    int first = -1;
+    if (screen_ == Screen::Menu) first = menuFirst_;
+    if (screen_ == Screen::List) first = kHitListRow + std::max(0, nextUnsolved(0));
+    if (screen_ == Screen::Clues && puzzle_) first = kHitClueRow + std::max(0, currentWord());
+    focus_.begin(static_cast<int>(screen_), first);
+    menuFirst_ = -1;
+    if (screen_ != Screen::Playing) button_ = -1;
     switch (screen_) {
       case Screen::Menu:
         drawMenu();
-        return;
+        break;
       case Screen::List:
         drawList();
-        return;
+        break;
       case Screen::Playing:
         drawPlaying();
-        return;
+        break;
       case Screen::Tools:
         drawTools();
-        return;
+        break;
       case Screen::Clues:
         drawClues();
-        return;
+        break;
       case Screen::Solved:
         drawPlaying();
+        focus_.passOver(kHitType, kHitTools);  // keys alone: the dialog's buttons, not the page's under it
         drawSolved();
-        return;
+        break;
     }
+    if (screen_ != Screen::Playing) ring(d_, focus_, hits_);
   }
 
  private:
@@ -267,6 +311,67 @@ class CrosswordApp final : public App {
   int gridX_ = 0;
   int gridY_ = 0;
   int gridCs_ = 1;
+  // Keys alone: the ring on the menu, the lists, Tools and the dialog, and the menu's row it comes back to (-1: the
+  // first); on the playing page the button the ring is on under the grid (-1: the cursor is on the grid).
+  keys::GameFocus focus_;
+  int menuFirst_ = -1;
+  int button_ = -1;
+  static constexpr int kButtons = 3;  // Type, Clues, Tools
+  static constexpr int kButtonIds[kButtons] = {kHitType, kHitClues, kHitTools};
+
+  // The buttons under the grid as drawPlaying() puts them.
+  int buttonsY() const { return pageH() - kButtonH - 16; }
+  static int buttonW() { return (pageW() - 2 * kSide - 24) / 3; }
+  static int buttonX(const int i) { return kSide + i * (buttonW() + 12); }
+
+  // Keys alone, on the playing page (the older firmware's handlePlaying()).
+  KeyResult gridKey(const ui::FocusKey& key) {
+    using K = ui::FocusKey::Kind;
+    if (key.kind == K::Back) {
+      button_ = -1;
+      return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+    }
+    if (!puzzle_) return KeyResult::None;
+    if (button_ >= 0) {
+      switch (key.kind) {
+        case K::Up:
+          button_ = -1;
+          return KeyResult::Redraw;
+        case K::Left:
+        case K::Right: {
+          const int next = keys::buttonStep(button_, kButtons, key.kind);
+          if (next == button_) return KeyResult::None;
+          button_ = next;
+          return KeyResult::Redraw;
+        }
+        case K::Confirm: {
+          const int id = kButtonIds[button_];
+          button_ = -1;  // the grid again after the keyboard, Clues or Tools
+          return tapRinged(*this, hits_, id) ? KeyResult::Redraw : KeyResult::None;
+        }
+        default:
+          return KeyResult::None;
+      }
+    }
+    if (key.kind == K::Confirm) {
+      openKeyboard();
+      return KeyResult::Redraw;
+    }
+    const bool hadNote = status_ != nullptr;
+    status_ = nullptr;
+    const keys::GridMove move = keys::crosswordMove(*puzzle_, row_, col_, dir_, key.kind);
+    if (move != keys::GridMove::Edge) return KeyResult::Redraw;
+    // Down at the foot of the grid, on a press: to the button under the cursor's column (the nearest).
+    if (key.kind == K::Down && !key.repeat) {
+      const int cx = gridX_ + col_ * gridCs_ + gridCs_ / 2;
+      button_ = 0;
+      for (int i = 1; i < kButtons; i++) {
+        if (std::abs(buttonX(i) + buttonW() / 2 - cx) < std::abs(buttonX(button_) + buttonW() / 2 - cx)) button_ = i;
+      }
+      return KeyResult::Redraw;
+    }
+    return hadNote ? KeyResult::Redraw : KeyResult::None;
+  }
 
   // ------------------------------------------------------------------ bank
   void scan() {
@@ -541,7 +646,16 @@ class CrosswordApp final : public App {
         }
         break;
       case MenuItem::HowTo:
-        help_.open(tr(STR_GAME_CROSSWORD_HOWTO));
+        if (keysOnly()) {
+          // 8a: the paragraphs on taps in the keys' words (GameKeys.h keysHowTo()).
+          help_.open(keys::keysHowTo(tr(STR_GAME_CROSSWORD_HOWTO),
+                                     {{1, tr(STR_GAME_CROSSWORD_HOWTO_SELECT_KEYS)},
+                                      {2, tr(STR_GAME_CROSSWORD_HOWTO_TYPE_KEYS)},
+                                      {3, tr(STR_GAME_CROSSWORD_HOWTO_CLUES_KEYS)}},
+                                     4));
+        } else {
+          help_.open(tr(STR_GAME_CROSSWORD_HOWTO));
+        }
         break;
     }
     return true;
@@ -720,6 +834,7 @@ class CrosswordApp final : public App {
     header(d_, tr(STR_GAME_BACK), caption);
     int y = pageTitle(d_, kTop, tr(STR_GAME_CROSSWORD_CHOOSE)) + 8;
     const cf::Face lf = cf::face::rowLabel();
+    focus_.passOver(kHitPrev, kHitNextPage);  // keys alone: Left/Right turn the pages
     for (int k = 0; k < kListPerPage; k++) {
       const int i = listPage_ * kListPerPage + k;
       if (i >= count_) break;
@@ -808,6 +923,10 @@ class CrosswordApp final : public App {
     button(d_, hits_, kHitType, kSide, by, bw, kButtonH, tr(STR_GAME_CROSSWORD_TYPE), true);
     button(d_, hits_, kHitClues, kSide + bw + 12, by, bw, kButtonH, tr(STR_GAME_CROSSWORD_CLUE_LIST), false);
     button(d_, hits_, kHitTools, kSide + 2 * (bw + 12), by, bw, kButtonH, tr(STR_GAME_CROSSWORD_TOOLS), false);
+    // Keys alone: the ring on the button the keys are on.
+    if (keysOnly() && screen_ == Screen::Playing && button_ >= 0) {
+      ringAround(d_, buttonX(button_), buttonsY(), buttonW(), kButtonH);
+    }
   }
 
   void drawGrid(const int gx, const int gy, const int cs, const int activeWord) {
@@ -932,6 +1051,7 @@ class CrosswordApp final : public App {
     const cf::Face lf = cf::face::rowLabel();
     const cf::Face hf = cf::face::rowTitle();
     const int target = cluePage_;
+    focus_.passOver(kHitPrev, kHitNextPage);  // keys alone: Left/Right turn the pages
     walkClues([&](const int page, const int i, int y, const bool heading) {
       if (page < target) return true;
       if (page > target) return false;

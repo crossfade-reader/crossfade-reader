@@ -24,6 +24,9 @@
 #include "crossfade/settings/CfAudioStatus.h"
 #include "crossfade/settings/CfPaginate.h"
 #include "crossfade/settings/CfSleepChoices.h"
+#include "apps/audioui/ListKeys.h"
+#include "crossfade/calendar/CalendarKeys.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfGeometry.h"
 #include "crossfade/ui/CfGlyphsLine.h"
 #include "images/CrossFadeCardMark.h"
@@ -2552,4 +2555,964 @@ TEST(SleepChoices, AMovedNumberStaysWhereItLanded) {
   EXPECT_EQ(load(200).mode, kTiles);
   EXPECT_TRUE(load(200).moved);
   EXPECT_EQ(load(200, kDark).mode, kDark);
+}
+
+// --- the keys' focus (CfFocus.h) --------------------------------------------------------------------------------
+
+TEST(Focus, APressWrapsARepeatStopsAtTheEnds) {
+  using ui::focusStep;
+  EXPECT_EQ(focusStep(0, 5, 1, true), 1);
+  EXPECT_EQ(focusStep(4, 5, 1, true), 0);
+  EXPECT_EQ(focusStep(0, 5, -1, true), 4);
+  EXPECT_EQ(focusStep(4, 5, 1, false), 4);
+  EXPECT_EQ(focusStep(0, 5, -1, false), 0);
+  EXPECT_EQ(focusStep(2, 5, -1, false), 1);
+  // One item: nowhere to go either way.
+  EXPECT_EQ(focusStep(0, 1, 1, true), 0);
+  EXPECT_EQ(focusStep(0, 1, -1, false), 0);
+  // Outside the items (the tab bar's place, a list that shrank): the first going down, the last going up.
+  EXPECT_EQ(focusStep(-1, 5, 1, true), 0);
+  EXPECT_EQ(focusStep(-1, 5, -1, true), 4);
+  EXPECT_EQ(focusStep(9, 5, 1, false), 0);
+  EXPECT_EQ(focusStep(0, 0, 1, true), -1);
+}
+
+// A list whose first row is a section label and last row is off (CfListPager): a press passes them going round, a
+// held key never goes round to pass them (review minor 2: a held Up went on to the last row and cycled).
+TEST(Focus, AListRowThatCannotTakeTheFocusIsPassedButAHeldKeyStops) {
+  const bool takes[6] = {false, true, true, true, true, false};
+  const auto t = [&](const int r) { return takes[r]; };
+  using ui::focusRest;
+  // A row that can take it stays.
+  EXPECT_EQ(focusRest(2, 6, 1, true, t), 2);
+  EXPECT_EQ(focusRest(2, 6, -1, false, t), 2);
+  // A press: passed on the way it moved, round past the end.
+  EXPECT_EQ(focusRest(0, 6, 1, true, t), 1);
+  EXPECT_EQ(focusRest(0, 6, -1, true, t), 4);  // Up onto the label: round to the last that can take it
+  EXPECT_EQ(focusRest(5, 6, 1, true, t), 1);   // Down onto the row that is off: round to the first
+  EXPECT_EQ(focusRest(5, 6, -1, true, t), 4);
+  // A held key: no going round; back the other way to the last row that can take it.
+  EXPECT_EQ(focusRest(0, 6, -1, false, t), 1);
+  EXPECT_EQ(focusRest(5, 6, 1, false, t), 4);
+  EXPECT_EQ(focusRest(0, 6, 1, false, t), 1);
+  // Held past the list's ends.
+  EXPECT_EQ(focusRest(-3, 6, -1, false, t), 1);
+  EXPECT_EQ(focusRest(9, 6, 1, false, t), 4);
+  // Nothing can take it: the row as held.
+  const auto none = [](int) { return false; };
+  EXPECT_EQ(focusRest(3, 6, 1, true, none), 3);
+  EXPECT_EQ(focusRest(3, 6, 1, false, none), 3);
+}
+
+TEST(Focus, LeftAndRightGoTheWayTheKeysPoint) {
+  // Tabs and pages laid out from the start edge: right to left the first is at the right.
+  EXPECT_EQ(ui::sideStep(true, false), 1);
+  EXPECT_EQ(ui::sideStep(false, false), -1);
+  EXPECT_EQ(ui::sideStep(true, true), -1);
+  EXPECT_EQ(ui::sideStep(false, true), 1);
+}
+
+TEST(Focus, NeighbourInAListOfRows) {
+  ui::HitTable hits;
+  for (int i = 0; i < 4; ++i) hits.add(28, 130 + 54 * i, 424, 54, i);
+  EXPECT_EQ(ui::focusNeighbour(hits, 0, ui::FocusDir::Down), 1);
+  EXPECT_EQ(ui::focusNeighbour(hits, 2, ui::FocusDir::Down), 3);
+  EXPECT_EQ(ui::focusNeighbour(hits, 3, ui::FocusDir::Down), -1);
+  EXPECT_EQ(ui::focusNeighbour(hits, 2, ui::FocusDir::Up), 1);
+  EXPECT_EQ(ui::focusNeighbour(hits, 0, ui::FocusDir::Up), -1);
+  EXPECT_EQ(ui::focusNeighbour(hits, 1, ui::FocusDir::Right), -1);
+  // Nothing focused yet: the first target; an empty page: none.
+  EXPECT_EQ(ui::focusNeighbour(hits, -1, ui::FocusDir::Down), 0);
+  ui::HitTable none;
+  EXPECT_EQ(ui::focusNeighbour(none, -1, ui::FocusDir::Down), -1);
+}
+
+TEST(Focus, NeighbourInAGridPrefersStraightAhead) {
+  // Two tiles side by side over a wide row, and a small button far off to the right of the row.
+  ui::HitTable hits;
+  hits.add(32, 100, 200, 200, 0);   // 0: top left
+  hits.add(248, 100, 200, 200, 1);  // 1: top right
+  hits.add(32, 320, 416, 80, 2);    // 2: wide row under both
+  hits.add(400, 420, 48, 48, 3);    // 3: small button under the row, at the right
+  EXPECT_EQ(ui::focusNeighbour(hits, 0, ui::FocusDir::Right), 1);
+  EXPECT_EQ(ui::focusNeighbour(hits, 1, ui::FocusDir::Left), 0);
+  EXPECT_EQ(ui::focusNeighbour(hits, 0, ui::FocusDir::Down), 2);
+  EXPECT_EQ(ui::focusNeighbour(hits, 1, ui::FocusDir::Down), 2);
+  // Up from the wide row: the tile nearer its middle (a tie goes to the one added first).
+  EXPECT_EQ(ui::focusNeighbour(hits, 2, ui::FocusDir::Up), 0);
+  EXPECT_EQ(ui::focusNeighbour(hits, 2, ui::FocusDir::Down), 3);
+  EXPECT_EQ(ui::focusNeighbour(hits, 3, ui::FocusDir::Up), 2);
+}
+
+TEST(Focus, NeighbourRightToLeftFollowsTheMirroredBoxes) {
+  // A row of three buttons laid out left to right, then mirrored as the page draws them right to left: the first
+  // is at the right, and Left moves on to the second, as the keys point.
+  constexpr int screenW = 480;
+  ui::HitTable ltr;
+  ui::HitTable rtl;
+  for (int i = 0; i < 3; ++i) {
+    const int x = 28 + 144 * i;
+    ltr.add(x, 600, 136, 52, i);
+    rtl.add(ui::mirrorX(x, 136, screenW, true), 600, 136, 52, i);
+  }
+  EXPECT_EQ(ui::focusNeighbour(ltr, 0, ui::FocusDir::Right), 1);
+  EXPECT_EQ(ui::focusNeighbour(ltr, 0, ui::FocusDir::Left), -1);
+  EXPECT_EQ(ui::focusNeighbour(rtl, 0, ui::FocusDir::Left), 1);
+  EXPECT_EQ(ui::focusNeighbour(rtl, 0, ui::FocusDir::Right), -1);
+  EXPECT_EQ(ui::focusNeighbour(rtl, 2, ui::FocusDir::Right), 1);
+}
+
+namespace {
+ui::FocusKeys::Sample keySample(const uint32_t ms, const int pressed = -1, const int held = -1) {
+  ui::FocusKeys::Sample s;
+  s.ms = ms;
+  if (pressed >= 0) s.pressed[pressed] = s.held[pressed] = true;
+  if (held >= 0) s.held[held] = true;
+  return s;
+}
+}  // namespace
+
+TEST(Focus, KeysStepOnThePressThenRepeatWhileHeld) {
+  using Kind = ui::FocusKey::Kind;
+  ui::FocusKeys keys;
+  constexpr int kDown = 1;
+  ui::FocusKey k = keys.step(keySample(1000, kDown));
+  EXPECT_TRUE(k.kind == Kind::Down);
+  EXPECT_FALSE(k.repeat);
+  int repeats = 0;
+  // Held 1 s more, sampled every 10 ms: the first repeat after 400 ms, then one every 150 ms.
+  uint32_t firstRepeatAt = 0;
+  for (uint32_t t = 1010; t <= 2000; t += 10) {
+    k = keys.step(keySample(t, -1, kDown));
+    if (k.kind == Kind::Down) {
+      EXPECT_TRUE(k.repeat);
+      if (repeats++ == 0) firstRepeatAt = t;
+    }
+  }
+  EXPECT_EQ(firstRepeatAt, 1400u);
+  EXPECT_EQ(repeats, 5);  // 1400, 1550, 1700, 1850, 2000
+  // Let go: nothing more.
+  EXPECT_TRUE(keys.step(keySample(2010)).kind == Kind::None);
+  EXPECT_TRUE(keys.step(keySample(2600)).kind == Kind::None);
+}
+
+TEST(Focus, TwoKeysHeldTogetherRepeatNeither) {
+  using Kind = ui::FocusKey::Kind;
+  ui::FocusKeys keys;
+  EXPECT_TRUE(keys.step(keySample(0, 0)).kind == Kind::Up);
+  ui::FocusKeys::Sample both = keySample(500, 1, 0);  // Down pressed while Up is held
+  EXPECT_TRUE(keys.step(both).kind == Kind::None);
+  for (uint32_t t = 510; t <= 1500; t += 10) EXPECT_TRUE(keys.step(keySample(t, -1, 0)).kind == Kind::None);
+  // Pressed again, it steps again.
+  EXPECT_TRUE(keys.step(keySample(1510, 0)).kind == Kind::Up);
+}
+
+TEST(Focus, ConfirmAndBackOnTheRelease) {
+  using Kind = ui::FocusKey::Kind;
+  ui::FocusKeys keys;
+  ui::FocusKeys::Sample s = keySample(10);
+  s.confirmReleased = true;
+  EXPECT_TRUE(keys.step(s).kind == Kind::Confirm);
+  s = keySample(20);
+  s.backReleased = true;
+  EXPECT_TRUE(keys.step(s).kind == Kind::Back);
+  // A direction in the same pass comes first; the release is a later pass's (the firmware reads one at a time).
+  s = keySample(30, 2);
+  s.backReleased = true;
+  EXPECT_TRUE(keys.step(s).kind == Kind::Left);
+}
+
+TEST(Focus, ConfirmHeldIsAConfirmWithRepeat) {
+  using Kind = ui::FocusKey::Kind;
+  ui::FocusKeys keys;
+  ui::FocusKeys::Sample s = keySample(10);
+  s.confirmHeld = true;
+  const ui::FocusKey k = keys.step(s);
+  EXPECT_TRUE(k.kind == Kind::Confirm);
+  EXPECT_TRUE(k.repeat);
+  // A plain release stays a plain Confirm.
+  s = keySample(20);
+  s.confirmReleased = true;
+  EXPECT_FALSE(keys.step(s).repeat);
+}
+
+// --- the firmware's own screens (8a): Confirm and Back let go, pressed here (ReleaseGate) -------------------------
+
+TEST(ReleaseGate, AReleaseWithoutAPressHereIsNone) {
+  using G = ui::ReleaseGate;
+  G g;
+  // Back pressed on the screen before this one (which closed on the press): only its release comes here.
+  g.arm(0, 3);
+  EXPECT_FALSE(g.take(G::kBack, true));
+  g.arm(0, 3);
+  EXPECT_FALSE(g.take(G::kBack, false));
+}
+
+TEST(ReleaseGate, APressThenItsReleaseActsOnce) {
+  using G = ui::ReleaseGate;
+  G g;
+  g.arm(G::kBack, 3);
+  EXPECT_FALSE(g.take(G::kBack, false));  // still down
+  g.arm(0, 3);
+  EXPECT_TRUE(g.take(G::kBack, true));
+  g.arm(0, 3);
+  EXPECT_FALSE(g.take(G::kBack, true));
+  // Confirm is its own key.
+  g.arm(G::kConfirm, 3);
+  EXPECT_FALSE(g.take(G::kBack, true));
+  g.arm(0, 3);
+  EXPECT_TRUE(g.take(G::kConfirm, true));
+}
+
+TEST(ReleaseGate, APressInAStateThatHasGoneIsNone) {
+  using G = ui::ReleaseGate;
+  G g;
+  g.arm(G::kConfirm | G::kBack, 1);  // pressed while the screen worked
+  g.arm(0, 2);                        // the result came up
+  EXPECT_FALSE(g.take(G::kConfirm, true));
+  EXPECT_FALSE(g.take(G::kBack, true));
+  g.arm(G::kBack, 2);
+  g.arm(0, 2);
+  EXPECT_TRUE(g.take(G::kBack, true));
+}
+
+TEST(ReleaseGate, APressAndItsReleaseInOnePassAct) {
+  using G = ui::ReleaseGate;
+  G g;
+  g.arm(G::kBack, 0);
+  EXPECT_TRUE(g.take(G::kBack, true));
+}
+
+// --- the audio apps' players (8a): Left/Right let go, held (SideRelease, SideHold) ---------------------------------
+
+TEST(SideRelease, AKeyLetGoIsReportedOnceOnALaterPass) {
+  using Kind = ui::FocusKey::Kind;
+  ui::SideRelease r;
+  r.update(false, false, true, true);  // Right pressed
+  EXPECT_TRUE(r.take() == Kind::None);
+  r.update(false, false, false, true);  // held
+  EXPECT_TRUE(r.take() == Kind::None);
+  r.update(false, false, false, false);  // let go
+  EXPECT_TRUE(r.take() == Kind::Right);
+  EXPECT_TRUE(r.take() == Kind::None);
+  r.update(false, false, false, false);
+  EXPECT_TRUE(r.take() == Kind::None);
+}
+
+TEST(SideRelease, APressAndItsReleaseInOnePassStillReport) {
+  using Kind = ui::FocusKey::Kind;
+  ui::SideRelease r;
+  r.update(true, false, false, false);  // Left pressed and already up again
+  EXPECT_TRUE(r.take() == Kind::None);  // not in the press's own pass
+  r.update(false, false, false, false);
+  EXPECT_TRUE(r.take() == Kind::Left);
+}
+
+TEST(SideRelease, ANewPressDoesNotLoseTheOtherKeysRelease) {
+  using Kind = ui::FocusKey::Kind;
+  ui::SideRelease r;
+  r.update(true, true, false, false);
+  r.update(false, false, true, true);  // Left let go as Right goes down
+  EXPECT_TRUE(r.take() == Kind::Left);
+  r.update(false, false, false, false);
+  EXPECT_TRUE(r.take() == Kind::Right);
+}
+
+namespace {
+ui::FocusKey sideKey(const bool right, const bool repeat, const bool release = false) {
+  ui::FocusKey k;
+  k.kind = right ? ui::FocusKey::Kind::Right : ui::FocusKey::Kind::Left;
+  k.repeat = repeat;
+  k.release = release;
+  return k;
+}
+}  // namespace
+
+TEST(SideHold, AShortPressIsATapWhenLetGo) {
+  using Step = ui::SideHoldStep::Kind;
+  ui::SideHold h;
+  EXPECT_TRUE(h.update(sideKey(true, false)).kind == Step::None);  // the press: wait
+  const ui::SideHoldStep s = h.update(sideKey(true, false, true));
+  EXPECT_TRUE(s.kind == Step::Tap);
+  EXPECT_TRUE(s.right);
+  EXPECT_FALSE(h.holding());
+}
+
+TEST(SideHold, AHeldKeyStepsEachRepeatAndEndsWhenLetGo) {
+  using Step = ui::SideHoldStep::Kind;
+  ui::SideHold h;
+  h.update(sideKey(false, false));
+  ui::SideHoldStep s = h.update(sideKey(false, true));
+  EXPECT_TRUE(s.kind == Step::Hold);
+  EXPECT_FALSE(s.right);
+  EXPECT_EQ(s.steps, 1);
+  EXPECT_TRUE(h.holding());
+  s = h.update(sideKey(false, true));
+  EXPECT_EQ(s.steps, 2);
+  s = h.update(sideKey(false, false, true));
+  EXPECT_TRUE(s.kind == Step::End);
+  EXPECT_EQ(s.steps, 2);
+  EXPECT_FALSE(h.holding());
+}
+
+TEST(SideHold, TheOtherKeysReleaseOrRepeatIsNotThisOnes) {
+  using Step = ui::SideHoldStep::Kind;
+  ui::SideHold h;
+  h.update(sideKey(true, false));
+  EXPECT_TRUE(h.update(sideKey(false, true)).kind == Step::None);
+  EXPECT_TRUE(h.update(sideKey(false, false, true)).kind == Step::None);
+  EXPECT_TRUE(h.update(sideKey(true, false, true)).kind == Step::Tap);
+  // A release with no press before it (the key went down on another screen): nothing.
+  EXPECT_TRUE(h.update(sideKey(true, false, true)).kind == Step::None);
+  // Cancelled (Back meanwhile): its release is nothing.
+  h.update(sideKey(true, false));
+  h.cancel();
+  EXPECT_TRUE(h.update(sideKey(true, false, true)).kind == Step::None);
+}
+
+// --- the audio apps' players (8a, apps/audioui/AudioKeys.h): Up/Down through the stops the touch screen shows -------
+
+namespace {
+// The Audiobooks player on the 480 x 800 X4 Classic, as its targets are added: Speed and the sleep timer under the
+// title column, the volume row, the wheel's MENU (its word's box) and the wheel's centre (the resting place).
+enum PlayerStop : int { kStopSpeed = 1, kStopSleep, kStopVolume, kStopMenu, kStopCentre };
+ui::HitTable playerStops() {
+  ui::HitTable hits;
+  hits.add(188, 204, 62, 44, kStopSpeed);
+  hits.add(260, 204, 44, 44, kStopSleep);
+  hits.add(18, 346, 442, 40, kStopVolume);
+  hits.add(195, 444, 87, 29, kStopMenu);
+  hits.add(174, 534, 132, 132, kStopCentre);
+  return hits;
+}
+int stopAt(const ui::HitTable& hits, const int index) { return index < 0 ? -1 : hits.at(index).id; }
+int indexOf(const ui::HitTable& hits, const int id) {
+  for (int i = 0; i < hits.size(); ++i) {
+    if (hits.at(i).id == id) return i;
+  }
+  return -1;
+}
+}  // namespace
+
+TEST(PlayerStops, UpFromTheCentreGoesUpTheScreenAndAPressGoesRound) {
+  const ui::HitTable hits = playerStops();
+  int at = indexOf(hits, kStopCentre);
+  const int expect[] = {kStopMenu, kStopVolume, kStopSleep, kStopSpeed, kStopCentre};
+  for (const int want : expect) {
+    at = ui::walkStep(hits, at, -1, true, false);
+    EXPECT_EQ(stopAt(hits, at), want);
+  }
+  // Down from the centre, pressed: round to the top one.
+  EXPECT_EQ(stopAt(hits, ui::walkStep(hits, indexOf(hits, kStopCentre), 1, true, false)), kStopSpeed);
+}
+
+TEST(PlayerStops, AHeldKeyStopsAtTheEnds) {
+  const ui::HitTable hits = playerStops();
+  EXPECT_EQ(ui::walkStep(hits, indexOf(hits, kStopCentre), 1, false, false), -1);
+  EXPECT_EQ(ui::walkStep(hits, indexOf(hits, kStopSpeed), -1, false, false), -1);
+  EXPECT_EQ(stopAt(hits, ui::walkStep(hits, indexOf(hits, kStopSpeed), 1, false, false)), kStopSleep);
+}
+
+TEST(PlayerStops, RightToLeftTheButtonsUnderTheTitleReadFromTheRight) {
+  // The two buttons keep their places right to left; the walk reads them from the right, as the row reads.
+  const ui::HitTable hits = playerStops();
+  EXPECT_EQ(stopAt(hits, ui::walkStep(hits, indexOf(hits, kStopCentre), 1, true, true)), kStopSleep);
+  EXPECT_EQ(stopAt(hits, ui::walkStep(hits, indexOf(hits, kStopSleep), 1, true, true)), kStopSpeed);
+  EXPECT_EQ(stopAt(hits, ui::walkStep(hits, indexOf(hits, kStopSpeed), 1, true, true)), kStopVolume);
+}
+
+// --- the audio apps' iPod-style lists (8a, apps/audioui/ListKeys.h) ------------------------------------------------
+
+TEST(ListKeys, UpDownOneRowAPressGoesRoundAHeldKeyStops) {
+  EXPECT_EQ(apps::audioui::listStep(3, 10, 1, false), 4);
+  EXPECT_EQ(apps::audioui::listStep(9, 10, 1, false), 0);
+  EXPECT_EQ(apps::audioui::listStep(9, 10, 1, true), 9);
+  EXPECT_EQ(apps::audioui::listStep(0, 10, -1, false), 9);
+  EXPECT_EQ(apps::audioui::listStep(0, 10, -1, true), 0);
+  EXPECT_EQ(apps::audioui::listStep(0, 0, 1, false), -1);
+}
+
+TEST(ListKeys, LeftRightAPageTheRowKeepingItsPlace) {
+  // 18 rows, 14 to a page.
+  int top = 0;
+  int c = apps::audioui::listPage(2, top, 14, 18, 1);
+  EXPECT_EQ(top, 4);  // the last page is full: it shows the last 14
+  EXPECT_EQ(c, 16);   // a page on, inside what is shown
+  c = apps::audioui::listPage(c, top, 14, 18, 1);
+  EXPECT_EQ(top, 4);
+  EXPECT_EQ(c, 17);  // no page further: the last row
+  c = apps::audioui::listPage(c, top, 14, 18, -1);
+  EXPECT_EQ(top, 0);
+  EXPECT_EQ(c, 3);
+  c = apps::audioui::listPage(c, top, 14, 18, -1);
+  EXPECT_EQ(top, 0);
+  EXPECT_EQ(c, 0);  // at the first page: the first row
+  // A list that fits one page: the ends.
+  top = 0;
+  EXPECT_EQ(apps::audioui::listPage(2, top, 8, 5, 1), 4);
+  EXPECT_EQ(apps::audioui::listPage(2, top, 8, 5, -1), 0);
+  EXPECT_EQ(top, 0);
+}
+
+// --- the Find pages' rows in pages (8a, apps/audioui/ListKeys.h pagedStep(), pairSide()) ---------------------------
+
+TEST(PagedKeys, OneTargetAPressThePageFollowing) {
+  using apps::audioui::PagedStep;
+  using apps::audioui::pagedStep;
+  // A target further on this page: the walk.
+  EXPECT_TRUE(pagedStep(true, false, true, false, true, true) == PagedStep::Walk);
+  EXPECT_TRUE(pagedStep(false, true, true, false, true, true) == PagedStep::Walk);
+  // Past the page's last target with a page after it (held, or to ask for): that page, a press or held.
+  EXPECT_TRUE(pagedStep(true, false, false, false, true, true) == PagedStep::NextPage);
+  EXPECT_TRUE(pagedStep(true, true, false, false, true, true) == PagedStep::NextPage);
+  // Up from the first row of a later page: the page before (before any target above the rows).
+  EXPECT_TRUE(pagedStep(false, false, true, true, true, true) == PagedStep::PrevPage);
+  EXPECT_TRUE(pagedStep(false, true, true, true, false, true) == PagedStep::PrevPage);
+}
+
+TEST(PagedKeys, AtTheEndsAPressGoesRoundAHeldKeyStops) {
+  using apps::audioui::PagedStep;
+  using apps::audioui::pagedStep;
+  // Down past the last row of all: round to the first row; held: it stays.
+  EXPECT_TRUE(pagedStep(true, false, false, false, false, true) == PagedStep::First);
+  EXPECT_TRUE(pagedStep(true, true, false, false, false, true) == PagedStep::Stay);
+  // Up past the first target of all (the menu's first item, Search's field): round to the last row held.
+  EXPECT_TRUE(pagedStep(false, false, false, false, true, true) == PagedStep::Last);
+  EXPECT_TRUE(pagedStep(false, true, false, false, true, true) == PagedStep::Stay);
+  // A page without rows (a book's page, "No books found" with Try again): round among its targets.
+  EXPECT_TRUE(pagedStep(true, false, false, false, false, false) == PagedStep::Round);
+  EXPECT_TRUE(pagedStep(false, false, false, false, false, false) == PagedStep::Round);
+  EXPECT_TRUE(pagedStep(false, true, false, false, false, false) == PagedStep::Stay);
+}
+
+namespace {
+// A Find list as the keys walk it: `count` rows, `per` a page, Search's field above them (id 2) on every page, the
+// rows id 1 (value: the row). One key as the app takes it (AudiobooksFind.cpp findKey()); the page shown in first.
+struct PagedList {
+  int count;
+  int per;
+  int first = 0;
+  ui::HitFocus focus;
+  ui::HitTable hits;
+  void draw() {
+    hits.clear();
+    hits.add(28, 140, 424, 64, 2, 0);
+    for (int i = first; i < count && i < first + per; ++i) hits.add(28, 210 + 100 * (i - first), 424, 100, 1, i);
+    focus.settle(hits);
+  }
+  void press(const bool down, const bool repeat = false) {
+    const int from = focus.find(hits);
+    const ui::Hit at = hits.at(from);
+    const bool ahead = ui::walkStep(hits, from, down ? 1 : -1, false, false) >= 0;
+    const bool firstRowLater = at.id == 1 && at.value == first && first > 0;
+    switch (apps::audioui::pagedStep(down, repeat, ahead, firstRowLater, first + per < count, count > 0)) {
+      case apps::audioui::PagedStep::Walk: {
+        const int to = ui::walkStep(hits, from, down ? 1 : -1, false, false);
+        focus.focusOn(hits.at(to).id, hits.at(to).value);
+        break;
+      }
+      case apps::audioui::PagedStep::NextPage:
+        first += per;
+        focus.focusOn(1, first);
+        break;
+      case apps::audioui::PagedStep::PrevPage:
+        first -= per;
+        focus.focusOn(1, first + per - 1);
+        break;
+      case apps::audioui::PagedStep::First:
+        first = 0;
+        focus.focusOn(1, 0);
+        break;
+      case apps::audioui::PagedStep::Last:
+        first = (count - 1) / per * per;
+        focus.focusOn(1, count - 1);
+        break;
+      default:
+        break;
+    }
+    draw();
+  }
+  int ringed() const {
+    ui::Hit h{};
+    return focus.current(h) ? (h.id == 2 ? -1 : h.value) : -99;
+  }
+};
+}  // namespace
+
+TEST(PagedKeys, DownWalksEveryRowAcrossThePagesThenRoundToTheFirst) {
+  PagedList l{12, 5};
+  l.focus.focusOn(1, 0);
+  l.draw();
+  EXPECT_EQ(l.ringed(), 0);
+  for (int i = 1; i < 12; ++i) {
+    l.press(true);
+    EXPECT_EQ(l.ringed(), i);
+    EXPECT_EQ(l.first, i / 5 * 5);  // the page follows the ring
+  }
+  l.press(true, true);  // held at the last row: it stays
+  EXPECT_EQ(l.ringed(), 11);
+  l.press(true);  // a press: round to the first row, on the first page
+  EXPECT_EQ(l.ringed(), 0);
+  EXPECT_EQ(l.first, 0);
+}
+
+TEST(PagedKeys, UpGoesBackAPageThenToTheFieldThenRoundToTheLastRow) {
+  PagedList l{12, 5};
+  l.focus.focusOn(1, 5);
+  l.first = 5;
+  l.draw();
+  l.press(false);  // the first row of page 2: the last row of page 1
+  EXPECT_EQ(l.ringed(), 4);
+  EXPECT_EQ(l.first, 0);
+  for (int i = 0; i < 4; ++i) l.press(false);
+  EXPECT_EQ(l.ringed(), 0);
+  l.press(false);  // above the rows: the field
+  EXPECT_EQ(l.ringed(), -1);
+  l.press(false, true);  // held: it stays
+  EXPECT_EQ(l.ringed(), -1);
+  l.press(false);  // a press: round to the last row held, on its page
+  EXPECT_EQ(l.ringed(), 11);
+  EXPECT_EQ(l.first, 10);
+}
+
+TEST(PagedKeys, TheRingWaitsForRowsThatAreComing) {
+  // A list asked for: its frame has no targets; the ring asked for comes with the rows.
+  ui::HitFocus f;
+  f.focusOn(1, 0);
+  ui::HitTable none;
+  EXPECT_EQ(f.settle(none), -1);
+  ui::HitTable hits;
+  hits.add(28, 140, 424, 64, 2, 0);
+  hits.add(28, 210, 424, 100, 1, 0);
+  EXPECT_EQ(f.settle(hits), 1);
+}
+
+TEST(PairSide, LeftRightPickTheOptionOnThatSideNoGoingRound) {
+  EXPECT_EQ(apps::audioui::pairSide(0, 1), 1);
+  EXPECT_EQ(apps::audioui::pairSide(1, 1), -1);
+  EXPECT_EQ(apps::audioui::pairSide(1, -1), 0);
+  EXPECT_EQ(apps::audioui::pairSide(0, -1), -1);
+  // Right to left the first option is at the right: Right (sideStep -1) from the second picks the first.
+  EXPECT_EQ(apps::audioui::pairSide(1, ui::sideStep(true, true)), 0);
+}
+
+// --- a page drawn by hand (HitFocus, PageFocus) --------------------------------------------------------------------
+
+namespace {
+// A settings-like page: rows with ids 1..n (value = the row), drawn from y 130.
+void rows(ui::HitTable& hits, const int* values, const int n, const int top = 130) {
+  hits.clear();
+  for (int i = 0; i < n; ++i) hits.add(28, top + 54 * i, 424, 54, 1, values[i]);
+}
+ui::FocusKey key(const ui::FocusKey::Kind kind, const bool repeat = false) {
+  ui::FocusKey k;
+  k.kind = kind;
+  k.repeat = repeat;
+  return k;
+}
+}  // namespace
+
+TEST(PageFocus, FirstTargetUntilAKeyMovesIt) {
+  ui::HitTable hits;
+  const int v[3] = {10, 11, 12};
+  rows(hits, v, 3);
+  ui::HitFocus f;
+  EXPECT_EQ(f.settle(hits), 0);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Down, true), 1);
+  EXPECT_EQ(f.settle(hits), 1);
+  ui::HitTable none;
+  ui::HitFocus g;
+  EXPECT_EQ(g.settle(none), -1);
+}
+
+TEST(PageFocus, KeepsTheSameTargetWhenThePageRedrawsWithMoreRows) {
+  ui::HitTable hits;
+  const int before[3] = {10, 11, 12};
+  rows(hits, before, 3);
+  ui::HitFocus f;
+  f.settle(hits);
+  f.move(hits, ui::FocusDir::Down, true);  // on 11
+  // A row comes in above it (a setting that shows with another's value): the focus stays on 11, one place down.
+  const int after[4] = {10, 20, 11, 12};
+  rows(hits, after, 4);
+  EXPECT_EQ(f.settle(hits), 2);
+  ui::Hit h;
+  EXPECT_TRUE(f.current(h));
+  EXPECT_EQ(h.value, 11);
+}
+
+TEST(PageFocus, ATargetThatWentAwayHandsTheFocusToTheNearest) {
+  ui::HitTable hits;
+  const int before[4] = {10, 11, 12, 13};
+  rows(hits, before, 4);
+  ui::HitFocus f;
+  f.settle(hits);
+  f.move(hits, ui::FocusDir::Down, true);
+  f.move(hits, ui::FocusDir::Down, true);  // on 12, the third row
+  const int after[3] = {10, 11, 13};       // 12 is gone: 13 now sits where it was
+  rows(hits, after, 3);
+  EXPECT_EQ(f.settle(hits), 2);
+}
+
+TEST(PageFocus, APressWrapsARepeatStopsAtTheEnd) {
+  ui::HitTable hits;
+  const int v[3] = {10, 11, 12};
+  rows(hits, v, 3);
+  ui::HitFocus f;
+  f.settle(hits);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Up, false), -1);  // a repeat stops at the top
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Up, true), 2);    // a press goes round to the bottom
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Down, true), 0);  // and back round to the top
+  // Sideways nothing wraps.
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Right, true), -1);
+}
+
+TEST(PageFocus, WrapGoesToTheFarEndNearestAcross) {
+  // Two columns of three: Down from the bottom right goes round to the top right.
+  ui::HitTable hits;
+  for (int r = 0; r < 3; ++r) {
+    hits.add(32, 100 + 60 * r, 200, 50, 1, r);
+    hits.add(248, 100 + 60 * r, 200, 50, 2, r);
+  }
+  ui::HitFocus f;
+  f.focusOn(2, 2);
+  EXPECT_EQ(f.settle(hits), 5);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Down, true), 1);
+}
+
+TEST(PageFocus, SkippedTargetsAreNeverFocused) {
+  ui::HitTable hits;
+  hits.add(0, 42, 124, 232, 7);     // a side stack: skipped
+  hits.add(124, 42, 232, 232, 8);   // the centre
+  hits.add(356, 42, 124, 232, 9);   // the other side stack: skipped
+  hits.add(32, 363, 416, 58, 10);   // a word under it
+  const auto skip = [](const ui::Hit& h, const void*) { return h.id == 7 || h.id == 9; };
+  ui::HitFocus f;
+  EXPECT_EQ(f.settle(hits, skip), 1);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Left, false, skip), -1);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Down, true, skip), 3);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Down, true, skip), 1);  // round to the top: the centre, not a stack
+}
+
+TEST(PageFocus, FocusOnATargetOrTheFirstWhenItIsNotDrawn) {
+  ui::HitTable hits;
+  const int v[3] = {10, 11, 12};
+  rows(hits, v, 3);
+  ui::HitFocus f;
+  f.focusOn(1, 12);
+  EXPECT_EQ(f.settle(hits), 2);
+  ui::HitFocus g;
+  g.focusOn(5, 0);
+  EXPECT_EQ(g.settle(hits), 0);
+}
+
+TEST(PageFocus, ConfirmIsATapOnTheFocusedTarget) {
+  using Kind = ui::FocusPass::Kind;
+  ui::HitTable hits;
+  const int v[2] = {10, 11};
+  rows(hits, v, 2);
+  ui::PageFocus page;
+  page.settle(hits);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Down), hits, true, false).kind == Kind::Moved);
+  page.settle(hits);
+  const ui::FocusPass p = page.apply(key(ui::FocusKey::Kind::Confirm), hits, true, false);
+  EXPECT_TRUE(p.kind == Kind::Tap);
+  EXPECT_EQ(p.hit.value, 11);
+  EXPECT_EQ(p.x, 28 + 212);
+  EXPECT_EQ(p.y, 130 + 54 + 27);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Back), hits, true, false).kind == Kind::Back);
+}
+
+TEST(PageFocus, LeftAndRightWithNothingThatWayAreThePagesOwn) {
+  using Kind = ui::FocusPass::Kind;
+  ui::HitTable hits;
+  const int v[2] = {10, 11};
+  rows(hits, v, 2);
+  ui::PageFocus page;
+  page.settle(hits);
+  ui::FocusPass p = page.apply(key(ui::FocusKey::Kind::Right, true), hits, true, false);
+  EXPECT_TRUE(p.kind == Kind::Side);
+  EXPECT_EQ(p.step, 1);
+  EXPECT_TRUE(p.repeat);
+  // Right to left the keys still point where they point: Right is a step back towards the start (at the right).
+  p = page.apply(key(ui::FocusKey::Kind::Right), hits, true, true);
+  EXPECT_EQ(p.step, -1);
+  // Two targets side by side: Left/Right move between them, unless the page keeps the keys (sideMoves false).
+  ui::HitTable pair;
+  pair.add(28, 600, 200, 52, 1, 0);
+  pair.add(252, 600, 200, 52, 1, 1);
+  ui::PageFocus two;
+  two.settle(pair);
+  EXPECT_TRUE(two.apply(key(ui::FocusKey::Kind::Right), pair, true, false).kind == Kind::Moved);
+  EXPECT_TRUE(two.apply(key(ui::FocusKey::Kind::Left), pair, false, false).kind == Kind::Side);
+}
+
+TEST(PageFocus, APageOfScreensTurnsAtItsEnds) {
+  using Kind = ui::FocusPass::Kind;
+  ui::HitTable hits;
+  const int first[2] = {10, 11};
+  rows(hits, first, 2);
+  ui::PageFocus page;
+  page.settle(hits);
+  int screen = 0;
+  // Down on the last row of the first screen: the second screen, the ring on its top row.
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Down), hits, true, false, &screen, 2).kind == Kind::Moved);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Down), hits, true, false, &screen, 2).kind == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+  const int second[2] = {12, 13};
+  rows(hits, second, 2);
+  EXPECT_EQ(page.settle(hits), 0);
+  // Up on its top row: back to the first screen, on its bottom row.
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Up), hits, true, false, &screen, 2).kind == Kind::Moved);
+  EXPECT_EQ(screen, 0);
+  rows(hits, first, 2);
+  EXPECT_EQ(page.settle(hits), 1);
+  // A held key stops at the first screen's top; a press goes round to the last screen.
+  page.apply(key(ui::FocusKey::Kind::Up), hits, true, false, &screen, 2);  // to row 0
+  page.settle(hits);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Up, true), hits, true, false, &screen, 2).kind == Kind::None);
+  EXPECT_EQ(screen, 0);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Up), hits, true, false, &screen, 2).kind == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+  // Left/Right with nothing that way turn the screen too (right to left, Left is on from the start).
+  screen = 0;
+  page.settle(hits);
+  EXPECT_TRUE(page.apply(key(ui::FocusKey::Kind::Left), hits, true, true, &screen, 2).kind == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+}
+
+TEST(PageFocus, WrapTiesGoInReadingOrder) {
+  // A table of two columns under a wide block: Up from the block goes round to the last cell (bottom right), Down
+  // from the last cell round to the block.
+  ui::HitTable hits;
+  hits.add(32, 100, 416, 80, 1, 0);  // the block, centred
+  for (int r = 0; r < 2; ++r) {
+    hits.add(32, 200 + 46 * r, 194, 46, 2, r);        // left column
+    hits.add(254, 200 + 46 * r, 194, 46, 2, 10 + r);  // right column
+  }
+  ui::HitFocus f;
+  f.settle(hits);
+  EXPECT_EQ(f.move(hits, ui::FocusDir::Up, true), 4);
+}
+
+// 8a: a keyboard key's ring keeps a px of paper off the key and off a key 5 px away (the keyboards' gap).
+TEST(FocusKeyRing, ItFitsTheGapBetweenKeys) {
+  const cf::ui::RingBox b = cf::ui::keyRingBox(100, 200, 40, 46);
+  EXPECT_EQ(b.x, 96);
+  EXPECT_EQ(b.y, 196);
+  EXPECT_EQ(b.w, 48);
+  EXPECT_EQ(b.h, 54);
+  // The ring is drawn kFocusLine thick inward from the box: its inner edge 1 px off the key.
+  EXPECT_EQ(100 - (b.x + cf::ui::kFocusLine), cf::ui::kKeyRingIn);
+  // A key 5 px to the left ends at x = 94: one px of paper (95) before the ring's outer edge (96).
+  constexpr int kKeyGap = 5;
+  EXPECT_EQ(b.x - (100 - kKeyGap), 1);
+}
+
+// 8a, Home's Tiles and Index: the side keys walk the blocks one at a time. Tiles: the Continue block first, then the
+// tiles across each row and down (a tall tile in the row where it starts), the now-playing bar last.
+namespace {
+int tilesRank(const ui::Hit& h, const void*) { return h.id == 1 ? 0 : h.id == 2 ? 1 : 3; }  // 1 Continue, 2 tile, 3 bar
+}  // namespace
+
+TEST(FocusWalk, TilesAcrossEachRowThenDown) {
+  ui::HitTable hits;
+  hits.add(32, 300, 200, 110, 2, 0);   // 0: row 2, left
+  hits.add(248, 180, 200, 230, 2, 1);  // 1: row 1, right, two rows tall
+  hits.add(32, 180, 200, 110, 2, 2);   // 2: row 1, left
+  hits.add(32, 40, 416, 140, 1, 0);    // 3: Continue
+  hits.add(32, 700, 300, 60, 3, 0);    // 4: the bar's title
+  hits.add(340, 700, 60, 60, 3, 1);    // 5: the bar's button
+  // Continue, row 1 left, row 1 right (the tall tile), row 2 left, the bar's title, its button.
+  const int order[] = {3, 2, 1, 0, 4, 5};
+  int at = ui::walkStep(hits, -1, 1, true, false, tilesRank);
+  for (int k = 0; k < 6; ++k) {
+    EXPECT_EQ(at, order[k]);
+    at = ui::walkStep(hits, at, 1, true, false, tilesRank);
+  }
+  // A press past the last goes round to the first; a held key stops there.
+  EXPECT_EQ(ui::walkStep(hits, 5, 1, true, false, tilesRank), 3);
+  EXPECT_EQ(ui::walkStep(hits, 5, 1, false, false, tilesRank), -1);
+  EXPECT_EQ(ui::walkStep(hits, 3, -1, true, false, tilesRank), 5);
+  EXPECT_EQ(ui::walkStep(hits, 3, -1, false, false, tilesRank), -1);
+  EXPECT_EQ(ui::walkStep(hits, 0, -1, true, false, tilesRank), 1);
+  // From nothing going up: the last.
+  EXPECT_EQ(ui::walkStep(hits, -1, -1, true, false, tilesRank), 5);
+}
+
+TEST(FocusWalk, RightToLeftARowStartsAtTheRight) {
+  ui::HitTable hits;
+  hits.add(32, 180, 200, 110, 2, 0);   // 0: row 1, left
+  hits.add(248, 180, 200, 110, 2, 1);  // 1: row 1, right
+  hits.add(248, 300, 200, 110, 2, 2);  // 2: row 2, right
+  hits.add(32, 300, 200, 110, 2, 3);   // 3: row 2, left
+  EXPECT_EQ(ui::walkStep(hits, -1, 1, true, true, tilesRank), 1);
+  EXPECT_EQ(ui::walkStep(hits, 1, 1, true, true, tilesRank), 0);
+  EXPECT_EQ(ui::walkStep(hits, 0, 1, true, true, tilesRank), 2);
+  EXPECT_EQ(ui::walkStep(hits, 2, 1, true, true, tilesRank), 3);
+  EXPECT_EQ(ui::walkStep(hits, 3, -1, true, true, tilesRank), 2);
+}
+
+// Index: the blocks over the table top to bottom, then the table by its printed numbers (01 left column top, ...),
+// whatever the columns; skipped targets are passed over.
+namespace {
+int indexRank(const ui::Hit& h, const void*) { return h.id == 5 ? 1000 + h.value : 0; }  // 5: a numbered cell
+bool skipSeven(const ui::Hit& h, const void*) { return h.id == 7; }
+}  // namespace
+
+TEST(FocusWalk, IndexFollowsTheNumbers) {
+  ui::HitTable hits;
+  hits.add(28, 48, 200, 67, 4, 0);    // 0: the date
+  hits.add(300, 60, 152, 55, 4, 1);   // 1: the weather, lower than the date's top
+  hits.add(28, 140, 424, 90, 4, 2);   // 2: Continue
+  hits.add(28, 300, 198, 46, 5, 1);   // 3: 01
+  hits.add(254, 300, 198, 46, 5, 4);  // 4: 04, right column top
+  hits.add(28, 346, 198, 46, 5, 2);   // 5: 02
+  hits.add(28, 392, 198, 46, 5, 3);   // 6: 03
+  hits.add(254, 346, 198, 46, 7, 0);  // 7: passed over
+  const int order[] = {0, 1, 2, 3, 5, 6, 4};
+  int at = ui::walkStep(hits, -1, 1, true, false, indexRank, nullptr, skipSeven);
+  for (int k = 0; k < 7; ++k) {
+    EXPECT_EQ(at, order[k]);
+    at = ui::walkStep(hits, at, 1, true, false, indexRank, nullptr, skipSeven);
+  }
+  EXPECT_EQ(at, 0);  // round again
+  // One target alone: nowhere to go.
+  ui::HitTable one;
+  one.add(0, 0, 10, 10, 4, 0);
+  EXPECT_EQ(ui::walkStep(one, 0, 1, true, false), -1);
+  ui::HitTable none;
+  EXPECT_EQ(ui::walkStep(none, -1, 1, true, false), -1);
+}
+
+// 8a, the weather and horoscope pages (PageFocus with their pages): one target, Update, on a page of four screens.
+// Every direction key turns them (Up/Down past the one target, Left/Right with nothing that way), the ring staying on
+// Update; a press at an end goes round, a held key stops. With no target (the horoscope's later pages) the same.
+TEST(PageFocus, OneTargetTurnsTheScreensWithEveryKey) {
+  using Kind = ui::FocusPass::Kind;
+  ui::HitTable hits;
+  hits.add(344, 76, 104, 44, 1, 0);  // Update
+  ui::PageFocus page;
+  int screen = 0;
+  // Each key as the page takes it, then the frame it draws (which settles the ring, as render() does).
+  const auto press = [&](const ui::FocusKey::Kind k, const bool rtl = false, const bool held = false, const int n = 4) {
+    const ui::FocusPass p = page.apply(key(k, held), hits, true, rtl, &screen, n);
+    page.settle(hits);
+    return p.kind;
+  };
+  EXPECT_EQ(page.settle(hits), 0);
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Down) == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+  EXPECT_EQ(page.settle(hits), 0);  // the ring still on Update
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Right) == Kind::Moved);
+  EXPECT_EQ(screen, 2);
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Left) == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+  // Right to left, Left is the next screen.
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Left, true) == Kind::Moved);
+  EXPECT_EQ(screen, 2);
+  // Up at the first screen: a held key stays, a press goes round to the last.
+  screen = 0;
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Up, false, true) == Kind::None);
+  EXPECT_EQ(screen, 0);
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Up) == Kind::Moved);
+  EXPECT_EQ(screen, 3);
+  // Confirm is Update, whatever the screen.
+  const ui::FocusPass tap = page.apply(key(ui::FocusKey::Kind::Confirm), hits, true, false, &screen, 4);
+  EXPECT_TRUE(tap.kind == Kind::Tap);
+  EXPECT_EQ(tap.hit.id, 1);
+  // One screen: nothing turns; Left/Right are left to the page (it does nothing with them).
+  screen = 0;
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Down, false, false, 1) == Kind::None);
+  EXPECT_TRUE(press(ui::FocusKey::Kind::Right, false, false, 1) == Kind::Side);
+  EXPECT_EQ(screen, 0);
+  // No target at all (the horoscope's later screens): the keys still turn them, Confirm does nothing.
+  ui::HitTable none;
+  ui::PageFocus bare;
+  screen = 1;
+  EXPECT_TRUE(bare.apply(key(ui::FocusKey::Kind::Down), none, true, false, &screen, 3).kind == Kind::Moved);
+  EXPECT_EQ(screen, 2);
+  EXPECT_TRUE(bare.apply(key(ui::FocusKey::Kind::Up), none, true, false, &screen, 3).kind == Kind::Moved);
+  EXPECT_EQ(screen, 1);
+  EXPECT_TRUE(bare.apply(key(ui::FocusKey::Kind::Confirm), none, true, false, &screen, 3).kind == Kind::None);
+}
+
+// 8a, the calendar page (crossfade/calendar/CalendarKeys.h): Update and this week's strip as CalendarActivity draws
+// them (Monday first on every screen), today a Wednesday.
+namespace {
+namespace ck = cf::calendar::keys;
+void calendarPage(ui::HitTable& hits, const int weekday, const bool update) {
+  hits.clear();
+  if (update) hits.add(344, 76, 104, 44, ck::kHitUpdate, 0);
+  const int x0 = 34;
+  const int w = 412;
+  for (int i = 0; i < 7; ++i) {
+    const int sx = x0 + w * i / 7;
+    hits.add(sx, 132, x0 + w * (i + 1) / 7 - sx, 50, ck::kHitDay, i - weekday);
+  }
+}
+int dayAt(const ui::HitTable& hits, const int at) { return at >= 0 && hits.at(at).id == ck::kHitDay ? hits.at(at).value : -99; }
+}  // namespace
+
+TEST(CalendarKeys, DownWalksUpdateThenTheDaysFromTodayAndRound) {
+  ui::HitTable hits;
+  calendarPage(hits, 2, true);
+  // From nothing: Update first. Then today, tomorrow ... Sunday (4 days on); Monday and Tuesday are passed over.
+  int at = ck::walk(hits, -1, true, false, false);
+  EXPECT_EQ(hits.at(at).id, ck::kHitUpdate);
+  for (int day = 0; day <= 4; ++day) {
+    at = ck::walk(hits, at, true, false, false);
+    EXPECT_EQ(dayAt(hits, at), day);
+  }
+  // A held key stops at Sunday; a press goes round to Update.
+  EXPECT_EQ(ck::walk(hits, at, true, true, false), -1);
+  at = ck::walk(hits, at, true, false, false);
+  EXPECT_EQ(hits.at(at).id, ck::kHitUpdate);
+  // Up from Update: a press round to Sunday, a held key stays.
+  EXPECT_EQ(ck::walk(hits, at, false, true, false), -1);
+  EXPECT_EQ(dayAt(hits, ck::walk(hits, at, false, false, false)), 4);
+}
+
+TEST(CalendarKeys, RightToLeftTheDaysKeepTheirOrder) {
+  // The strip is not mirrored: right to left the walk still goes by the date (today, then tomorrow at its right).
+  ui::HitTable hits;
+  calendarPage(hits, 2, true);
+  int at = ck::walk(hits, -1, true, false, true);
+  for (int day = 0; day <= 4; ++day) {
+    at = ck::walk(hits, at, true, false, true);
+    EXPECT_EQ(dayAt(hits, at), day);
+  }
+}
+
+TEST(CalendarKeys, TheDaysBeforeTodayAreNeverRinged) {
+  ui::HitTable hits;
+  calendarPage(hits, 6, false);  // a Sunday, no Update (not set up): today alone
+  ui::HitFocus focus;
+  focus.focusOn(ck::kHitDay, ck::startDay(0, 6));
+  EXPECT_EQ(dayAt(hits, focus.settle(hits, ck::skip)), 0);
+  const int today = focus.find(hits, ck::skip);
+  EXPECT_EQ(ck::walk(hits, today, true, false, false), -1);  // nowhere else to go
+  EXPECT_EQ(ck::walk(hits, today, false, false, false), -1);
+  // A Monday: all seven, and Down from Sunday goes round to Monday (today).
+  calendarPage(hits, 0, false);
+  int at = -1;
+  for (int day = 0; day < 7; ++day) {
+    at = ck::walk(hits, at, true, false, false);
+    EXPECT_EQ(dayAt(hits, at), day);
+  }
+  EXPECT_EQ(dayAt(hits, ck::walk(hits, at, true, false, false)), 0);
+}
+
+TEST(CalendarKeys, TheRingStartsOnTheDayThePageOpensAtWhenTheStripShowsIt) {
+  EXPECT_EQ(ck::startDay(0, 2), 0);
+  EXPECT_EQ(ck::startDay(3, 2), 3);
+  EXPECT_EQ(ck::startDay(4, 2), 4);  // Sunday
+  EXPECT_EQ(ck::startDay(5, 2), 0);  // next week: today
+  EXPECT_EQ(ck::startDay(-1, 2), 0);
+  EXPECT_EQ(ck::startDay(6, 0), 6);
+  ui::HitTable hits;
+  calendarPage(hits, 2, true);
+  ui::HitFocus focus;
+  focus.focusOn(ck::kHitDay, ck::startDay(3, 2));
+  EXPECT_EQ(dayAt(hits, focus.settle(hits, ck::skip)), 3);
 }

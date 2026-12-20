@@ -63,7 +63,19 @@ enum SettingItem : int { kSetWheel, kSetShuffle, kSetRepeat, kSetStartVolume, kS
 constexpr int kStartVolumes[] = {10, 15, 20, 25, 30, 40};
 
 // Wheel-off tap targets.
-enum Target : int { kRowTarget = 1, kNpPrev = 40, kNpPlay, kNpNext, kNpShuffle, kNpRepeat, kNpFavourite };
+// Keys alone (8a) also: the volume row, and with the wheel its MENU and its centre (the resting place).
+enum Target : int {
+  kRowTarget = 1,
+  kNpPrev = 40,
+  kNpPlay,
+  kNpNext,
+  kNpShuffle,
+  kNpRepeat,
+  kNpFavourite,
+  kNpVolume,
+  kNpMenu,
+  kNpWheel,
+};
 constexpr unsigned long kHoldMs = 650;
 // Now Playing for a station: the star at the right of the "Live" line, and the room a finger gets around it.
 constexpr int kStarX = 438, kStarY = 289, kStarSize = 22;
@@ -117,6 +129,7 @@ void MusicApp::init(const int width, const int height) {
   width_ = width;
   height_ = height;
   wheel_ = audio::settings().wheel != 0;
+  keys_.focusOn(restingKey());  // keys alone: Now Playing opens with the ring on its resting place
   stack_[0] = Frame{Level::Menu, 0, 0, 0};
   depth_ = 0;
   Player::get().prepareOutput();  // not the wired USB host: that starts with the first play
@@ -157,6 +170,8 @@ void MusicApp::enterPlayerIfAsked() {
 }
 
 bool MusicApp::fullScreen() const { return wheel_; }
+
+int MusicApp::restingKey() const { return wheel_ ? kNpWheel : kNpPlay; }
 
 bool MusicApp::takeFullRefresh() {
   const bool r = full_;
@@ -362,6 +377,7 @@ void MusicApp::push(const Level level, const uint32_t param) {
   if (depth_ + 1 >= static_cast<int>(sizeof(stack_) / sizeof(stack_[0]))) return;
   stack_[++depth_] = Frame{level, 0, 0, param};
   full_ = true;
+  if (level == Level::NowPlaying) keys_.focusOn(restingKey());  // keys alone: the ring starts on its resting place
 }
 
 void MusicApp::back() {
@@ -667,6 +683,9 @@ void MusicApp::drawRadioPlaying() {
   RadioPane::drawHeart(d_, kStarX, kStarY, kStarSize, true, !np_.radioFavourite);
   if (np_.radioFavourite) textRight(d_, sansBodyBold(), kStarX - 8, 288, "Favorite");
   d_.addTarget(kStarTapX, kStarTapY, width_ - kStarTapX, kStarTapH, kNpFavourite);
+  // Keys alone: the star and its word as one stop.
+  const int starX = kStarX - 8 - 100;
+  keys_.add(starX, kStarY - 8, kStarX + kStarSize + 8 - starX, kStarSize + 16, kNpFavourite);
 }
 
 void MusicApp::drawNowPlaying() {
@@ -712,6 +731,7 @@ void MusicApp::drawNowPlaying() {
   const int vw = textWidth(d_, vf, "100%");
   textRight(d_, vf, 460, kVolY - lineStep(d_, vf) / 2 - 2, buf);
   volumeBar(d_, 54, kVolY - 7, 460 - vw - 12 - 54, 14, np_.volume);
+  addVolumeRow(keys_, 480, kNpVolume);  // keys alone: the row on its 480 px design (its right end at 460)
   if (!np_.outputReady) {
     const bool earbuds = audio::Player::get().outputRoute() == audio::OutputRoute::LeAudio;
     // 6p: the earbuds' note names the device as Settings > Audio does (a pair, a single device, LE Audio).
@@ -755,6 +775,11 @@ void MusicApp::drawNowPlaying() {
     d_.addTarget(60, 420, 90, 90, kNpPrev);
     d_.addTarget(180, 405, 120, 120, kNpPlay);
     d_.addTarget(330, 420, 90, 90, kNpNext);
+    // Keys alone: the three as one line (their boxes as tall as play / pause's, so the walk goes along it), each
+    // ringed round.
+    keys_.add(60, 405, 90, 120, kNpPrev, 0, KeyPage::Ring::Round);
+    keys_.add(180, 405, 120, 120, kNpPlay, 0, KeyPage::Ring::Round);
+    keys_.add(330, 405, 90, 120, kNpNext, 0, KeyPage::Ring::Round);
     if (!radioPlaying()) {
       circle(d_, 160, 560, 64, np_.shuffle);
       icon(d_, Icon::Shuffle, 160 + 16, 576, 32, !np_.shuffle);
@@ -762,6 +787,8 @@ void MusicApp::drawNowPlaying() {
       icon(d_, Icon::Repeat, 256 + 16, 576, 32, np_.repeat == audio::Repeat::Off);
       d_.addTarget(160, 560, 64, 64, kNpShuffle);
       d_.addTarget(256, 560, 64, 64, kNpRepeat);
+      keys_.add(160, 560, 64, 64, kNpShuffle, 0, KeyPage::Ring::Round);
+      keys_.add(256, 560, 64, 64, kNpRepeat, 0, KeyPage::Ring::Round);
     }
   }
 }
@@ -820,6 +847,7 @@ void MusicApp::draw() {
   drawnPosMs_ = np_.positionMs;
   covers_.clear();
   dirty_ = false;
+  keys_.clear();
   if (busy_ != Busy::None) {
     busyShown_ = true;
     busyDrawn_ = millis();
@@ -829,6 +857,7 @@ void MusicApp::draw() {
   } else if (cur().level == Level::NowPlaying) {
     drawTitleBar(tr(STR_MUSIC_NOW_PLAYING));
     drawNowPlaying();
+    if (wheel_) addWheelKeys(keys_, d_, kNpMenu, kNpWheel);  // keys alone: MENU and the centre
   } else if (cur().level == Level::Radio) {
     drawTitleBar(radio_.title());
     radioRoom();
@@ -837,7 +866,16 @@ void MusicApp::draw() {
     drawTitleBar(levelTitle());
     drawList();
   }
-  if (wheel_ && !topOnly) drawWheel();
+  // Keys alone: a ring on MENU or the centre is in the wheel's part of the screen, which a frame that keeps the wheel
+  // does not draw; such a frame draws the wheel again when the ring comes onto it or leaves it.
+  const bool player = busy_ == Busy::None && !blank() && cur().level == Level::NowPlaying;
+  const bool ringOnWheel = wheel_ && player && keys_.focusFrom(kWheelTop);
+  if (wheel_ && (!topOnly || ringOnWheel != wheelRingShown_)) {
+    if (topOnly) d_.fillRect(0, kWheelTop, width_, height_ - kWheelTop, false);
+    drawWheel();
+  }
+  wheelRingShown_ = ringOnWheel;
+  if (player) keys_.ring(d_);  // keys alone: the ring on the control the keys are on
   // The volume card, where the screen does not show the volume itself.
   if (cardShown_) {
     const int top = wheel_ ? (kWheelTop - kVolumeCardH) / 2 + 16 : (height_ - kVolumeCardH) / 2;
@@ -874,6 +912,9 @@ void MusicApp::logWheelFrame() {
 
 bool MusicApp::tick() {
   logWheelFrame();
+  // Keys alone: Confirm is up on a pass after a station list came (tick() runs on a pass that took no key, so none was
+  // let go in it).
+  if (!confirmUpSeen_ && !mappedInputManager.isPressed(MappedInputManager::Button::Confirm)) confirmUpSeen_ = true;
   MusicLibrary& lib = MusicLibrary::get();
   if (busy_ == Busy::Check) {
     if (!busyShown_) return false;
@@ -950,6 +991,8 @@ bool MusicApp::tick() {
     radio::Service::get().browsing();
     if (radio_.tick()) {
       full_ = true;
+      // Keys alone: the fetch held the main task, so a Confirm pressed meanwhile is only seen now (focusKey()).
+      if (keysOnly()) confirmUpSeen_ = false;
       return true;
     }
   }
@@ -957,7 +1000,7 @@ bool MusicApp::tick() {
   if (busy_ == Busy::None && covers_.tick()) return true;
   // A drag on the wheel: each step asked for its frame (handleTouch()). On Now Playing the seek runs once the ring
   // rests, then the frame with the new position; a step no frame has shown yet is drawn now.
-  if (scrubSteps_ != 0 && millis() - lastMove_ >= kPauseRedrawMs) {
+  if (scrubSteps_ != 0 && !keyScrub_ && millis() - lastMove_ >= kPauseRedrawMs) {
     applyScrub();
     topOnlyFrame_ = true;
     return true;
@@ -1030,6 +1073,207 @@ bool MusicApp::handleInput(const AppButton button) {
   return true;
 }
 
+// --- Keys alone (8a, apps/audioui/AudioKeys.h) -----------------------------------------------------------------
+
+App::KeyResult MusicApp::focusKey(const cf::ui::FocusKey& key) {
+  using Kind = cf::ui::FocusKey::Kind;
+  if (key.kind == Kind::Back) {
+    hold_.cancel();
+    keyScrub_ = false;
+    if (scrubSteps_ != 0) applyScrub();
+    // The radio's "Loading…" before its fetch has begun: that list is not fetched, and Back goes back a level.
+    if (busy_ == Busy::None && cur().level == Level::Radio && radio_.cancel()) {
+      full_ = true;
+      return KeyResult::Redraw;
+    }
+    return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+  }
+  // A Confirm pressed while a station list was fetched (the main task held) and let go after it came: not a choice of
+  // a row the list had not yet shown.
+  if (key.kind == Kind::Confirm && !confirmUpSeen_) return KeyResult::None;
+  if (busy_ != Busy::None || blank()) return KeyResult::None;  // Back (above) is the one key that works meanwhile
+  if (cur().level == Level::NowPlaying) return playerKey(key);
+  if (cur().level == Level::Radio) return radioKey(key);
+  return listKey(key);
+}
+
+// The radio's lists (RadioPane): as the other lists (one row a press, Left/Right a page, Confirm chooses, Confirm held
+// makes a station a favourite or no longer one). While a list is fetched ("Loading…") the keys do nothing but Back
+// (focusKey()); a press that changes nothing draws nothing.
+App::KeyResult MusicApp::radioKey(const cf::ui::FocusKey& key) {
+  using Kind = cf::ui::FocusKey::Kind;
+  radioRoom();
+  if (radio_.busy()) return KeyResult::None;
+  switch (key.kind) {
+    case Kind::Up:
+    case Kind::Down:
+      return radio_.step(key.kind == Kind::Down ? 1 : -1, !key.repeat) ? KeyResult::Redraw : KeyResult::None;
+    case Kind::Left:
+    case Kind::Right: {
+      if (key.release) return KeyResult::None;
+      // A page (the older button firmware's Music: ◀ ▶ a page of the list); right to left Left is the next one.
+      const int dir = cf::ui::sideStep(key.kind == Kind::Right, cf::rtl());
+      if (!radio_.page(dir)) return KeyResult::None;
+      return KeyResult::Redraw;
+    }
+    case Kind::Confirm: {
+      if (key.repeat) {
+        // Held on a station: a favourite, or no longer one (the long touch). Elsewhere nothing.
+        if (!radio_.longPress()) return KeyResult::None;
+        full_ = true;
+        return KeyResult::Redraw;
+      }
+      const int depth = radio_.depth();
+      const RadioPane::Act act = radio_.select();
+      if (act == RadioPane::Act::None && !radio_.busy() && radio_.depth() == depth) return KeyResult::None;
+      radioAct(act);
+      return KeyResult::Redraw;
+    }
+    default:
+      return KeyResult::None;
+  }
+}
+
+// The lists (the menu, Playlists, Artists, Albums, Songs, Settings; the radio's are radioKey()'s): the solid row is
+// the cursor.
+App::KeyResult MusicApp::listKey(const cf::ui::FocusKey& key) {
+  using Kind = cf::ui::FocusKey::Kind;
+  switch (key.kind) {
+    case Kind::Up:
+    case Kind::Down: {
+      const int delta = key.kind == Kind::Down ? 1 : -1;
+      Frame& f = cur();
+      const int n = rowCount();
+      const int to = listStep(f.cursor, n, delta, key.repeat);
+      if (to < 0 || to == f.cursor) return KeyResult::None;
+      f.cursor = to;
+      const int rows = std::max(1, visibleRows());
+      if (f.cursor < f.top) f.top = f.cursor;
+      if (f.cursor >= f.top + rows) f.top = f.cursor - rows + 1;
+      return KeyResult::Redraw;
+    }
+    case Kind::Left:
+    case Kind::Right: {
+      if (key.release) return KeyResult::None;
+      // A page (the older button firmware's Music: ◀ ▶ a page of the list); right to left Left is the next one.
+      const int dir = cf::ui::sideStep(key.kind == Kind::Right, cf::rtl());
+      Frame& f = cur();
+      const int before = f.cursor;
+      const int beforeTop = f.top;
+      f.cursor = listPage(f.cursor, f.top, std::max(1, visibleRows()), rowCount(), dir);
+      return f.cursor != before || f.top != beforeTop ? KeyResult::Redraw : KeyResult::None;
+    }
+    case Kind::Confirm:
+      select();  // held: as a press
+      return KeyResult::Redraw;
+    default:
+      return KeyResult::None;
+  }
+}
+
+// Now Playing (AudioKeys.h): Up/Down walk the ring through the screen's stops top to bottom (the station's star, the
+// volume row, MENU, the centre; with the wheel off the buttons), a press going round at the ends. Left/Right are the
+// wheel's left and right wherever the ring is: let go at once the previous / next song or station, held a scrub
+// through the song (one wheel step a repeat, the seek when let go) or for a station the station before or after,
+// once a hold; on the volume row they change the volume instead. Confirm does what a tap on the ringed stop does (on
+// the centre, its press: play / pause; held there on a station, the long touch: a favourite or no longer one).
+App::KeyResult MusicApp::playerKey(const cf::ui::FocusKey& key) {
+  using Kind = cf::ui::FocusKey::Kind;
+  Player& p = Player::get();
+  cf::ui::Hit at{};
+  const bool on = keys_.current(at);
+  const bool volume = on && at.id == kNpVolume;
+  switch (key.kind) {
+    case Kind::Up:
+    case Kind::Down:
+      return keys_.walk(key.kind == Kind::Down ? 1 : -1, !key.repeat) < 0 ? KeyResult::None : KeyResult::Redraw;
+    case Kind::Left:
+    case Kind::Right: {
+      const bool right = key.kind == Kind::Right;
+      if (volume && !hold_.holding()) {
+        // A level: the press and its repeats step it (5 %), as the side keys do on a touch reader; nothing on the
+        // release. The frame changes only the part above the wheel, as a volume key's does.
+        if (key.release) return KeyResult::None;
+        hold_.cancel();
+        volumeKeys_.key(right ? 1 : -1, key.repeat);
+        volumeKeys_.takeRedraw();  // drawn now: no second frame from tick()
+        p.snapshot(np_);
+        topOnlyFrame_ = true;
+        return KeyResult::Redraw;
+      }
+      const cf::ui::SideHoldStep s = hold_.update(key);
+      switch (s.kind) {
+        case cf::ui::SideHoldStep::Kind::Tap:
+          // The wheel's left or right (as drawn: the previous song at the left, right to left too).
+          if (np_.source == audio::Source::Music || radioPlaying()) p.skip(s.right ? 1 : -1);
+          p.snapshot(np_);
+          return KeyResult::Redraw;
+        case cf::ui::SideHoldStep::Kind::Hold:
+          if (radioPlaying()) {
+            if (s.steps != 1) return KeyResult::None;
+            p.skip(s.right ? 1 : -1);  // a station: the next or the previous one, once a hold
+            p.snapshot(np_);
+            return KeyResult::Redraw;
+          }
+          if (np_.source != audio::Source::Music || np_.durationMs == 0) return KeyResult::None;
+          if (scrubSteps_ == 0) p.snapshot(np_);
+          scrubSteps_ += s.right ? 1 : -1;
+          keyScrub_ = true;
+          lastMove_ = millis();
+          topOnlyFrame_ = true;  // as a wheel step's frame
+          return KeyResult::Redraw;
+        case cf::ui::SideHoldStep::Kind::End:
+          if (!keyScrub_) return KeyResult::None;
+          keyScrub_ = false;
+          applyScrub();
+          topOnlyFrame_ = true;
+          return KeyResult::Redraw;
+        case cf::ui::SideHoldStep::Kind::None:
+          break;
+      }
+      return KeyResult::None;
+    }
+    case Kind::Confirm: {
+      if (!on) return KeyResult::None;
+      switch (at.id) {
+        case kNpWheel:
+          // The centre: held on a station, as the long touch there; else its press (select(): play / pause).
+          if (key.repeat && radioPlaying()) {
+            if (!RadioPane::toggleCurrentFavourite()) return KeyResult::None;
+          } else {
+            select();
+          }
+          break;
+        case kNpMenu:
+          menuTap();  // up a level (Now Playing is never the top one)
+          return closeRequested_ ? KeyResult::Close : KeyResult::Redraw;
+        case kNpVolume:
+          return KeyResult::None;  // nothing to tap on the row
+        default:
+          // The star; with the wheel off the buttons: as a tap on them.
+          if (tapTarget(at.id, at.x + at.w / 2, at.y + at.h / 2, false) == AppTap::None) return KeyResult::None;
+          break;
+      }
+      p.snapshot(np_);
+      return KeyResult::Redraw;
+    }
+    default:
+      return KeyResult::None;
+  }
+}
+
+// MENU: up a level, and out of the app from the top one (the wheel screen has no header or bar; until c.8.3 MENU did
+// nothing there and the only ways out were edge swipes).
+void MusicApp::menuTap() {
+  if (atRoot() || blank()) {
+    closeRequested_ = true;
+  } else if (cur().level == Level::Radio) {
+    radioAct(radio_.back());
+  } else {
+    back();
+  }
+}
+
 void MusicApp::wheelTapAt(const int x, const int y) {
   const int dx = x - wheelCx();
   const int dy = y - wheelCy();
@@ -1043,16 +1287,7 @@ void MusicApp::wheelTapAt(const int x, const int y) {
   const float q = 3.14159265f / 4.0f;
   Player& p = Player::get();
   if (a > -3 * q && a < -q) {
-    // MENU: up a level, and out of the app from the top one (the wheel
-    // screen has no header or bar; until c.8.3 MENU did nothing there and
-    // the only ways out were edge swipes).
-    if (atRoot() || blank()) {
-      closeRequested_ = true;
-    } else if (cur().level == Level::Radio) {
-      radioAct(radio_.back());
-    } else {
-      back();
-    }
+    menuTap();
   } else if (a >= -q && a <= q) {
     p.skip(1);
   } else if (a > q && a < 3 * q) {

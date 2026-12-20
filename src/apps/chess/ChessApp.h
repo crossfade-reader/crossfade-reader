@@ -16,6 +16,13 @@
  * while the AI was to move resumes with the AI's move; bare kings (or one minor piece) are a draw.
  * Left out of the touch version: the settings page (board style, show-legal-moves and last-move switches,
  * the statistics) and the in-game menu; the difficulty and your colour are chosen on the New game page.
+ *
+ * Keys alone (8a, GameKeys.h), as the older button firmware's Chess (WriteInk, branch `picco`): a cursor on the
+ * board, starting on your king's square, moved by the direction keys as they point on the board as drawn (seen from
+ * Black too), stopping at the edges, and hidden while the computer thinks; Confirm picks up a piece and moves it;
+ * Back puts it down, then goes to the menu. Undo, under the board, is a press of Down from the bottom row away (the
+ * older firmware had it in its in-game menu); Up comes back. On the New game page the colour is one stop of the ring
+ * and Confirm turns it (the older firmware's "Play as" row).
  */
 
 #include <Arduino.h>
@@ -198,6 +205,26 @@ class ChessApp final : public App {
     return false;
   }
 
+  // Keys alone (GameKeys.h): the menus and the game-over dialog take a ring, the board a cursor.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const ui::FocusKey& key) override {
+    using K = ui::FocusKey::Kind;
+    if (key.release) return KeyResult::None;
+    if (key.kind == K::Back && (!searcher_ || help_.isOpen() || screen_ == Screen::Playing)) {
+      undoFocused_ = false;
+      return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+    }
+    if (!searcher_) return KeyResult::None;
+    if (help_.isOpen()) return help_.key(key) ? KeyResult::Redraw : KeyResult::None;
+    if (screen_ == Screen::Playing && !gameOver_) return boardKey(key);
+    const keys::GameFocus::Act act = pageKey(focus_, key, hits_);
+    if (act.kind == keys::GameFocus::Act::Kind::Tap && act.id == kHitColour) {
+      newGamePlayerWhite_ = !newGamePlayerWhite_;  // the older firmware's "Play as" row
+      return KeyResult::Redraw;
+    }
+    return pageResult(*this, act, hits_);
+  }
+
   void draw() override {
     clearPage(d_);
     hits_.clear();
@@ -210,6 +237,7 @@ class ChessApp final : public App {
       help_.draw(d_, hits_);
       return;
     }
+    focus_.begin(static_cast<int>(screen_) * 2 + (screen_ == Screen::Playing && gameOver_ ? 1 : 0));
     switch (screen_) {
       case Screen::MainMenu:
         drawMainMenu();
@@ -222,6 +250,7 @@ class ChessApp final : public App {
         if (aiState_ == AiState::Showing) thinkingDrawn_ = true;
         break;
     }
+    if (screen_ != Screen::Playing || gameOver_) ring(d_, focus_, hits_);
   }
 
  private:
@@ -266,6 +295,36 @@ class ChessApp final : public App {
   ScreenChange change_;
   Help help_;
   ui::HitTable hits_;
+  keys::GameFocus focus_;
+  bool undoFocused_ = false;  // keys alone: the ring is on Undo rather than the cursor on the board
+
+  // Keys alone, on the board (the older firmware's handlePlaying()); nothing while the computer thinks.
+  KeyResult boardKey(const ui::FocusKey& key) {
+    using K = ui::FocusKey::Kind;
+    if (aiState_ != AiState::Idle || !playerToMove()) return KeyResult::None;
+    const bool undoShown = canUndo_;  // drawn while the game runs and the computer does not think
+    if (!undoShown) undoFocused_ = false;
+    if (undoFocused_) {
+      if (key.kind == K::Up) {
+        undoFocused_ = false;
+        return KeyResult::Redraw;
+      }
+      if (key.kind != K::Confirm) return KeyResult::None;
+      undoFocused_ = false;
+      performUndo();
+      return KeyResult::Redraw;
+    }
+    if (key.kind == K::Confirm) {
+      selectSquare();
+      return KeyResult::Redraw;
+    }
+    // Down at the bottom row: to Undo, on a press (a held key stops at the edge).
+    if (key.kind == K::Down && undoShown && !key.repeat && keys::chessOnBottomRow(curR_, game_.playerIsWhite)) {
+      undoFocused_ = true;
+      return KeyResult::Redraw;
+    }
+    return keys::chessMove(curR_, curC_, game_.playerIsWhite, key.kind) ? KeyResult::Redraw : KeyResult::None;
+  }
 
   // ==========================================================================
   // Persistence
@@ -325,6 +384,10 @@ class ChessApp final : public App {
 
   // Shared by new and loaded games: state derived from the position, the AI to move if it is its turn.
   void startPlaying() {
+    // The keys' cursor on your king's square (touch moves it to each tap).
+    curR_ = keys::chessStartRow(game_.playerIsWhite);
+    curC_ = keys::kChessStartCol;
+    undoFocused_ = false;
     clearSelection();
     gameOver_ = false;
     result_ = Result::None;
@@ -482,7 +545,12 @@ class ChessApp final : public App {
       newGameDifficulty_ = settings_.difficulty;
       screen_ = Screen::NewGame;
     } else {
-      help_.open(tr(STR_GAME_CHESS_HOWTO));
+      if (keysOnly()) {
+        // 8a: the paragraphs on taps in the keys' words (GameKeys.h keysHowTo()).
+        help_.open(keys::keysHowTo(tr(STR_GAME_CHESS_HOWTO), {{2, tr(STR_GAME_CHESS_HOWTO_PLAY_KEYS)}}, 4));
+      } else {
+        help_.open(tr(STR_GAME_CHESS_HOWTO));
+      }
     }
     return true;
   }
@@ -570,6 +638,7 @@ class ChessApp final : public App {
                   cf::face::bodyStrong(), segX, false, /*mirror=*/false);
     hits_.add(segX[0], y, segX[1] - segX[0], kRowH, kHitColour);
     hits_.add(segX[1], y, segX[2] - segX[1], kRowH, kHitColour + 1);
+    focus_.join(kHitColour, 2);  // keys alone: one stop, Confirm turns it
     y += kRowH + 22;
     y = label(d_, y, tr(STR_GAME_CHESS_DIFFICULTY));
     const char* descs[] = {tr(STR_GAME_CHESS_BEGINNER_DESC), tr(STR_GAME_CHESS_INTERMEDIATE_DESC),
@@ -602,6 +671,7 @@ class ChessApp final : public App {
     drawCapturedRow(kCapturedY + 38, tr(STR_GAME_CHESS_AI_TOOK), aiCapt, aiCount);
     if (canUndo_ && !gameOver_ && aiState_ == AiState::Idle) {
       button(d_, hits_, kHitUndo, kSide, kCapturedY + 38 + 56, pageW() - 2 * kSide, kButtonH, tr(STR_GAME_CHESS_UNDO), false);
+      if (keysOnly() && undoFocused_) ringAround(d_, kSide, kCapturedY + 38 + 56, pageW() - 2 * kSide, kButtonH);
     }
     if (gameOver_) {
       dialog(d_, hits_, 330, resultText(), resultReason(), nullptr, tr(STR_GAME_NEW_GAME), tr(STR_GAME_MENU));
@@ -693,6 +763,11 @@ class ChessApp final : public App {
       }
     }
     cf::frame(d_.gfx(), boardX() - 2, kBoardY - 2, 8 * cs + 4, 8 * cs + 4, 2);
+    // Keys alone: the cursor, while it is your move (the older firmware's), not while the ring is on Undo.
+    if (keysOnly() && !gameOver_ && aiState_ == AiState::Idle && !undoFocused_) {
+      const bool onBlack = hasSel_ && curR_ == selR_ && curC_ == selC_;
+      boardCursor(d_, boardX() + displayCol(curC_) * cs, kBoardY + displayRow(curR_) * cs, cs, onBlack);
+    }
   }
 
   // SUMI's last-move marker: corner brackets.

@@ -79,6 +79,12 @@ void CfWeatherActivity::loop() {
     finish();
     return;
   }
+  // 8a: a reader with keys alone works the page with them; the swipes, page buttons and taps below are the touch
+  // readers'.
+  if (ui::focusShown()) {
+    keys();
+    return;
+  }
   // Pages: a sideways swipe or the side buttons.
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Left) {
@@ -102,6 +108,32 @@ void CfWeatherActivity::loop() {
   }
   if (id == HitDots) turn(wxpages::next(page_, pages_));
   if (id == HitUpdate) update();
+}
+
+// --- 8a: the keys (a reader without a touchscreen) -----------------------------------------------------------------
+
+// The page dots: the keys turn the pages themselves.
+bool CfWeatherActivity::skipTarget(const ui::Hit& hit, const void*) { return hit.id == HitDots; }
+
+// The older button firmware's weather page: ◀ ▶ its pages, Open its Refresh, Back home. Here Left/Right (and Up/Down,
+// past Update, the one target) turn the pages: a press at the last goes round to the first, a held key stops there
+// (CfFocus.h PageFocus); another page is drawn as a swipe's. Confirm on Update fetches as a tap does.
+void CfWeatherActivity::keys() {
+  int before = 0;
+  {
+    RenderLock lock(*this);
+    before = page_;
+  }
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, true, &page_, &pages_);
+  if (p.kind == ui::FocusPass::Kind::Moved) {
+    {
+      RenderLock lock(*this);
+      if (page_ != before) cleanNext_ = true;  // a whole new page: one clean refresh
+    }
+    requestUpdate();
+  } else if (p.kind == ui::FocusPass::Kind::Tap && p.hit.id == HitUpdate) {
+    update();
+  }
 }
 
 void CfWeatherActivity::update(const bool tapped) {
@@ -700,6 +732,7 @@ void CfWeatherActivity::render(RenderLock&&) {
   if (updated[0]) ui::textFrom(renderer, sf, kX, baseline(sf, footTop), updated, kInk, pageW() - dotsW);
   w->~Weather();
   free(w);
+  focus_.ring(renderer, hits_);  // keys alone: the ring on Update (none on a touch reader)
   renderer.displayBuffer(cleanNext_ ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   cleanNext_ = false;
 }

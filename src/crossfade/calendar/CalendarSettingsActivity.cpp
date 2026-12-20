@@ -60,20 +60,30 @@ void CalendarSettingsActivity::loop() {
     version_ = version();
     requestUpdate();
   }
-  int tx = 0;
-  int ty = 0;
-  if (!mappedInput.wasScreenTapped(tx, ty)) return;
+  // A tap on a target, or Confirm on the keys' ring (8a).
   ui::Hit hit{};
-  bool found = false;
-  {
-    RenderLock lock(*this);
-    if (const ui::Hit* h = hits_.find(tx, ty)) {
-      hit = *h;
-      found = true;
-    }
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
   }
-  if (!found) return;
-  haptic_feedback::touchAction();
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    hit = key.hit;
+  } else {
+    int tx = 0;
+    int ty = 0;
+    if (!mappedInput.wasScreenTapped(tx, ty)) return;
+    bool found = false;
+    {
+      RenderLock lock(*this);
+      if (const ui::Hit* h = hits_.find(tx, ty)) {
+        hit = *h;
+        found = true;
+      }
+    }
+    if (!found) return;
+    haptic_feedback::touchAction();
+  }
   switch (hit.id) {
     case HitCalendar: {
       char name[24];
@@ -104,6 +114,7 @@ void CalendarSettingsActivity::render(RenderLock&&) {
   const GfxRenderer& r = renderer;
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   int y = draw::header(r, backLabel_.c_str(), tr(STR_CAL_CALENDARS), nullptr, false, nullptr, 0) + 10;
 
@@ -145,7 +156,11 @@ void CalendarSettingsActivity::render(RenderLock&&) {
   y += 16;
   const bool busy = updating_ || fetching();
   ui::button(r, draw::kLeft, y, draw::width(), 48, busy ? tr(STR_CAL_UPDATING) : tr(STR_CAL_UPDATE_NOW), busy);
-  if (count > 0) hits_.add(draw::kLeft, y, draw::width(), 48, HitUpdate);
+  if (count > 0) {
+    hits_.add(draw::kLeft, y, draw::width(), 48, HitUpdate);
+    ringBoxes_.add(draw::kLeft - ui::kFocusOut, y - ui::kFocusOut, draw::width() + 2 * ui::kFocusOut,
+                   48 + 2 * ui::kFocusOut, HitUpdate);
+  }
   y += 48;
 
   // The last update's outcome, when it was not a clean one, then where the addresses come from.
@@ -168,6 +183,7 @@ void CalendarSettingsActivity::render(RenderLock&&) {
     y += step * paragraph(r, noteFace, draw::kLeft, baseline(noteFace, y), draw::width(), step, result, 2) + 8;
   }
   paragraph(r, noteFace, draw::kLeft, baseline(noteFace, y), draw::width(), step, tr(STR_CAL_NOTE), 6);
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

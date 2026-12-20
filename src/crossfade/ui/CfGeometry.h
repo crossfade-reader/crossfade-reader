@@ -75,6 +75,11 @@ class HitTable {
     }
     return nullptr;
   }
+  // The targets in the order they were added (the keys move among them: CfFocus.h focusNeighbour).
+  int size() const { return count_; }
+  const Hit& at(const int i) const { return hits_[i]; }
+  // No room for another target (add() would drop it).
+  bool full() const { return count_ >= kMax; }
 
  private:
   static constexpr int kMax = 40;  // the busiest page (a Settings screen) draws about 25

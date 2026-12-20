@@ -39,6 +39,10 @@ class SdCardFontManager {
   // Unload and unregister one font loaded by loadFamilyVariant.
   void unloadFont(GfxRenderer& renderer, int fontId);
 
+  // The reading fonts' fallback at a point size (ReaderFallbackFont.h's family()): set on the families loadFamily()
+  // and loadFamilyVariant() load without a glyph fallback of their own. nullptr: none.
+  void setReaderFallback(const EpdFontFamily* (*forSize)(uint16_t pointSize)) { readerFallback_ = forSize; }
+
   // Unload everything, unregister from renderer.
   void unloadAll(GfxRenderer& renderer);
 
@@ -63,9 +67,11 @@ class SdCardFontManager {
 
   // Load+register one .cpfont of `family` and append it to loaded_.
   // Returns the font id, or 0 on failure (allocation, read, or id collision).
+  // reading: a reading family (the reader fallback, when there is no glyphFallback).
   int loadFile(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file, GfxRenderer& renderer,
-               int fontIdOverride = 0, const EpdFontFamily* glyphFallback = nullptr);
+               int fontIdOverride = 0, const EpdFontFamily* glyphFallback = nullptr, bool reading = false);
 
+  const EpdFontFamily* (*readerFallback_)(uint16_t pointSize) = nullptr;
   std::string loadedFamilyName_;
   uint8_t loadedPointSize_ = 0;
   std::vector<LoadedFont> loaded_;

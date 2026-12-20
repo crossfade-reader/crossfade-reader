@@ -88,6 +88,12 @@ void AudiobooksApp::init(const int width, const int height) {
     screen_ = Screen::Player;
     fromHome_ = true;
   }
+  // Keys alone: the ring starts on the player's resting place (the wheel's centre), or on the list's first book.
+  if (screen_ == Screen::Player) {
+    keys_.focusOn(kKeyWheel);
+  } else {
+    keys_.focusOn(kKeyRow, 0);
+  }
   full_ = true;
 }
 
@@ -124,6 +130,7 @@ void AudiobooksApp::setScreen(const Screen s) {
   full_ = full_ || listScreen() || !wasWheel;
   if (!full_) topOnly_ = true;  // between the wheel's screens only the part above the wheel changes
   covers_.clear();
+  if (s == Screen::Player && !wasWheel) keys_.focusOn(kKeyWheel);  // keys alone: the player opens on its resting place
 }
 
 void AudiobooksApp::volumeKey(const int direction, const bool repeat) { volumeKeys_.key(direction, repeat); }
@@ -233,6 +240,10 @@ void AudiobooksApp::listSelect() {
   p.snapshot(np_);
 }
 
+int AudiobooksApp::menuRowFor(const Screen list) {
+  return list == Screen::Chapters ? kMenuChapters : list == Screen::Speeds ? kMenuSpeed : kMenuSleep;
+}
+
 // The sleep timer's list with its cursor on the timer set (MENU > Sleep timer, the player's moon button).
 void AudiobooksApp::openSleeps() {
   setScreen(Screen::Sleeps);
@@ -299,6 +310,7 @@ void AudiobooksApp::drawPlayer() {
   drawPlayerButtons(d_, width_, speed, np_);
   drawProgressAndVolume(d_, width_, inChapter, chapterDur, np_.volume);
   drawOutputNote(d_, width_, np_);
+  addPlayerKeys();  // keys alone
 }
 
 // A chapter of the open book whose file is not on the card yet (a download under way, frame 7c): grey, not chosen.
@@ -341,6 +353,7 @@ void AudiobooksApp::draw() {
   frames_.drawn(millis());
   drawnPosMs_ = np_.positionMs;
   covers_.clear();
+  keys_.clear();
   psram::Scope psramFirst;  // wrapped lines and the like: the internal RAM is the earbuds' and Wi-Fi's
   if (busy_ != Busy::None) {
     busyShown_ = true;
@@ -355,10 +368,24 @@ void AudiobooksApp::draw() {
     drawDownloads();
   } else if (screen_ == Screen::Player) {
     drawPlayer();
+    addWheelKeys(keys_, d_, kKeyMenu, kKeyWheel);  // keys alone: MENU and the centre
   } else {
     drawList();
   }
-  if (wheel && !topOnly) drawWheel(d_, width_, Icon::PrevChapter, Icon::NextChapter);
+  // Keys alone: a ring on MENU or the centre is in the wheel's part of the screen, which a frame that keeps the wheel
+  // does not draw; such a frame draws the wheel again when the ring comes onto it or leaves it.
+  const bool ringOnWheel = wheel && screen_ == Screen::Player && keys_.focusFrom(kWheelTop);
+  if (wheel && (!topOnly || ringOnWheel != wheelRingShown_)) {
+    if (topOnly) d_.fillRect(0, kWheelTop, width_, height_ - kWheelTop, false);
+    drawWheel(d_, width_, Icon::PrevChapter, Icon::NextChapter);
+  }
+  wheelRingShown_ = ringOnWheel;
+  // Keys alone: the ring on the list's, the book page's, Find's, Downloads' or the player's target (the lists over
+  // the wheel have their solid row).
+  if (busy_ == Busy::None && (screen_ == Screen::Library || screen_ == Screen::Book || screen_ == Screen::Player ||
+                              screen_ == Screen::Find || screen_ == Screen::Downloads)) {
+    keys_.ring(d_);
+  }
   if (cardShown_) {
     const int top = wheel ? (kWheelTop - kVolumeCardH) / 2 + 16 : (height_ - kVolumeCardH) / 2;
     volumeCard(d_, width_ / 2, top, np_.volume);
@@ -407,6 +434,7 @@ bool AudiobooksApp::tick() {
     pendingOpen_ = -1;
     Player::get().snapshot(np_);
     screen_ = Screen::Player;
+    keys_.focusOn(kKeyWheel);  // keys alone: the player opens with the ring on its resting place
     full_ = true;
     return true;
   }
@@ -427,7 +455,7 @@ bool AudiobooksApp::tick() {
   }
   // 7a-19: the thumbnails of Find's list wait until the page's pictures are all here (one redraw for the page).
   if (!findCoversPending(true) && covers_.tick()) return true;
-  if (scrubNet_ != 0 && !ring_.active() && millis() - lastStepMs_ >= kRestMs) {
+  if (scrubNet_ != 0 && !keyScrub_ && !ring_.active() && millis() - lastStepMs_ >= kRestMs) {
     applyScrub();
     markDirty(true);
     return true;

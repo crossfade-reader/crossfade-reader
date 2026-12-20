@@ -2,9 +2,10 @@
 
 // PSRAM-first allocation for the book indexing path (5i).
 //
-// On the Picco every malloc / new below 4 KB is served from internal RAM first, so parsing and laying out a chapter
-// (expat's blocks, word chunks, strings, container nodes, page objects) drained the internal RAM the earbud link
-// needs. This header routes those to PSRAM, with the normal heap as the fallback when PSRAM has no room:
+// On every reader (all are ESP32-S3 boards with PSRAM) each malloc / new below 4 KB is served from internal RAM
+// first, so parsing and laying out a chapter (expat's blocks, word chunks, strings, container nodes, page objects)
+// drained the internal RAM the earbud link needs. This header routes those to PSRAM, with the normal heap as the
+// fallback when PSRAM has no room:
 //
 //   psram::alloc / psram::grow   malloc / realloc that try PSRAM first. Release with free().
 //   psram::Scope                 while one is alive on a task, that task's operator new tries PSRAM first
@@ -17,21 +18,20 @@
 // handed to a peripheral as a DMA buffer. The indexing path has neither: SD card transfers go through the block
 // device's own internal buffer.
 //
-// Builds without routed PSRAM (other boards, the simulator, host tests) get plain malloc and a Scope that does
-// nothing, so behaviour there is unchanged.
+// Builds that do not route (the simulator, host tests, a board without PSRAM) get plain malloc and a Scope that does
+// nothing. Which builds route is decided in PsramSwitch.h only (CROSSFADE_PSRAM_INDEXING): every reader, since
+// 1.0.2; before that the Picco only.
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 
-#ifndef CROSSFADE_PSRAM_INDEXING
-#if defined(ESP_PLATFORM) && defined(FREEINK_DEVICE_PICCO)
-#define CROSSFADE_PSRAM_INDEXING 1
-#else
-#define CROSSFADE_PSRAM_INDEXING 0
-#endif
-#endif
+// The switch, before anything here reads it. PsramSwitch.h refuses one set anywhere else and reads only facts every
+// file of a build is given alike, so every file that includes this header routes exactly when src/PsramNew.cpp
+// does: that file replaces operator new, and a Scope does nothing while the toolchain's operator new is in place
+// (a routed file beside an unrouted src/PsramNew.cpp: the other readers' state in 1.0.1).
+#include "PsramSwitch.h"
 
 #if defined(ESP_PLATFORM)
 #include <esp_heap_caps.h>

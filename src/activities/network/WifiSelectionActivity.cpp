@@ -626,9 +626,17 @@ void WifiSelectionActivity::checkConnectionStatus() {
 }
 
 void WifiSelectionActivity::loop() {
+  // Keys in the CrossFade look (8a): Confirm and Back act when let go, pressed on this screen (cfArmKeys()).
+  const bool keys = cfKeysShown();
+  if (keys) cfArmKeys();
+  const auto backKey = [this, keys] {
+    return keys ? cfReleased(MappedInputManager::Button::Back)
+                : mappedInput.wasPressed(MappedInputManager::Button::Back);
+  };
+
   // Check scan progress
   if (state == WifiSelectionState::SCANNING) {
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    if (backKey()) {
       WiFi.scanDelete();
       onComplete(false);
       return;
@@ -645,7 +653,7 @@ void WifiSelectionActivity::loop() {
   // Check connection progress
   if (state == WifiSelectionState::CONNECTING || state == WifiSelectionState::AUTO_CONNECTING) {
     if (state == WifiSelectionState::AUTO_CONNECTING) {
-      if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+      if (backKey()) {
         WiFi.disconnect();
         onComplete(false);
         return;
@@ -689,19 +697,22 @@ void WifiSelectionActivity::loop() {
     if (route.routed && app.invalidated()) requestUpdate();
     if (route) return;  // dispatched to onPromptEvent
 
-    if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+    // Keys in the CrossFade look: the ring moves over the card's buttons as they are drawn.
+    if (keys) cfPromptKeys(savePromptSelection, false);
+    if (!keys && (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
+                  mappedInput.wasPressed(MappedInputManager::Button::Left))) {
       if (savePromptSelection > 0) {
         savePromptSelection--;
         requestUpdate();
       }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
-               mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+    } else if (!keys && (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
+                         mappedInput.wasPressed(MappedInputManager::Button::Right))) {
       if (savePromptSelection < 1) {
         savePromptSelection++;
         requestUpdate();
       }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+    } else if (keys ? cfReleased(MappedInputManager::Button::Confirm)
+                    : mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
       if (savePromptSelection == 0) {
         // User chose "Yes" - save the password
         RenderLock lock(*this);
@@ -709,7 +720,7 @@ void WifiSelectionActivity::loop() {
       }
       // Complete - parent will start web server
       onComplete(true);
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    } else if (backKey()) {
       // Skip saving, complete anyway
       onComplete(true);
     }
@@ -724,19 +735,21 @@ void WifiSelectionActivity::loop() {
     if (route.routed && app.invalidated()) requestUpdate();
     if (route) return;  // dispatched to onPromptEvent
 
-    if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+    if (keys) cfPromptKeys(forgetPromptSelection, true);
+    if (!keys && (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
+                  mappedInput.wasPressed(MappedInputManager::Button::Left))) {
       if (forgetPromptSelection > 0) {
         forgetPromptSelection--;
         requestUpdate();
       }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
-               mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+    } else if (!keys && (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
+                         mappedInput.wasPressed(MappedInputManager::Button::Right))) {
       if (forgetPromptSelection < 1) {
         forgetPromptSelection++;
         requestUpdate();
       }
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+    } else if (keys ? cfReleased(MappedInputManager::Button::Confirm)
+                    : mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
       if (forgetPromptSelection == 1) {
         RenderLock lock(*this);
         // User chose "Forget network" - forget the network
@@ -750,7 +763,7 @@ void WifiSelectionActivity::loop() {
       }
       // Go back to network list (whether Cancel or Forget network was selected)
       startWifiScan();
-    } else if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    } else if (backKey()) {
       // Skip forgetting, go back to network list
       startWifiScan();
     }
@@ -769,10 +782,12 @@ void WifiSelectionActivity::loop() {
   if (state == WifiSelectionState::CONNECTION_FAILED) {
     int tapX = 0;
     int tapY = 0;
-    if (cf::active() && mappedInput.wasScreenTapped(tapX, tapY)) {
-      // The CrossFade page: "Try again" joins the same network again, "Choose another network" goes to the list.
-      int hit = 0;
-      {
+    // The CrossFade page: "Try again" joins the same network again, "Choose another network" goes to the list. Keys:
+    // Confirm on the ringed one, as a tap on it (cfFailedKeys()).
+    const int keyHit = keys ? cfFailedKeys() : 0;
+    if (keyHit != 0 || (!keys && cf::active() && mappedInput.wasScreenTapped(tapX, tapY))) {
+      int hit = keyHit;
+      if (!keys) {
         RenderLock lock(*this);
         const cf::ui::Hit* h = cfHits.find(tapX, tapY);
         hit = h ? h->id : 0;
@@ -802,8 +817,9 @@ void WifiSelectionActivity::loop() {
         return;
       }
     }
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-        mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+    if (keys ? cfReleased(MappedInputManager::Button::Back)
+             : (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
+                mappedInput.wasPressed(MappedInputManager::Button::Confirm))) {
       // If we were auto-connecting or using a saved credential, offer to forget
       // the network
       if (autoConnecting || usedSavedPassword) {
@@ -829,8 +845,14 @@ void WifiSelectionActivity::loop() {
     }
 
     // Check for Back button to exit (cancel)
-    if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    if (backKey()) {
       onComplete(false);
+      return;
+    }
+
+    // Keys in the CrossFade look: as every other list (cfListKeys()).
+    if (keys) {
+      cfListKeys();
       return;
     }
 
@@ -896,6 +918,167 @@ void WifiSelectionActivity::loop() {
       moveSelection(ButtonNavigator::previousIndex(selectedNetworkIndex, networks.size()));
     });
   }
+}
+
+// --- 8a: the keys (the CrossFade look on a reader without a touchscreen) -------------------------------------------
+
+namespace {
+// Confirm held this long on a saved network asks to forget it, as a long touch on its row does (the Library's hold).
+constexpr unsigned long kForgetHoldMs = 1000;
+constexpr uint8_t kArmConfirm = 1;
+constexpr uint8_t kArmBack = 2;
+constexpr uint8_t armBit(const MappedInputManager::Button button) {
+  return button == MappedInputManager::Button::Confirm ? kArmConfirm
+         : button == MappedInputManager::Button::Back  ? kArmBack
+                                                       : 0;
+}
+}  // namespace
+
+bool WifiSelectionActivity::cfKeysShown() {
+#if CROSSFADE_AUDIO
+  return cf::active() && cf::ui::focusShown();
+#else
+  return false;
+#endif
+}
+
+// Every pass, keys only: Confirm and Back pressed in this state of the screen. Their release acts (cfReleased());
+// one pressed on the screen before this one, or in a state of this one that has gone (a prompt answered on a press,
+// the keyboard), does not.
+void WifiSelectionActivity::cfArmKeys() {
+  if (state != cfArmedState) {
+    cfArmed = 0;
+    cfArmedState = state;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) cfArmed |= kArmConfirm;
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) cfArmed |= kArmBack;
+}
+
+bool WifiSelectionActivity::cfReleased(const MappedInputManager::Button button) {
+  const uint8_t bit = armBit(button);
+  if ((cfArmed & bit) == 0 || !mappedInput.wasReleased(button)) return false;
+  cfArmed &= ~bit;
+  return true;
+}
+
+// As every other list (UiListActivity::cfFocusKeys): Up/Down a row, the page following it; Left/Right the page, the
+// ring on its first row (a press goes round, a held key stops at the ends); Confirm joins the ringed network. Confirm
+// held on a saved network asks to forget it, as a long touch on its row does; held on any other row it joins, as a
+// short one. A rescan is where the touch screen has it: opening the screen again.
+void WifiSelectionActivity::cfListKeys() {
+#if CROSSFADE_AUDIO
+  using Kind = cf::ui::FocusKey::Kind;
+  const cf::ui::FocusKey key = cfKeys.pollHeld(mappedInput, millis(), kForgetHoldMs);
+  if (key.kind == Kind::None || key.kind == Kind::Back) return;
+  // Confirm let go joins only when it was pressed here (cfArmKeys()); held, it acts at once (its release is none).
+  const bool confirm = key.kind == Kind::Confirm && (key.repeat || (cfArmed & kArmConfirm) != 0);
+  if (key.kind == Kind::Confirm) cfArmed &= ~kArmConfirm;
+  if (key.kind == Kind::Confirm && !confirm) return;
+  const int count = static_cast<int>(networks.size());
+  if (count == 0) {
+    if (confirm) startWifiScan();
+    return;
+  }
+  int row = 0;
+  {
+    // The ring's row: a key's page turn moves it on the render task (CfListPager::sync).
+    RenderLock lock(*this);
+    row = std::max(0, std::min(count - 1, listNav.selected.load()));
+    selectedNetworkIndex = static_cast<size_t>(row);
+  }
+  switch (key.kind) {
+    case Kind::Up:
+    case Kind::Down: {
+      const int delta = key.kind == Kind::Down ? 1 : -1;
+      const int next = cf::ui::focusStep(row, count, delta, !key.repeat);
+      if (next < 0 || next == row) return;
+      {
+        RenderLock lock(*this);
+        cfPager.noteFocusMove(delta, key.repeat);
+        selectedNetworkIndex = static_cast<size_t>(next);
+        listNav.requestSelection(next);
+      }
+      requestUpdate();
+      return;
+    }
+    case Kind::Left:
+    case Kind::Right: {
+      const int step = cf::ui::sideStep(key.kind == Kind::Right, cf::rtl());
+      cfPager.requestFocusPage(key.repeat ? step
+                                          : (step > 0 ? CfListPager::kNextWrapping : CfListPager::kPreviousWrapping));
+      requestUpdate();
+      return;
+    }
+    case Kind::Confirm:
+      if (key.repeat && networks[row].hasSavedPassword) {
+        selectedSSID = networks[row].ssid;
+        state = WifiSelectionState::FORGET_PROMPT;
+        forgetPromptSelection = 0;  // Default to "Cancel"
+        requestUpdate();
+        return;
+      }
+      selectNetwork(row);
+      return;
+    default:
+      return;
+  }
+#endif
+}
+
+// The "could not join" page: Up/Down move the ring between its two ways on ("Try again" or "Restart", then "Choose
+// another network"); Confirm let go is a tap on the ringed one (its id, else 0). Back stays as it was (loop()).
+int WifiSelectionActivity::cfFailedKeys() {
+#if CROSSFADE_AUDIO
+  using Kind = cf::ui::FocusKey::Kind;
+  if (cfReleased(MappedInputManager::Button::Confirm)) {
+    RenderLock lock(*this);
+    const int at = cfFailFocus.find(cfHits);
+    return at >= 0 ? cfHits.at(at).id : 0;
+  }
+  const cf::ui::FocusKey key = cfKeys.poll(mappedInput, millis());
+  if (key.kind != Kind::Up && key.kind != Kind::Down) return 0;
+  bool moved = false;
+  {
+    RenderLock lock(*this);
+    moved = cfFailFocus.move(cfHits, key.kind == Kind::Down ? cf::ui::FocusDir::Down : cf::ui::FocusDir::Up,
+                             !key.repeat) >= 0;
+  }
+  if (moved) requestUpdate();
+#endif
+  return 0;
+}
+
+// The save and forget cards: the way out (No, Cancel) first from the start edge, the action after it. Left/Right move
+// the ring the way they point (right to left too); Up/Down step through them as well, a press going round. Confirm
+// and Back stay as they were (loop()).
+void WifiSelectionActivity::cfPromptKeys(int& selection, const bool isForget) {
+#if CROSSFADE_AUDIO
+  using Kind = cf::ui::FocusKey::Kind;
+  const cf::ui::FocusKey key = cfKeys.poll(mappedInput, millis());
+  int delta = 0;
+  bool wrap = false;
+  if (key.kind == Kind::Left || key.kind == Kind::Right) {
+    delta = cf::ui::sideStep(key.kind == Kind::Right, cf::rtl());
+  } else if (key.kind == Kind::Up || key.kind == Kind::Down) {
+    delta = key.kind == Kind::Down ? 1 : -1;
+    wrap = !key.repeat;
+  }
+  if (delta == 0) return;
+  // A selection's place on the card: save Yes 0 / No 1 sit No, Yes; forget Cancel 0 / Forget 1 sit as they are.
+  // The mapping is its own inverse.
+  const auto place = [isForget](const int value) { return isForget ? value : 1 - value; };
+  const int at = place(selection);
+  const int next = cf::ui::focusStep(at, 2, delta, wrap);
+  if (next < 0 || next == at) return;
+  {
+    RenderLock lock(*this);
+    selection = place(next);
+  }
+  requestUpdate();
+#else
+  (void)selection;
+  (void)isForget;
+#endif
 }
 
 std::string WifiSelectionActivity::getSignalStrengthIndicator(const int32_t rssi) {
@@ -971,9 +1154,12 @@ void WifiSelectionActivity::render(RenderLock&&) {
       break;
     }
     case WifiSelectionState::CONNECTION_FAILED:
+      // Keys: the page opens with the ring on its first way on.
+      if (cfDrawnState != WifiSelectionState::CONNECTION_FAILED) cfFailFocus.reset();
       renderConnectionFailed(&screen, &metrics);
       break;
   }
+  cfDrawnState = state;
 
   renderer.displayBuffer();
 }
@@ -1037,6 +1223,8 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
 #if CROSSFADE_AUDIO
   if (cf::active()) {
     cfPager.sync(props, listNav, cf::ui::kListTop, cf::ui::screenH() - 8);
+    // Keys: a page turned by a key put the ring on its first row; the selection is that row now.
+    if (cf::ui::focusShown()) selectedNetworkIndex = static_cast<size_t>(std::max(0, listNav.selected.load()));
     cfPager.draw(screen, props, listNav, cf::ui::kListTop, CfListPager::RowInfo{}, ACTION_CF_PAGE);
     return;
   }
@@ -1074,6 +1262,12 @@ void WifiSelectionActivity::buildPromptDialog(UiScreen& screen) {
       screen.frame().hit(fui::Rect{static_cast<int16_t>(buttons[i].x), static_cast<int16_t>(buttons[i].y),
                                    static_cast<int16_t>(buttons[i].w), static_cast<int16_t>(buttons[i].h)},
                          ACTION_PROMPT, isForget ? values[i] : saveValues[i], fui::InputTouch);
+    }
+    if (cf::ui::focusShown()) {
+      // Keys: the ring on the chosen button (save: Yes is the second one drawn).
+      const int selection = isForget ? forgetPromptSelection : savePromptSelection;
+      const cf::ui::DialogButton& b = buttons[isForget ? selection : 1 - selection];
+      cf::ui::focusRing(renderer, b.x, b.y, b.w, b.h, cf::ui::kFocusOut);
     }
     return;
   }
@@ -1239,11 +1433,22 @@ void WifiSelectionActivity::renderConnectionFailed(const Rect* screen, const The
         cf::ui::messageButton(renderer, y, wifiNeedsRestart ? tr(STR_CF_RESTART) : tr(STR_CF_RS_TRY_AGAIN));
     hits.add(retry.x, retry.y, retry.w, retry.h, 1);
     y += retry.h + 12;
-    if (wifiNeedsRestart) return;  // no other network would start either
-    const int rowH = cf::ui::itemRowHeight(false);
-    cf::hairline(renderer, cf::ui::kSide, y, cf::ui::contentW());
-    cf::ui::chevronRow(renderer, y + 1, rowH, tr(STR_CF_RS_CHOOSE_ANOTHER), nullptr, true);
-    hits.add(cf::ui::kSide, y, cf::ui::contentW(), rowH, 2);
+    if (!wifiNeedsRestart) {  // else no other network would start either
+      const int rowH = cf::ui::itemRowHeight(false);
+      cf::hairline(renderer, cf::ui::kSide, y, cf::ui::contentW());
+      cf::ui::chevronRow(renderer, y + 1, rowH, tr(STR_CF_RS_CHOOSE_ANOTHER), nullptr, true);
+      hits.add(cf::ui::kSide, y, cf::ui::contentW(), rowH, 2);
+    }
+    if (cf::ui::focusShown()) {
+      // Keys: the ring on the way on the keys are on (the first one each time the page comes up: render()).
+      // The button framed kFocusOut px outside its own frame (it is as wide as a row), the row as a row.
+      const int at = cfFailFocus.settle(hits);
+      if (at >= 0 && hits.at(at).id == 1) {
+        cf::ui::focusRing(renderer, retry.x, retry.y, retry.w, retry.h, cf::ui::kFocusOut);
+      } else if (at >= 0) {
+        cf::ui::ringOn(renderer, hits.at(at));
+      }
+    }
     return;
   }
 #endif

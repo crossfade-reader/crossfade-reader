@@ -83,7 +83,7 @@ def get_base_version(project_dir, section='crosspoint'):
 
 DEV_ENVS = (
     'sticky', 'x4pro', 'x4c', 'metalio_eink4', 'papermono', 'eego_a4', 'lilygo_t5s3', 'picco',
-    'picco-sim',
+    'picco-sim', 'x4c-sim',
 )
 
 

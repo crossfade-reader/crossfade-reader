@@ -122,6 +122,15 @@ class KeyboardEntryActivity : public Activity {
   bool confirmHeld = false;
   bool confirmLongHandled = false;
 
+  // 8a, the CrossFade look on a reader without a touchscreen: Up from the top row of keys takes the ring to the row
+  // under the field where there is one (the Library search's "Find books"), Down brings it back to the keys; Confirm
+  // there is a tap on it. Above::None: the ring is on the key at selRow, selCol. (A password's eye is reached as on the
+  // stock keyboard: Up held for the caret, Right held, Confirm.)
+  enum class Above : uint8_t { None, FieldRow };
+  Above aboveKeys = Above::None;
+  Above cfAboveTarget() const;  // what Up from the top row reaches (None: it goes round, as the stock keyboard)
+  bool cfAboveStep(int delta);  // true when the ring went to it or came back from it
+
   bool cursorMode = false;
   bool togglePos = false;
   size_t cursorPos = 0;  // byte offset into text (always on a code point boundary)

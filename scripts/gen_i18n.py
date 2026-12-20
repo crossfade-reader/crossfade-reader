@@ -631,6 +631,9 @@ def generate_strings_header(
         "",
     ]
 
+    lines.append("// An OFFSETS_* entry that says: this string is as in English (read OFFSETS_EN for it).")
+    lines.append(f"constexpr uint16_t OFFSET_USE_ENGLISH = 0x{OFFSET_USE_ENGLISH:04X};")
+    lines.append("")
     for code in (c for c in languages if builtin is None or c in builtin):
         lines.append(f"extern const char STRINGS_{code}_DATA[];")
         lines.append(f"extern const uint16_t OFFSETS_{code}[];")
@@ -689,15 +692,16 @@ def generate_strings_cpp(
 
     # Per-language flat string blobs and offset tables.
     # Non-English languages skip strings identical to English; their offset
-    # tables use bit 15 (0x8000) to flag "use English blob at (offset & 0x7FFF)".
+    # tables hold OFFSET_USE_ENGLISH (0xFFFF) for those, and I18n::get then
+    # takes the string's offset from the English table (OFFSETS_EN).
     # Offsets count 2-byte units: every string starts on an even byte (a string
-    # whose bytes plus terminator come out odd gets one more \0), so 15 bits
-    # reach 65,534 bytes a language. I18n::get doubles the offset.
+    # whose bytes plus terminator come out odd gets one more \0), so the 16 bits
+    # left below the marker (0 to 0xFFFE) reach BLOB_LIMIT_BYTES (131,068
+    # bytes) a language. I18n::get doubles the offset.
     lines.append(I18N_NAMESPACE_OPEN)
     lines.append("")
 
     en_strings = [translations[key][0] for key in string_keys]
-    en_offsets: List[int] = []
 
     for lang_idx, code in enumerate(languages):
         if code not in compiled:
@@ -705,36 +709,21 @@ def generate_strings_cpp(
         lang_strings = [translations[key][lang_idx] for key in string_keys]
         is_english = lang_idx == 0
 
-        if is_english:
-            # Precompute byte offsets (UTF-8 encoded, +1 per string for null terminator)
-            offsets: List[int] = []
-            current_offset = 0
-            for s in lang_strings:
+        offsets: List[int] = []
+        current_offset = 0
+        blob_strings: List[str] = []
+        for s, en_s in zip(lang_strings, en_strings):
+            if not is_english and s == en_s:
+                offsets.append(OFFSET_USE_ENGLISH)
+            else:
                 offsets.append(current_offset // 2)
                 current_offset += _padded_size(s)
-            if current_offset // 2 > 0x7FFF:
-                raise ValueError(
-                    f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    f"the offset limit ({BLOB_LIMIT_BYTES})"
-                )
-            en_offsets = list(offsets)
-            blob_strings = lang_strings
-        else:
-            offsets = []
-            current_offset = 0
-            blob_strings = []
-            for i, (s, en_s) in enumerate(zip(lang_strings, en_strings)):
-                if s == en_s:
-                    offsets.append(en_offsets[i] | 0x8000)
-                else:
-                    offsets.append(current_offset // 2)
-                    current_offset += _padded_size(s)
-                    blob_strings.append(s)
-            if current_offset // 2 > 0x7FFF:
-                raise ValueError(
-                    f"Language {code}: blob size ({current_offset} bytes) exceeds "
-                    f"the offset limit ({BLOB_LIMIT_BYTES})"
-                )
+                blob_strings.append(s)
+        if current_offset > BLOB_LIMIT_BYTES:
+            raise ValueError(
+                f"Language {code}: blob size ({current_offset} bytes) exceeds "
+                f"the offset limit ({BLOB_LIMIT_BYTES})"
+            )
 
         # Flat string data blob — all strings concatenated with \0 separators.
         lines.append(f"const char STRINGS_{code}_DATA[] =")
@@ -835,7 +824,11 @@ def _print_language_table(
     )
 
 
-BLOB_LIMIT_BYTES = 0x7FFF * 2
+# An offset table entry: a string's start in its language's blob in 2-byte units (0 to OFFSET_MAX), or
+# OFFSET_USE_ENGLISH for a string the language has as English has it (I18n::get reads OFFSETS_EN for it).
+OFFSET_USE_ENGLISH = 0xFFFF
+OFFSET_MAX = OFFSET_USE_ENGLISH - 1
+BLOB_LIMIT_BYTES = OFFSET_MAX * 2
 
 
 def _padded_size(text: str) -> int:
@@ -912,6 +905,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
+    include_eego_a4: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -1003,6 +997,9 @@ def main(
                 print(f"    - {key}")
             print()
 
+        # Source scanning sees keys inside device guards even on other boards.
+        if not include_eego_a4:
+            unused_set.update(k for k in string_keys if k.startswith("STR_EEGO_A4_"))
         if unused_set and strip_unused:
             string_keys = [k for k in string_keys if k not in unused_set]
             translations = {
@@ -1107,5 +1104,6 @@ else:
         Import("env")
         main(
             strip_unused=True,
+            include_eego_a4="-DFREEINK_DEVICE_EEGO_A4=1" in env.GetProjectOption("build_flags"),
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "all"),
         )

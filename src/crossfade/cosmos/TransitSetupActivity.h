@@ -36,7 +36,18 @@ class TransitSetupActivity final : public Activity {
  private:
   enum class Screen : uint8_t { Slots, Systems, Stations, Lines, Directions, Credits };
   enum class List : uint8_t { None, Missing, Unreadable, Ready };
-  enum Hit : int16_t { HitSlot = 1, HitCredits, HitSystem, HitFooter, HitField, HitClear, HitStation, HitLine, HitDirection };
+  enum Hit : int16_t {
+    HitSlot = 1,
+    HitCredits,
+    HitSystem,
+    HitFooter,
+    HitField,
+    HitClear,
+    HitStation,
+    HitLine,
+    HitDirection,
+    HitKey,  // 8a, keys alone: a key of the search keyboard (value: its place in layoutKeys())
+  };
   struct Work;
 
   void onTap(const ui::Hit& hit);
@@ -70,11 +81,18 @@ class TransitSetupActivity final : public Activity {
   void footer(int pages, const char* more);
 
   ui::HitTable hits_;
+  // The keys (8a): their pass, the footer they pass over, and the screen the ring was last drawn on (render task).
+  // The search keyboard's keys are targets too: the ring goes among them as among the rows (keyRing() on a key).
+  bool keys();
+  void ring();
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
+  ui::PageFocus focus_{skipTarget};
   OptionPopup popup_;
   const char* backLabel_;
   Work* w_ = nullptr;  // PSRAM
   HalFile file_;       // the station list being searched
   Screen screen_ = Screen::Slots;
+  Screen ringScreen_ = Screen::Slots;
   int page_ = 0;
   int8_t pendingSlot_ = -1;  // a slot whose pop-up said "Change": opened on the next loop
   int listTop_ = 0;          // where the last drawn list starts (set by render, read by the pager)

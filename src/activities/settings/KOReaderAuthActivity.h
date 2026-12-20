@@ -3,6 +3,7 @@
 #include <functional>
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 
 /**
  * Activity for testing KOReader credentials, or — in sign-up mode — creating a
@@ -29,6 +30,7 @@ class KOReaderAuthActivity final : public Activity {
   State state = WIFI_SELECTION;
   std::string statusMessage;
   std::string errorMessage;
+  cf::ui::ReleaseKeys cfRelease;
 
   void onWifiSelectionComplete(bool success);
   void performAuthentication();

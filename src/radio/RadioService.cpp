@@ -18,6 +18,14 @@
 #include <esp_heap_caps.h>
 #endif
 
+#ifdef SIMULATOR
+// The stand-in directory's wait (SIM_RADIO_WAIT_MS, below): the simulator's script and its screen go on meanwhile.
+#include <Arduino.h>
+#include <HalDisplay.h>
+#include <SimShot.h>
+extern HalDisplay display;
+#endif
+
 namespace radio {
 
 namespace {
@@ -551,7 +559,25 @@ bool Service::countries(NamedList& out) {
 #else  // the simulator's stand-in (and builds without radio: empty lists)
 
 namespace {
+// 8a, simulator only: SIM_RADIO_WAIT_MS=<ms> holds the main task that long before the stand-in answers, as the
+// device's directory question holds it (no input is read meanwhile; keys pressed then are taken after it), so that
+// "Loading…" can be shot and keys pressed during it. Unset: at once, as before.
+void simWait() {
+#ifdef SIMULATOR
+  const char* ms = getenv("SIM_RADIO_WAIT_MS");
+  if (!ms || !*ms) return;
+  const uint32_t t0 = millis();
+  const uint32_t wait = static_cast<uint32_t>(atoi(ms));
+  while (millis() - t0 < wait) {
+    display.presentIfNeeded();
+    SimShot::tick();
+    delay(5);
+  }
+#endif
+}
+
 bool simList(StationList& out, const char* tagOrCountry, const char* nameHas) {
+  simWait();
   out.reserve(kMaxList);
   out.clear();
 #if CF_RADIO_SIM
@@ -574,6 +600,7 @@ bool Service::byGenre(const char* tag, StationList& out) { return simList(out, t
 bool Service::byCountry(const char* code, StationList& out) { return simList(out, code, nullptr); }
 bool Service::search(const char* text, StationList& out) { return simList(out, nullptr, text); }
 bool Service::countries(NamedList& out) {
+  simWait();
   out.reserve(8);
   out.clear();
   static const Named kSome[] = {{"United States", "United States"}, {"Germany", "Germany"}, {"France", "France"},

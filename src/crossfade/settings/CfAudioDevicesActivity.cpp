@@ -74,20 +74,30 @@ void CfAudioDevicesActivity::loop() {
     finish();
     return;
   }
+  // A tap on a target, or Confirm on the keys' ring (8a).
+  ui::Hit hit{};
+  bool found = false;
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
+  }
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    hit = key.hit;
+    found = true;
+  }
   int tx = 0;
   int ty = 0;
-  if (mappedInput.wasScreenTapped(tx, ty)) {
-    ui::Hit hit{};
-    bool found = false;
-    {
+  if (found || mappedInput.wasScreenTapped(tx, ty)) {
+    if (!found) {
       RenderLock lock(*this);
       if (const ui::Hit* h = hits_.find(tx, ty)) {
         hit = *h;
         found = true;
+        haptic_feedback::touchAction();
       }
     }
     if (found) {
-      haptic_feedback::touchAction();
       audio::LeLink* link = audio::defaultLeLink();
       if (hit.id == HitDevice && link) {
         link->choose(hit.value);  // remembered, paired if new, connected: Settings > Audio shows how it goes
@@ -191,7 +201,7 @@ void CfAudioDevicesActivity::render(RenderLock&&) {
     ui::chevronRow(renderer, y, h, tr(STR_CF_LE_SEARCH_AGAIN), nullptr, false);
     hits_.add(ui::kSide, y, w, h, HitSearch);
   }
-
+  focus_.ring(renderer, hits_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

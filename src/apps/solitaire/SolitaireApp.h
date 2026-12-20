@@ -9,6 +9,11 @@
  * tap a pile to pick up its face-up run and tap another pile (or the foundations) to place it; tap the stock
  * to draw. Cards, suits and the card back are drawn (no artwork files). A saved game lives under
  * /.crosspoint/apps/solitaire/.
+ *
+ * Keys alone (8a, GameKeys.h), as the older button firmware's Solitaire (WriteInk, branch `picco`): a cursor on one
+ * slot (the stock, the waste, the four foundations as one, or a pile), a heavy rounded frame round it. Left/Right step
+ * through the slots in their order, Up goes from a pile to the slot above it and Down back; Confirm draws from the
+ * stock, picks up and places as a tap there does; Back puts the cards back, then goes to the menu.
  */
 
 #include <Arduino.h>
@@ -39,6 +44,9 @@ constexpr int SLOT_STOCK = 0;
 constexpr int SLOT_WASTE = 1;
 constexpr int SLOT_FOUNDATION = 2;
 constexpr int SLOT_PILE0 = 3;
+static_assert(SLOT_STOCK == keys::kSlotStock && SLOT_WASTE == keys::kSlotWaste &&
+                  SLOT_FOUNDATION == keys::kSlotFoundation && SLOT_PILE0 == keys::kSlotPile0,
+              "the keys' cursor steps through the taps' slots");
 
 class SolitaireApp final : public App {
  public:
@@ -108,6 +116,30 @@ class SolitaireApp final : public App {
     return false;
   }
 
+  // Keys alone (GameKeys.h): the menu and the won dialog take a ring, the table a cursor.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const ui::FocusKey& key) override {
+    using K = ui::FocusKey::Kind;
+    if (key.release) return KeyResult::None;
+    if (help_.isOpen()) {
+      if (key.kind == K::Back) return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+      return help_.key(key) ? KeyResult::Redraw : KeyResult::None;
+    }
+    if (screen_ != Screen::Playing) return pageResult(*this, pageKey(focus_, key, hits_), hits_);
+    // Every key clears the note of a refused drop (the older firmware's handlePlaying()).
+    const bool hadNote = status_ != nullptr;
+    status_ = nullptr;
+    if (key.kind == K::Back) return handleInput(AppButton::Back) ? KeyResult::Redraw : KeyResult::Close;
+    if (key.kind == K::Confirm) {
+      select(cursor_);
+      return KeyResult::Redraw;
+    }
+    const int slot = keys::solitaireStep(cursor_, lastPile_, key.kind);
+    if (slot == cursor_) return hadNote ? KeyResult::Redraw : KeyResult::None;
+    cursor_ = slot;
+    return KeyResult::Redraw;
+  }
+
   void draw() override {
     clearPage(d_);
     hits_.clear();
@@ -115,6 +147,7 @@ class SolitaireApp final : public App {
       help_.draw(d_, hits_);
       return;
     }
+    focus_.begin(static_cast<int>(screen_));
     switch (screen_) {
       case Screen::Menu:
         drawMenu();
@@ -127,6 +160,7 @@ class SolitaireApp final : public App {
         drawWon();
         break;
     }
+    if (screen_ != Screen::Playing) ring(d_, focus_, hits_);
   }
 
  private:
@@ -142,6 +176,10 @@ class SolitaireApp final : public App {
   Help help_;
   ui::HitTable hits_;
   bool hints_ = true;  // where the held card can go, in the bottom bar
+  // Keys alone: the ring on the menu and the dialog; the cursor's slot on the table and the pile Up last left.
+  keys::GameFocus focus_;
+  int cursor_ = SLOT_PILE0;
+  int lastPile_ = 0;
 
   // Layout
   int startX_ = 0, pitch_ = 0, cardW_ = 0, cardH_ = 0;
@@ -176,6 +214,8 @@ class SolitaireApp final : public App {
     game_.deal(deck);
     held_ = kFromNone;
     status_ = nullptr;
+    cursor_ = SLOT_PILE0;  // the keys' cursor on the first pile
+    lastPile_ = 0;
     screen_ = Screen::Playing;
     storage::remove(APP_ID, SAVE_FILE);
     hasSaved_ = false;
@@ -220,6 +260,7 @@ class SolitaireApp final : public App {
       case MenuItem::Continue:
         held_ = kFromNone;
         status_ = nullptr;
+        cursor_ = SLOT_PILE0;  // the keys' cursor on the first pile
         screen_ = Screen::Playing;
         break;
       case MenuItem::NewGame:
@@ -232,7 +273,15 @@ class SolitaireApp final : public App {
         break;
       }
       case MenuItem::HowTo:
-        help_.open(tr(STR_GAME_SOLITAIRE_HOWTO));
+        if (keysOnly()) {
+          // 8a: the paragraphs on taps in the keys' words (GameKeys.h keysHowTo()).
+          help_.open(keys::keysHowTo(tr(STR_GAME_SOLITAIRE_HOWTO),
+                                     {{2, tr(STR_GAME_SOLITAIRE_HOWTO_DECK_KEYS)},
+                                      {3, tr(STR_GAME_SOLITAIRE_HOWTO_PLAY_KEYS)}},
+                                     4));
+        } else {
+          help_.open(tr(STR_GAME_SOLITAIRE_HOWTO));
+        }
         break;
     }
     return true;
@@ -372,6 +421,12 @@ class SolitaireApp final : public App {
         drawSuit(s, x + cardW_ / 2, topY_ + cardH_ / 2, cardW_ / 2);
       }
     }
+    if (cursorShown() && (cursor_ == SLOT_STOCK || cursor_ == SLOT_WASTE)) {
+      const int top = cursor_ == SLOT_WASTE && held_ == kFromWaste ? topY_ - lift_ : topY_;
+      drawFocus(slotX(cursor_), top, cardW_, topY_ + cardH_ - top);
+    } else if (cursorShown() && cursor_ == SLOT_FOUNDATION) {
+      drawFocus(slotX(3), topY_, 4 * pitch_ - (pitch_ - cardW_), cardH_);
+    }
     for (int p = 0; p < kPiles; p++) drawPile(p);
     if (status_) {
       drawBar(status_, -1, nullptr);
@@ -394,8 +449,10 @@ class SolitaireApp final : public App {
 
   void drawPile(const int pile) {
     const int x = slotX(pile);
+    const bool focused = cursorShown() && cursor_ == SLOT_PILE0 + pile;
     if (game_.size[pile] == 0) {
       drawEmptyPile(x, tableauY_);
+      if (focused) drawFocus(x, tableauY_, cardW_, cardH_);
       return;
     }
     int downGap, upGap;
@@ -416,6 +473,20 @@ class SolitaireApp final : public App {
       if (!last) y += upGap;
     }
     if (held) drawHeldFrame(x, heldTop, y - lift + cardH_ - heldTop);
+    if (focused) {
+      const int top = heldTop >= 0 ? std::min(tableauY_, heldTop) : tableauY_;
+      drawFocus(x, top, cardW_, y - lift + cardH_ - top);
+    }
+  }
+
+  // Keys alone: the cursor is drawn while a game is played.
+  bool cursorShown() const { return screen_ == Screen::Playing && keysOnly(); }
+
+  // The keys' cursor (the older firmware's): a heavy rounded frame a pixel clear of the cards' own edge.
+  void drawFocus(const int x, const int y, const int w, const int h) {
+    for (int i = 0; i < 4; i++) {
+      d_.drawRoundRect(x - 5 + i, y - 5 + i, w + 10 - 2 * i, h + 10 - 2 * i, 9 - i, GxEPD_BLACK);
+    }
   }
 
   // --- Cards ---

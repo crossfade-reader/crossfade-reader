@@ -23,6 +23,9 @@
 #include "activities/RenderLock.h"
 #include "audio/AudioConfig.h"
 #include "crossfade/recent/RecentLedger.h"
+#if CROSSFADE_AUDIO
+#include "crossfade/library/CfLibraryActivity.h"
+#endif
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
@@ -188,7 +191,17 @@ void ReaderActivity::flushReaderSession() {
 
 bool ReaderActivity::handleBackNavigation() {
   return ReaderUtils::handleBackNavigation(mappedInput, activityManager, bookPath.c_str(),
-                                           {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
+                                           {this, [](void* ctx) {
+                                              auto* self = static_cast<ReaderActivity*>(ctx);
+#if CROSSFADE_AUDIO
+                                              // 8a, keys alone: a book opened from the Library goes back there.
+                                              if (cf::library::backToLibrary(self->bookPath)) {
+                                                activityManager.goToLibrary(/*returnToPlace=*/true);
+                                                return;
+                                              }
+#endif
+                                              self->onGoHome();
+                                            }});
 }
 
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {

@@ -22,7 +22,9 @@
 
 #include "FindNet.h"
 #include "apps/AppCanvas.h"
+#include "apps/audioui/AudioKeys.h"
 #include "apps/audioui/AudioUi.h"
+#include "apps/audioui/ListKeys.h"
 #include "audio/PodcastDirectory.h"
 #include "audio/PodcastText.h"
 
@@ -36,9 +38,18 @@ class FindPane {
  public:
   enum class Act : uint8_t { None, Leave, Keyboard, Subscribed };
 
-  // In PSRAM. nullptr: no memory.
-  static FindPane* make(audioui::CoverMaker& covers);
+  // In PSRAM. nullptr: no memory. keys: the app's targets for the keys alone (8a; its ring drawn by the app).
+  static FindPane* make(audioui::CoverMaker& covers, audioui::KeyPage& keys);
   static void destroy(FindPane* pane);
+
+  // 8a, a reader without a touchscreen (apps/audioui/AudioKeys.h): Find's targets as drawn (ids clear of the app's
+  // own): the menu's items, Search's field, the rows, Try again, the show's button. A list that is coming has none
+  // (the ring comes with its rows). Up/Down one target a press in reading order, the page following
+  // (ListKeys.h pagedStep()); Left/Right a list's page; Confirm as a tap there; Back the back link, the ring on the row
+  // the level was opened from. redraw: the screen changed; turned: to another page or level (drawn whole, as after a
+  // tap or a swipe; a ring that moved on the page is a fast refresh).
+  enum KeyTarget : int { kKeyMenu = 101, kKeyField, kKeyRow, kKeyTry, kKeyButton };
+  Act key(const cf::ui::FocusKey& key, bool& redraw, bool& turned);
 
   // The Find row at the top of every page of the Shows tab (frame 7c: a magnifier, "Find podcasts", a chevron and a
   // 2 px rule under it), kFindRowH high, its top at y.
@@ -68,12 +79,28 @@ class FindPane {
   struct Frame {
     Level level;
     int top;  // the first row of the page shown
+    // 8a, keys alone: the target the ring was on when a level was opened over this one.
+    int keyId = 0;
+    int keyValue = 0;
   };
   static constexpr int kMaxDepth = 5;
   static constexpr int kCoverQueue = 8;
   static constexpr int kFailedCovers = 32;
 
-  explicit FindPane(audioui::CoverMaker& covers) : covers_(covers) {}
+  FindPane(audioui::CoverMaker& covers, audioui::KeyPage& keys) : covers_(covers), keys_(keys) {}
+  // Keys alone (8a)
+  bool listComing() const;  // a list level whose list is asked for or not read yet ("Loading…")
+  Act keyBack();
+  bool keyShowRow(int index);  // true: another page
+  static bool keysHook(void* self, cf::ui::FocusKey::Kind key);
+  // Up/Down pressed while a request waits would show another page (a page turn may end the request).
+  apps::audioui::PagedStep upDown(bool down, bool repeat, int& from) const;  // the step (ListKeys.h pagedStep())
+  bool upDownTurns(bool down) const;
+  void requestDone();  // after each request (keys alone: a Confirm still held is not a choice)
+  // Keys alone: the ring moved while a request waited (drawn once it is done), and whether Confirm was up since the
+  // last request (one pressed during it and let go after is not a choice of a row the page had not shown).
+  bool keyMoved_ = false;
+  bool confirmUp_ = true;
   Level level() const { return stack_[depth_].level; }
   int& top() { return stack_[depth_].top; }
   int topNow() const { return stack_[depth_].top; }
@@ -127,6 +154,7 @@ class FindPane {
   void saveCountry();
 
   audioui::CoverMaker& covers_;
+  audioui::KeyPage& keys_;
   Frame stack_[kMaxDepth] = {{Level::Menu, 0}};
   int depth_ = 0;
   int width_ = 480;

@@ -19,6 +19,7 @@
 #include "fontIds.h"
 #if CROSSFADE_AUDIO
 #include "components/CfKeyboard.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfList.h"
 #endif
 
@@ -174,6 +175,15 @@ void KeyboardEntryActivity::operator delete(void* p, const std::nothrow_t&) noex
 namespace {
 // CMD:KBD MODE: the feedback chosen from the console until restart; -1 lets the panel decide.
 std::atomic<int> feedbackOverride{-1};
+
+// 8a: the CrossFade look on a reader without a touchscreen, where the buttons' chosen key wears the keys' ring.
+bool cfKeysRing() {
+#if CROSSFADE_AUDIO
+  return cf::active() && cf::ui::focusShown();
+#else
+  return false;
+#endif
+}
 }  // namespace
 
 void KeyboardEntryActivity::setFeedbackOverride(const KeyFeedback mode) {
@@ -228,6 +238,7 @@ void KeyboardEntryActivity::onEnter() {
   passwordVisible = false;
   selRow = 0;
   selCol = 0;
+  aboveKeys = Above::None;
   delPressCount = 0;
   hintVisible = false;
   hintShowTime = 0;
@@ -619,7 +630,13 @@ void KeyboardEntryActivity::applyPresses() {
         continue;  // not a key: nothing to show pressed
     }
     if (!changed) continue;
-    // One: the key typed shows inverted in the frame that shows its letter.
+    // One: the key typed shows inverted in the frame that shows its letter. Not for the buttons of a reader without
+    // a touchscreen in the CrossFade look (8a): the ring marks the key already, and putting it back would cost each
+    // press a second refresh.
+    if (!press.touch && cfKeysRing()) {
+      repaint = true;
+      continue;
+    }
     flashValue = flashKeyFor(press.value, keyRow, keyCol);
     addTiming(press.value, 0).liftMs = press.atMs;
     repaint = true;
@@ -929,6 +946,33 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
                    static_cast<int16_t>(hasTouch ? pageHeight - y : height)};
 }
 
+bool KeyboardEntryActivity::cfAboveStep(const int delta) {
+  // Only the CrossFade look on a reader without a touchscreen; anything else moves as the stock keyboard does (and
+  // does not measure the field: cfAboveTarget() lays out its row).
+  if (!cfKeysRing()) {
+    aboveKeys = Above::None;
+    return false;
+  }
+  const Above above = cfAboveTarget();
+  if (above == Above::None) {
+    aboveKeys = Above::None;
+    return false;
+  }
+  if (aboveKeys != Above::None) {
+    // Off it: Down to the top row of keys, Up round to the bottom row.
+    aboveKeys = Above::None;
+    const fui::KeyboardLayout& layout = currentLayout();
+    selRow = delta > 0 ? 0 : std::max(0, layout.rowCount - 1);
+    clampSelection();
+    return true;
+  }
+  if (delta < 0 && selRow == 0) {
+    aboveKeys = above;
+    return true;
+  }
+  return false;
+}
+
 void KeyboardEntryActivity::loop() {
   int tx = 0;
   int ty = 0;
@@ -1069,7 +1113,7 @@ void KeyboardEntryActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Up)) {
     if (upHeld && !upLongHandled && !cursorMode) {
-      moveSelectionRow(-1);
+      if (!cfAboveStep(-1)) moveSelectionRow(-1);
       requestUpdate();
     }
     upHeld = false;
@@ -1092,7 +1136,7 @@ void KeyboardEntryActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Down)) {
     if (downHeld && !downLongHandled && !cursorMode) {
-      moveSelectionRow(1);
+      if (!cfAboveStep(1)) moveSelectionRow(1);
       requestUpdate();
     }
     downHeld = false;
@@ -1100,7 +1144,7 @@ void KeyboardEntryActivity::loop() {
   }
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this] {
-    if (cursorMode) return;
+    if (cursorMode || aboveKeys != Above::None) return;
     moveSelectionCol(-1);
     requestUpdate();
   });
@@ -1127,7 +1171,7 @@ void KeyboardEntryActivity::loop() {
   }
 
   buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this] {
-    if (cursorMode) return;
+    if (cursorMode || aboveKeys != Above::None) return;
     moveSelectionCol(1);
     requestUpdate();
   });
@@ -1161,7 +1205,8 @@ void KeyboardEntryActivity::loop() {
     confirmLongHandled = false;
   }
 
-  const fui::KeyboardKey* selKey = selectedKey();
+  // 8a: with the ring on the field's row no key is chosen.
+  const fui::KeyboardKey* selKey = aboveKeys == Above::None ? selectedKey() : nullptr;
   const bool selectedDel = selKey && selKey->value == fui::QWERTY_KEY_BACKSPACE;
 
   if (confirmHeld && !confirmLongHandled && mappedInput.isPressed(MappedInputManager::Button::Confirm) &&
@@ -1180,6 +1225,12 @@ void KeyboardEntryActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    if (confirmHeld && !confirmLongHandled && !cursorMode && aboveKeys == Above::FieldRow) {
+      // 8a: the row under the field, as a tap on it: the keyboard ends with the text.
+      setResult(KeyboardResult{text, true});
+      finish();
+      return;
+    }
     if (confirmHeld && !confirmLongHandled && !cursorMode) {
       if (selKey) queuePress(PressKind::Key, selKey->value);
     } else if (confirmHeld && !confirmLongHandled && cursorMode && inputType == InputType::Password && togglePos) {
@@ -1582,6 +1633,14 @@ uint32_t KeyboardEntryActivity::fieldRowSig(const std::string& s) {
   return h ? h : 1;
 }
 
+KeyboardEntryActivity::Above KeyboardEntryActivity::cfAboveTarget() const {
+  if (!cf::active()) return Above::None;
+  if (fieldRow.draw && fieldRow.height && fieldRow.height(fieldRow.ctx, renderer, text, cfField().w) > 0) {
+    return Above::FieldRow;
+  }
+  return Above::None;
+}
+
 bool KeyboardEntryActivity::cfEyeTapped(const int x, const int y) const {
   if (!cf::active() || inputType != InputType::Password) return false;
   const CfField f = cfField();
@@ -1681,16 +1740,32 @@ void KeyboardEntryActivity::renderCf(const int16_t pressed) {
     fieldRow.draw(fieldRow.ctx, r, f.x, f.y + f.h + kFieldRowGap, f.w, text);
     fieldRowShown = fieldRowSig(text);
   }
+  // 8a, keys: the ring on the row under the field (cfAboveStep), as a list row's.
+  if (cfKeysRing() && aboveKeys == Above::FieldRow && fieldRow.height) {
+    const int h = fieldRow.height(fieldRow.ctx, r, text, f.w);
+    if (h > 0) ui::focusRing(r, f.x - ui::kFocusRowOut, f.y + f.h + kFieldRowGap, f.w + 2 * ui::kFocusRowOut, h);
+  }
 
   interactions.beginPublishCycle();
   fui::GfxRendererTarget target(renderer);
   const fui::DeviceContext device = target.deviceContext();
   const fui::InputSnapshot noInput{};
   fui::Frame<56> frame(target, device, noInput, interactions);
-  cfkeyboard::draw(frame, r, currentLayout(), keyboardRect().y, cfKeyState(pressed), ACTION_KEY,
+  const cfkeyboard::State st = cfKeyState(pressed);
+  cfkeyboard::draw(frame, r, currentLayout(), keyboardRect().y, st, ACTION_KEY,
                    static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress));
   interactions.publish();
   interactionsReady = true;
+  // 8a, a reader without a touchscreen: the ring on the key the buttons have chosen (not while they move the caret).
+  int kx = 0;
+  int ky = 0;
+  int kw = 0;
+  int kh = 0;
+  if (ui::focusShown() && !cursorMode && aboveKeys == Above::None &&
+      cfkeyboard::keyBoxAt(currentLayout(), keyboardRect().y, st, selRow, selCol, kx, ky, kw, kh)) {
+    const fui::KeyboardKey* key = selectedKey();
+    ui::keyRing(r, kx, ky, kw, kh, key && cfkeyboard::keyDark(*key, st));
+  }
 }
 
 bool KeyboardEntryActivity::glassPass() {
@@ -1757,6 +1832,7 @@ bool KeyboardEntryActivity::glassPass() {
   return true;
 }
 #else
+KeyboardEntryActivity::Above KeyboardEntryActivity::cfAboveTarget() const { return Above::None; }
 void KeyboardEntryActivity::renderCf(int16_t) {}
 bool KeyboardEntryActivity::cfCursorFromPoint(int, int, size_t&) const { return false; }
 bool KeyboardEntryActivity::cfEyeTapped(int, int) const { return false; }

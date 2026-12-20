@@ -10,13 +10,15 @@
 
 #include "CfNowPlaying.h"
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
 
 // More (Apps-More.dc.html): File transfer, Online catalogs (the OPDS browser), Browse files, Plugins, Apps (the
 // Weather, Calendar, Horoscope and Transit pages, the apps and the games) and the now-playing bar. Each row opens
-// the firmware's own screen.
+// the firmware's own screen. On a reader without a touchscreen (8a) the keys move a ring over the rows and the bar's
+// parts; Confirm is a tap on what it marks (crossfade/ui/CfFocus.h PageFocus).
 class CfMoreActivity final : public Activity {
  public:
   // appsPage (a net::Screen's value; 0: none): after a Wi-Fi session's restart, the Apps list is opened at once
@@ -33,8 +35,11 @@ class CfMoreActivity final : public Activity {
   enum Hit : int16_t { HitRow = 1, HitNowPlaying, HitPlayPause, HitClosePlayer };
   enum Row : int16_t { FileTransfer, Catalogs, Files, Plugins, Apps };
   void open(Row row);
+  void onHit(const ui::Hit& hit);
 
   ui::HitTable hits_;
+  ui::PageFocus focus_;
+  ui::HitTable ringBoxes_;  // the bar's parts (NowPlayingBar::draw)
   NowPlayingBar np_;
   std::atomic<uint8_t> appsPage_;
   bool appsUpdate_;

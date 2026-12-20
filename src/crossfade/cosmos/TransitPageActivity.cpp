@@ -1,8 +1,11 @@
 // The Transit page (Apps-Transit.dc.html): the title with the Update button and, under it, when the arrivals were
 // fetched; each stop under its line's mark and name, its two directions side by side with the next five trains of
 // each ("8 min" and the clock time); "Stops" at the foot, which opens the set-up. Nothing is fetched by opening
-// it. Where the fetched trains have all gone the stop says "Tap to refresh" (a tap on it fetches, as Update does);
-// where the answer held none for it, "None soon".
+// it. Where the fetched trains have all gone the stop says "Tap to refresh" (a tap on it fetches, as Update does;
+// without a touchscreen the tiles' "Hold Select to refresh"); where the answer held none for it, "None soon".
+// 8a, a reader with keys alone (crossfade/ui/CfFocus.h), as the Weather page: the ring on Update, Up/Down/Left/Right
+// move it among what a finger can tap (Update, each stop's refresh line, Stops; "Set up" when nothing is set up),
+// Confirm does what a tap there does, Back leaves.
 
 #include "audio/AudioConfig.h"
 
@@ -28,6 +31,7 @@
 #include "activities/Activity.h"
 #include "crossfade/home/CfTilePlans.h"
 #include "crossfade/home/CfWeatherParts.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfGlyphs.h"
 #include "crossfade/ui/CfUi.h"
 
@@ -62,6 +66,16 @@ class TransitPageActivity final : public Activity {
       finish();
       return;
     }
+    // 8a: a reader with keys alone moves the ring among the page's targets; Confirm is a tap on the ringed one.
+    if (ui::focusShown()) {
+      const ui::FocusPass p = focus_.pass(mappedInput, hits_);
+      if (p.kind == ui::FocusPass::Kind::Moved) {
+        requestUpdate();
+      } else if (p.kind == ui::FocusPass::Kind::Tap) {
+        act(p.hit.id);
+      }
+      return;
+    }
     int tx = 0;
     int ty = 0;
     if (!mappedInput.wasScreenTapped(tx, ty)) return;
@@ -70,14 +84,7 @@ class TransitPageActivity final : public Activity {
       RenderLock lock(*this);
       if (const ui::Hit* h = hits_.find(tx, ty)) id = h->id;
     }
-    if (id == HitUpdate) {
-      update();
-    } else if (id == HitStops) {
-      haptic_feedback::touchAction();
-      if (auto page = makeTransitSetupPage(renderer, mappedInput, tr(STR_COSMOS_SEC_STOPS))) {
-        startActivityForResult(std::move(page), [this](const ActivityResult&) { requestUpdate(); });
-      }
-    }
+    act(id);
   }
 
   void render(RenderLock&&) override {
@@ -97,7 +104,7 @@ class TransitPageActivity final : public Activity {
       const int by = ui::kBackTop + ui::kBackH + (lineBox(face::pageTitle()) - 44) / 2;
       const int bx = ui::mx(right - bw, bw);
       ui::button(r, bx, by, bw, 44, label, updating_);
-      if (!updating_) hits_.add(bx, by, bw, 44, HitUpdate);
+      if (!updating_) hits_.add(bx, by, bw, 44, HitUpdate, 0);
     }
     auto* a = static_cast<Arrivals*>(heap_caps_malloc(sizeof(Arrivals), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!a) a = static_cast<Arrivals*>(malloc(sizeof(Arrivals)));
@@ -110,6 +117,7 @@ class TransitPageActivity final : public Activity {
       ui::textFrom(r, sf, ui::kSide, baseline(sf, sy), tr(STR_CF_TILE_SET_UP));
       hits_.add(ui::kSide, sy - 10, w, lineBox(sf) + 20, HitStops);
       free(a);
+      ringFocus();
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       return;
     }
@@ -155,23 +163,54 @@ class TransitPageActivity final : public Activity {
     for (int i = 0; i < 2; ++i) {
       new (a) Arrivals();
       if (!stop(i, *a)) continue;
-      y = drawStop(*a, y + 18, footY, now ? now : a->serverTime, offset, haveOffset, stopFailed(i));
+      y = drawStop(*a, y + 18, footY, now ? now : a->serverTime, offset, haveOffset, stopFailed(i), i);
     }
     free(a);
     // Stops: to the set-up.
     hairline(r, ui::kSide, footY, w);
     ui::listRow(r, footY, footH, tr(STR_TRANSIT_STOPS), nullptr, true, true);
     hits_.add(ui::kSide, footY, w, footH, HitStops);
+    ringFocus();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 
  private:
+  // A target's value tells the Update button (0) from each stop's refresh line (1 + the stop), so the keys' ring
+  // stays on the one it was on.
   enum Hit : int16_t { HitUpdate = 1, HitStops };
 
+  // What a tap on target `id` does (or Confirm on the ringed one).
+  void act(const int id) {
+    if (id == HitUpdate) {
+      update();
+    } else if (id == HitStops) {
+      haptic_feedback::touchAction();
+      if (auto page = makeTransitSetupPage(renderer, mappedInput, tr(STR_COSMOS_SEC_STOPS))) {
+        startActivityForResult(std::move(page), [this](const ActivityResult&) { requestUpdate(); });
+      }
+    }
+  }
+
+  // Keys alone: the ring on the target the keys are on, drawn last (none on a touch reader). Not while Update runs:
+  // its button is no target then, and the ring comes back on it after.
+  void ringFocus() {
+    if (updating_ || !ui::focusShown()) return;
+    const int at = focus_.settle(hits_);
+    if (at < 0) return;
+    const ui::Hit& h = hits_.at(at);
+    if (h.id == HitUpdate && h.value == 0) {
+      // The button: a px nearer than a button's ring (2 px of paper inside it), so that it keeps a px of paper from a
+      // status line long enough to run under the button ("Could not update · Updated 9:40").
+      ui::focusRing(renderer, h.x, h.y, h.w, h.h, ui::kFocusOut - 1);
+    } else {
+      ui::ringOn(renderer, h);
+    }
+  }
+
   // One stop: its mark and name over a rule, then a column per direction. failed: the last fetch did not bring it.
-  // Returns the y under it.
+  // index: the stop's place (its refresh line's target). Returns the y under it.
   int drawStop(const Arrivals& a, int y, const int limit, const uint32_t now, const int32_t offset, const bool clock,
-               const bool failed) {
+               const bool failed, const int index) {
     const GfxRenderer& r = renderer;
     const int right = r.getScreenWidth() - ui::kSide;
     const int w = right - ui::kSide;
@@ -197,15 +236,22 @@ class TransitPageActivity final : public Activity {
     const int rowH = std::max(34, lineBox(mf) + 8);
     int bottom = y;
     int live = 0;
+    // Each column's direction, wrapped (up to three lines) where it is longer than the column; both columns' rules
+    // stay level, under the taller heading.
+    constexpr int kHeadLines = 3;
+    char labels[2][48];
+    int headLines = 1;
+    for (int c = 0; c < columns; ++c) {
+      const char* towards = c == 0 ? a.towards : a.otherTowards;
+      home::tiles::directionText(a.markStyle == 3 || home::tiles::boundWord(towards), towards, tr(STR_CF_TILE_TO_FORMAT),
+                                 labels[c], sizeof(labels[c]));
+      headLines = std::max(headLines, wrapLines(r, lf, labels[c], cw, kHeadLines));
+    }
     for (int c = 0; c < columns; ++c) {
       const int x = ui::kSide + c * (cw + kGap);
-      const char* towards = c == 0 ? a.towards : a.otherTowards;
-      char label[48];
-      home::tiles::directionText(a.markStyle == 3 || home::tiles::boundWord(towards), towards, tr(STR_CF_TILE_TO_FORMAT), label,
-                                 sizeof(label));
       int cy = y + 8;
-      ui::textFrom(r, lf, x, baseline(lf, cy), label, kInk, cw);
-      cy += lineBox(lf) + 4;
+      wrapText(r, lf, ui::mx(x, cw), baseline(lf, cy), cw, lineBox(lf), labels[c], kHeadLines, kInk, true);
+      cy += headLines * lineBox(lf) + 4;
       hairline(r, ui::mx(x, cw), cy, cw);
       cy += 5;
       const uint32_t* times = c == 0 ? a.times : a.otherTimes;
@@ -245,8 +291,10 @@ class TransitPageActivity final : public Activity {
       if (home::tiles::noneSoon(listed, failed)) {
         ui::textFrom(r, tf, ui::kSide, baseline(tf, bottom + 10), tr(STR_CF_TILE_NO_ARRIVALS), kInk, w);
       } else {
-        ui::textFrom(r, tf, ui::kSide, baseline(tf, bottom + 10), tr(STR_CF_TILE_TAP_REFRESH));
-        hits_.add(ui::kSide, bottom, w, lineBox(tf) + 20, HitUpdate);
+        // Keys alone: the tiles' words for it (Confirm on this line, or held, refreshes).
+        ui::textFrom(r, tf, ui::kSide, baseline(tf, bottom + 10),
+                     ui::focusShown() ? tr(STR_CF_TILE_TAP_REFRESH_KEYS) : tr(STR_CF_TILE_TAP_REFRESH));
+        hits_.add(ui::kSide, bottom, w, lineBox(tf) + 20, HitUpdate, 1 + index);
       }
       bottom += 10 + lineBox(tf) + 4;
     }
@@ -274,6 +322,7 @@ class TransitPageActivity final : public Activity {
   }
 
   ui::HitTable hits_;
+  ui::PageFocus focus_;  // keys alone (8a)
   const char* backLabel_;
   bool updating_ = false;
   bool updateOnOpen_ = false;  // after a session's restart that came before its jobs: Update runs by itself

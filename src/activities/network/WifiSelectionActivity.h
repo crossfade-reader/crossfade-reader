@@ -9,6 +9,7 @@
 #include "activities/Activity.h"
 #include "components/CfListPager.h"
 #include "components/UiAppHost.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfGeometry.h"
 #include "util/ButtonNavigator.h"
 
@@ -122,6 +123,26 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // render lock).
   mutable cf::ui::HitTable cfHits;
   static void onCfPageEvent(const freeink::ui::ActionEvent& event, void* user);
+
+  // 8a, the CrossFade look on a reader without a touchscreen (crossfade/ui/CfFocus.h): the list is worked as every
+  // other list (Up/Down a row, the page following; Left/Right the page; Confirm joins; Confirm held on a saved
+  // network forgets it, as a long touch does), and the prompts ring the chosen button, Left/Right moving the way the
+  // buttons are drawn. Confirm and Back act when let go, as on the screens around this one, and only when they were
+  // pressed in the same state of this screen: a press that already acted elsewhere (and the release of one that
+  // acted here on its press) does nothing.
+  cf::ui::FocusKeys cfKeys;
+  uint8_t cfArmed = 0;  // bit 0 Confirm, bit 1 Back: pressed in cfArmedState
+  WifiSelectionState cfArmedState = WifiSelectionState::SCANNING;
+  static bool cfKeysShown();
+  void cfArmKeys();
+  bool cfReleased(MappedInputManager::Button button);
+  void cfListKeys();
+  void cfPromptKeys(int& selection, bool isForget);
+  int cfFailedKeys();
+  // The "could not join" page's ring (render task writes it under the render lock, as cfHits), and the state the
+  // last frame drew (the page opens with the ring on its first way on).
+  mutable cf::ui::HitFocus cfFailFocus;
+  WifiSelectionState cfDrawnState = WifiSelectionState::SCANNING;
 
   static void listScreen(UiScreen& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);

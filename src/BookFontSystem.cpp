@@ -10,6 +10,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <Print.h>
+#include <ReaderFallbackFont.h>
 #include <TtfEpdFont.h>
 #include <esp_heap_caps.h>
 
@@ -184,7 +185,10 @@ bool BookFontSystem::loadFont(Family& family, const uint8_t pointSize, const int
     return false;
   }
   font->build(" ");
-  renderer_->insertFont(fontId, font->family());
+  // 8a: what the book's font lacks comes from the reader's fallback font (ReaderFallbackFont.h).
+  EpdFontFamily bookFamily = font->family();
+  bookFamily.setReaderFallback(readerfallback::family(pointSize));
+  renderer_->insertFont(fontId, bookFamily);
   renderer_->registerTtfFont(fontId, font.get());
   loaded_.push_back({fontId, ++clock_, std::move(font)});
   LOG_DBG("BKF", "Loaded embedded font %08x @%upt (heap free %u)", static_cast<unsigned>(family.hash), pointSize,

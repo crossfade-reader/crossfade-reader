@@ -9,6 +9,7 @@
 #include "CosmosModel.h"
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::cosmos {
@@ -66,6 +67,9 @@ class CosmosSettingsActivity final : public Activity {
   };
 
   void onTap(const ui::Hit& hit);
+  // The keys (8a): a pass, and the targets they pass over (ctx: this).
+  bool keys();
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
   void save();
   // The keyboard over this page; a confirmed text goes to onText (trimmed).
   void typeText(const char* title, const char* initial, size_t maxLength, bool password, uint8_t target);
@@ -83,6 +87,10 @@ class CosmosSettingsActivity final : public Activity {
   const char* const backLabel_;  // a translation: it stays valid
   const bool pageTitles_;
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;  // the keys' ring round the units control (8a)
+  ui::PageFocus focus_{skipTarget, this};
+  bool pickerShown_ = false;  // render task: the editor was open at the last frame
+  bool pickerTime_ = false;   // and was the time's
   OptionPopup popup_;
   Settings settings_;
   char placeName_[32] = {};

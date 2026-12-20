@@ -16,6 +16,7 @@
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
 #include "crossfade/home/CfCovers.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::library {
@@ -43,6 +44,13 @@ namespace cf::library {
 //  - any touch stops it for this page (the rest stay placeholders until the page is shown again);
 //  - Refresh goes on to make every missing cover in the library, with the same note;
 //  - never while sound plays or the earbuds are connected (memory is short then): saved covers still show.
+//
+// On a reader without a touchscreen (8a, crossfade/ui/CfFocus.h) the keys move a ring: Up/Down one book (the covers
+// in reading order, as the older button firmware's Library), the page following; a press from the first book goes up
+// to the tabs, then the buttons over them, and from the last round to the first. Left/Right switch the tab (on the
+// buttons they move along them); Confirm does what a tap does (on the tabs it turns the order round), Confirm held
+// 1 s on a book opens its options as a long touch does, and Back is the back link's. Back in a book opened here comes
+// back to the ring's book (backToLibrary()). Touch readers: none of it.
 class CfLibraryActivity final : public Activity {
  public:
   CfLibraryActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const bool returnToPlace = false)
@@ -77,6 +85,7 @@ class CfLibraryActivity final : public Activity {
     HitFiles,
     HitFind,     // 7a-16: the title row's Find button, and the empty Library's "Find books" row
     HitFindRow,  // 7a-16: the search's "Search Project Gutenberg for “…”" row (after its matches, or alone)
+    HitTabs,     // 8a, keys alone: the tabs as one target (Left/Right switch them, Confirm turns the order round)
   };
   enum class Empty : uint8_t { None, NoBooks, NoMatches, NoOpened, SearchFailed };
 
@@ -122,6 +131,16 @@ class CfLibraryActivity final : public Activity {
   void promptRemoveRecent(const std::string& path, const std::string& title);
   void promptDelete(const std::string& path, const std::string& title);
   void afterChange(bool cleanRefresh);
+  // A tap on a target, or Confirm on the keys' ring (held: a long touch).
+  void onHit(const ui::Hit& hit, bool held);
+
+  // --- The keys (8a; a reader without a touchscreen) ---
+  bool keys();
+  // The ring on that entry (a book, or the search's Find row), its page turned to.
+  void focusEntry(int entry);
+  int slotOf(int entry) const;
+  // Passes over the tabs' segments: the keys take the tabs as one target (HitTabs).
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
 
   // --- Drawing (render task) ---
   void drawHeader();
@@ -172,6 +191,12 @@ class CfLibraryActivity final : public Activity {
   std::string title_;  // "Library", or the search in quotes
 
   ui::HitTable hits_;
+  // The keys (8a): their ring, the boxes it goes around where not the target's own (the tabs), and where the
+  // search's Find row is among the entries (-1: none).
+  ui::FocusKeys keys_;
+  ui::PageFocus focus_{skipTarget};
+  ui::HitTable ringBoxes_;
+  int findEntry_ = -1;
   OptionPopup popup_;
   std::atomic<bool> cleanNext_{true};
   std::atomic<bool> firstFrameDone_{false};
@@ -203,6 +228,12 @@ class CfLibraryActivity final : public Activity {
   uint64_t noCover_[32] = {};
   int noCoverNext_ = 0;
 };
+
+// 8a, a reader without a touchscreen: true when this book was opened from the Library (since Home was last shown),
+// so Back in it opens the Library again (returnToPlace, the ring on the book). Always false on a touch reader.
+bool backToLibrary(const std::string& bookPath);
+// Home is shown: a book opened from now on was not opened from the Library.
+void forgetLibraryBook();
 
 }  // namespace cf::library
 

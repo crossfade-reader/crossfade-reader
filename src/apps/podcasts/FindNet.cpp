@@ -68,15 +68,43 @@ const char* pump() {
   MappedInputManager& in = mappedInputManager;
   in.update(true);
   using B = MappedInputManager::Button;
-  // The side buttons are the volume everywhere: a step each, at once (the screen shows the volume afterwards).
-  if (in.wasPressed(B::Up)) audio::Player::get().volumeStep(5);
-  if (in.wasPressed(B::Down)) audio::Player::get().volumeStep(-5);
+  const InputHooks* h = g_hooks;
+  // 8a: a reader with keys alone (no touchscreen) works the screen with all of them: the side buttons are its Up and
+  // Down, not the volume.
+  const bool keysAlone = cf::ui::focusShown();
+  if (!keysAlone) {
+    // The side buttons are the volume everywhere: a step each, at once (the screen shows the volume afterwards).
+    if (in.wasPressed(B::Up)) audio::Player::get().volumeStep(5);
+    if (in.wasPressed(B::Down)) audio::Player::get().volumeStep(-5);
+  }
   // On the release, as AppActivity: a press taken here would leave its release to the screen as a stray Back.
   if (in.wasReleased(B::Back) || in.wasHomeGesture()) {
     g_input = Input{InputKind::Back};
     return "cut";
   }
-  const InputHooks* h = g_hooks;
+  if (keysAlone && h && h->keys) {
+    // The keys as the screen takes them (FocusKeys: the four on the press, Confirm on the release): one the screen
+    // takes now ends the request and is handed over; any other is let go (the request goes on).
+    using K = cf::ui::FocusKey::Kind;
+    K k = K::None;
+    if (in.wasPressed(B::Up)) {
+      k = K::Up;
+    } else if (in.wasPressed(B::Down)) {
+      k = K::Down;
+    } else if (in.wasPressed(B::Left)) {
+      k = K::Left;
+    } else if (in.wasPressed(B::Right)) {
+      k = K::Right;
+    } else if (in.wasReleased(B::Confirm)) {
+      k = K::Confirm;
+    }
+    if (k != K::None && h->keys(h->ctx, k)) {
+      g_input = Input{InputKind::Key};
+      g_input.key = k;
+      return "cut";
+    }
+    return nullptr;
+  }
   if (in.wasPressed(B::Left) || in.wasPressed(B::Right)) {
     const int dir = in.wasPressed(B::Left) ? -1 : 1;
     if (h && h->turns && h->turns(h->ctx, dir)) {

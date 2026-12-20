@@ -7,6 +7,7 @@
 #include "activities/Activity.h"
 #include "components/CfListPager.h"
 #include "components/UiAppHost.h"
+#include "crossfade/ui/CfFocus.h"
 #include "util/ButtonNavigator.h"
 
 // Base for activities hosting a single FreeInkUI list screen. UiAppHost owns
@@ -100,6 +101,12 @@ class UiListActivity : public Activity, protected UiAppHost {
   virtual bool cfRowChosen(int index) const { return false; }
   // CrossFade look: whether this screen draws in it (the CrossFade theme is on).
   static bool cfLook();
+  // CrossFade look on a reader without a touchscreen (crossfade/ui/CfFocus.h): Up/Down move the ring one row and
+  // the page follows it. Left/Right arrive here as a step through what lies side by side (+1 = on from the start
+  // edge; sideStep()): a page of this list, the focus on its first row; a tabbed list switches the tab instead.
+  virtual void cfSideKey(int step, bool repeat);
+  // The selection value of the first row: 0, or 1 on a tabbed list (where 0 is the tab bar).
+  virtual int cfFirstRow() const { return 0; }
   // Move the selection to index and pull the viewport to it.
   void moveSelectionTo(int index);
 
@@ -131,5 +138,8 @@ class UiListActivity : public Activity, protected UiAppHost {
   // The row ends the pager measures and draws with (cfRowOpens, cfRowChosen).
   CfListPager::RowInfo cfRowInfo() const;
   void cfRequestPage(int step);
+  // The keys' pass in the CrossFade look on a reader without a touchscreen (after handleButtons(): Back, Confirm).
+  void cfFocusKeys();
   CfListPager cfPager_;
+  cf::ui::FocusKeys cfKeys_;
 };

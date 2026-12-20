@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::settings {
@@ -45,6 +46,7 @@ class CfDeviceInfoActivity final : public Activity {
   char values_[kMaxBlocks][64] = {};
   int count_ = 0;
   ui::HitTable hits_;
+  ui::PageFocus focus_;  // the keys (8a); the .cpp gives it the footer to pass over
   int page_ = 0;
   int pages_ = 1;
 };
@@ -62,6 +64,7 @@ class CfLicencesActivity final : public Activity {
  private:
   enum Hit : int16_t { HitFooter = 1 };
   ui::HitTable hits_;
+  ui::PageFocus focus_;  // the keys (8a); the .cpp gives it the footer to pass over
   int page_ = 0;
   int pages_ = 1;
 };

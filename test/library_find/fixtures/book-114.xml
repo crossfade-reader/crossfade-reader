@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:relevance="http://a9.com/-/opensearch/extensions/relevance/1.0/">
+<id>http://www.gutenberg.org/ebooks/114.opds</id>
+<updated>2026-12-20T15:32:38Z</updated>
+<title>The Tenniel Illustrations for Carroll's Alice in Wonderland by John Tenniel</title>
+<subtitle>Free eBooks since 1971.</subtitle>
+<author>
+<name>Project Gutenberg</name>
+<uri>https://www.gutenberg.org</uri>
+<email>webmaster@gutenberg.org</email>
+</author>
+<icon>https://www.gutenberg.org/gutenberg/favicon.ico</icon>
+<link rel="search" type="application/opensearchdescription+xml" title="Project Gutenberg Catalog Search" href="https://www.gutenberg.org/catalog/osd-books.xml"/>
+<link rel="self" title="This Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks/114.opds"/>
+<link rel="alternate" type="text/html" title="HTML Page" href="/ebooks/114"/>
+<link rel="start" title="Start Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks.opds/"/>
+<opensearch:itemsPerPage>25</opensearch:itemsPerPage>
+<opensearch:startIndex>1</opensearch:startIndex>
+<entry>
+<updated>2026-12-20T15:32:38Z</updated>
+<title>The Tenniel Illustrations for Carroll's Alice in Wonderland</title>
+<content type="xhtml">
+<div xmlns="http://www.w3.org/1999/xhtml">
+<p>
+Title:
+The Tenniel Illustrations for Carroll's Alice in Wonderland
+</p>
+<p>
+Note:
+GIF files
+</p>
+<p>
+Credits:
+Produced by Geof Pawlicki and Jim Chamings
+</p>
+<p>Author: Tenniel, John, 1820-1914</p>
+<p>EBook No.: 114</p>
+<p>Published: Mar 1, 1994</p>
+<p>Downloads: 1978</p>
+<p>Language: English</p>
+<p>Subject: Fantasy fiction</p><p>Subject: Children's stories</p>
+<p>LoCC: Fine Arts: Drawing, Design, Illustration</p><p>LoCC: Language and Literatures: English literature</p><p>LoCC: Language and Literatures: Juvenile belles lettres</p>
+<p>Category: StillImage</p>
+<p>Rights: Public domain in the USA.</p>
+</div>
+</content>
+<id>urn:gutenberg:114:0</id>
+<published>1994-03-01T00:00:00+00:00</published>
+<rights>Public domain in the USA.</rights>
+<author>
+<name>Tenniel, John</name>
+</author>
+<category scheme="http://purl.org/dc/terms/LCSH" term="Fantasy fiction"/><category scheme="http://purl.org/dc/terms/LCSH" term="Children's stories"/>
+<category scheme="http://purl.org/dc/terms/LCC" term="NC" label="Fine Arts: Drawing, Design, Illustration"/><category scheme="http://purl.org/dc/terms/LCC" term="PR" label="Language and Literatures: English literature"/><category scheme="http://purl.org/dc/terms/LCC" term="PZ" label="Language and Literatures: Juvenile belles lettres"/>
+<category scheme="http://purl.org/dc/terms/DCMIType" term="StillImage"/>
+<dcterms:language>en</dcterms:language>
+<relevance:score>1</relevance:score>
+<link type="image/jpeg" rel="http://opds-spec.org/image" href="https://www.gutenberg.org/cache/epub/114/pg114.cover.medium.jpg"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image/thumbnail" href="https://www.gutenberg.org/cache/epub/114/pg114.cover.small.jpg"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/author/74.opds" title="By Tenniel, John…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/138.opds" title="On Fantasy fiction…"/>
+<link type="application/atom+xml;profile=opds-catalog" rel="related" href="/ebooks/subject/1415.opds" title="On Children's stories…"/>
+</entry>
+</feed>

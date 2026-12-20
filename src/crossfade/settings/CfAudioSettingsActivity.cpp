@@ -384,6 +384,88 @@ void CfAudioSettingsActivity::deviceButton() {
 #endif
 }
 
+void CfAudioSettingsActivity::chooseOutput(const bool earbuds) {
+  if (earbuds == earbudsRoute() || !audio::Output::routeAvailable(audio::OutputRoute::LeAudio)) return;
+  // The earbuds after wired audio: a quiet restart comes back here on the earbuds (it does not return).
+  if (earbuds) net::restartForEarbuds(net::EarbudsAsk::Select, net::Screen::AudioSettings);
+  audio::Player::get().setOutputRoute(earbuds ? audio::OutputRoute::LeAudio : audio::OutputRoute::Usb);
+  refresh();
+  requestUpdate();
+}
+
+void CfAudioSettingsActivity::onHit(const ui::Hit& hit) {
+  switch (hit.id) {
+    case HitOutput:
+      chooseOutput(hit.value == 1);
+      return;
+    case HitVolume:
+      pickVolume();
+      return;
+    case HitDeviceButton:
+      deviceButton();
+      return;
+    case HitForget:
+      askForget();
+      return;
+    case HitDevices:
+      openDevices();
+      return;
+    case HitLinkMode:
+      pickLinkMode();
+      return;
+    case HitTestSound:
+#if CF_TEST_TOOLS
+      audio::Player::get().playTestSound();
+#endif
+      return;
+    case HitAudioCheck:
+#if CF_TEST_TOOLS
+      apps::audio_apps::openOver(*this, "audiocheck");
+#endif
+      return;
+    case HitFooter:
+      turnPage(2);
+      return;
+    default:
+      return;
+  }
+}
+
+bool CfAudioSettingsActivity::skipTarget(const ui::Hit& hit, const void*) {
+  return hit.id == HitFooter || (hit.id == HitOutput && hit.value != 0);
+}
+
+bool CfAudioSettingsActivity::keys() {
+  bool onOutput = false;
+  {
+    RenderLock lock(*this);
+    ui::Hit hit{};
+    onOutput = focus_.focus().current(hit) && hit.id == HitOutput;
+  }
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, !onOutput, &page_, &pages_);
+  switch (p.kind) {
+    case ui::FocusPass::Kind::Moved:
+      requestUpdate();
+      return true;
+    case ui::FocusPass::Kind::Side:
+      // The Output control: the option on that side of the chosen one (right to left the first is at the right).
+      if (onOutput) {
+        const int target = (earbudsRoute() ? 1 : 0) + p.step;
+        if (target == 0 || target == 1) chooseOutput(target == 1);
+      }
+      return true;
+    case ui::FocusPass::Kind::Tap:
+      // Confirm on the Output control picks the other option, as a tap on it does.
+      onHit(p.hit.id == HitOutput ? ui::Hit{0, 0, 0, 0, HitOutput, static_cast<int16_t>(earbudsRoute() ? 0 : 1)}
+                                  : p.hit);
+      return true;
+    case ui::FocusPass::Kind::Back:
+    case ui::FocusPass::Kind::None:
+      break;
+  }
+  return false;
+}
+
 void CfAudioSettingsActivity::turnPage(const int step) {
   bool moved = false;
   {
@@ -404,6 +486,7 @@ void CfAudioSettingsActivity::loop() {
     finish();
     return;
   }
+  if (ui::focusShown() && keys()) return;
   int tx = 0;
   int ty = 0;
   if (mappedInput.wasScreenTapped(tx, ty)) {
@@ -418,66 +501,27 @@ void CfAudioSettingsActivity::loop() {
     }
     if (found) {
       haptic_feedback::touchAction();
-      switch (hit.id) {
-        case HitOutput: {
-          const bool wantEarbuds = hit.value == 1;
-          if (wantEarbuds != earbudsRoute() && audio::Output::routeAvailable(audio::OutputRoute::LeAudio)) {
-            // The earbuds after wired audio: a quiet restart comes back here on the earbuds (it does not return).
-            if (wantEarbuds) net::restartForEarbuds(net::EarbudsAsk::Select, net::Screen::AudioSettings);
-            audio::Player::get().setOutputRoute(wantEarbuds ? audio::OutputRoute::LeAudio : audio::OutputRoute::Usb);
-            refresh();
-            requestUpdate();
-          }
-          return;
-        }
-        case HitVolume:
-          pickVolume();
-          return;
-        case HitDeviceButton:
-          deviceButton();
-          return;
-        case HitForget:
-          askForget();
-          return;
-        case HitDevices:
-          openDevices();
-          return;
-        case HitLinkMode:
-          pickLinkMode();
-          return;
-        case HitTestSound:
-#if CF_TEST_TOOLS
-          audio::Player::get().playTestSound();
-#endif
-          return;
-        case HitAudioCheck:
-#if CF_TEST_TOOLS
-          apps::audio_apps::openOver(*this, "audiocheck");
-#endif
-          return;
-        case HitFooter:
-          turnPage(2);
-          return;
-        default:
-          return;
-      }
+      onHit(hit);
+      return;
     }
   }
-  // Screens, when the page takes more than one: a vertical swipe or the side buttons.
+  // Screens, when the page takes more than one: a vertical swipe or the side buttons (keys alone: keys()).
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
     turnPage(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
     return;
   }
   bool turned = false;
-  ButtonNavigator::onNextPress([&] {
-    turnPage(1);
-    turned = true;
-  });
-  ButtonNavigator::onPreviousPress([&] {
-    turnPage(-1);
-    turned = true;
-  });
+  if (!ui::focusShown()) {
+    ButtonNavigator::onNextPress([&] {
+      turnPage(1);
+      turned = true;
+    });
+    ButtonNavigator::onPreviousPress([&] {
+      turnPage(-1);
+      turned = true;
+    });
+  }
   if (turned) return;
   // The link changes on its own while it connects: repaint when what is shown differs, at most every 2 s.
   if (millis() - lastPoll_ < 300) return;
@@ -493,9 +537,13 @@ void CfAudioSettingsActivity::loop() {
 }
 
 void CfAudioSettingsActivity::render(RenderLock&&) {
-  if (popup_.processRender(renderer, mappedInput)) return;
+  // Keys (8a): under a popup the page is drawn again without its ring, so that only the popup's shows (as the Library
+  // and Settings do).
+  const bool keysUnderPopup = ui::focusShown() && popup_.isActive();
+  if (!keysUnderPopup && popup_.processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   const int headerBottom = ui::pageHeader(renderer, ui::kBackTop, tr(STR_SETTINGS_TITLE), tr(STR_AUDIO));
   const int w = ui::contentW();
@@ -590,6 +638,8 @@ void CfAudioSettingsActivity::render(RenderLock&&) {
           const char* labels[2] = {tr(STR_AUDIO_OUTPUT_USB), tr(STR_CF_BLUETOOTH_EARBUDS)};
           int segX[3];
           ui::segmented(renderer, ui::kSide, y, w, h, labels, 2, shown_.earbudsRoute ? 1 : 0, segFace, segX);
+          ringBoxes_.add(ui::kSide - ui::kFocusOut, y - ui::kFocusOut, w + 2 * ui::kFocusOut, h + 2 * ui::kFocusOut,
+                         HitOutput, 0);
           for (int k = 0; k < 2; ++k) {
             int sx = 0;
             int sw = 0;
@@ -641,7 +691,11 @@ void CfAudioSettingsActivity::render(RenderLock&&) {
                           side == 0 ? tr(STR_CF_LEFT) : tr(STR_CF_RIGHT), kInk, colW - gap);
           }
         }
-        if (btnY) hits_.add(ui::kSide, btnY, w, ui::buttonHeight(), HitDeviceButton);
+        if (btnY) {
+          hits_.add(ui::kSide, btnY, w, ui::buttonHeight(), HitDeviceButton);
+          ringBoxes_.add(ui::cardButtonX() - ui::kFocusOut, btnY - ui::kFocusOut, ui::cardButtonW() + 2 * ui::kFocusOut,
+                         ui::buttonHeight() + 2 * ui::kFocusOut, HitDeviceButton);
+        }
         break;
       }
       case Link:
@@ -674,7 +728,11 @@ void CfAudioSettingsActivity::render(RenderLock&&) {
     ui::pageFooter(renderer, page_, pages_, page_ + 1 < pages_ ? tr(STR_CF_MORE_SETTINGS) : tr(STR_CF_FIRST_PAGE));
     hits_.add(ui::mx(ui::screenW() / 2, ui::screenW() / 2), ui::footerTop() + 2, ui::screenW() / 2, 52, HitFooter);
   }
-
+  if (keysUnderPopup) {
+    popup_.processRender(renderer, mappedInput);
+    return;
+  }
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

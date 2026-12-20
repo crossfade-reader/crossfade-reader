@@ -55,7 +55,9 @@
 #include "BookListModel.h"
 #include "apps/App.h"
 #include "apps/AppCanvas.h"
+#include "apps/audioui/AudioKeys.h"
 #include "apps/audioui/AudioUi.h"
+#include "apps/audioui/ListKeys.h"
 #include "apps/audioui/WheelUi.h"
 #include "audio/AudioPlayer.h"
 #include "audio/BookLibrary.h"
@@ -105,6 +107,10 @@ class AudiobooksApp final : public App {
   struct FindState;
   Activity* takeScreen() override;
   void screenDone(const ActivityResult& result) override;
+  // Keys alone (8a, apps/audioui/AudioKeys.h): every screen drawn as on a touch reader, the wheel included; a ring on
+  // the player's stops and on the list's and the book page's targets, the lists over the wheel one row a press.
+  bool takesFocusKeys() const override { return true; }
+  KeyResult focusKey(const cf::ui::FocusKey& key) override;
 
  private:
   enum class Screen : uint8_t { Library, Book, Player, Menu, Chapters, Speeds, Sleeps, Find, Downloads };
@@ -314,6 +320,78 @@ class AudiobooksApp final : public App {
   bool cardShown_ = false;
   audioui::CoverMaker covers_;
   audio::WheelFrames frames_;
+  // Keys alone (AudiobooksKeys.cpp): the targets of the screen drawn last and the ring's place among them; Left/Right
+  // held on the player scrub through the book (keyScrub_: the seek waits for the key to be let go). wheelRingShown_:
+  // the last frame drew the ring on the wheel (MENU or its centre). listFromMenu_: the Chapters, Speed or Sleep timer
+  // list on screen was opened from MENU's list (Back goes back there), not from the player's sleep button.
+  audioui::KeyPage keys_;
+  cf::ui::SideHold hold_;
+  bool keyScrub_ = false;
+  bool wheelRingShown_ = false;
+  bool listFromMenu_ = false;
+  // What a target is (its value: the row or cell on the page, the chapter).
+  enum KeyTarget : int {
+    kKeyView = 1,
+    kKeyDownloads,
+    kKeySegments,
+    kKeyFind,
+    kKeyRow,
+    kKeyRowPlay,
+    kKeyCell,
+    kKeyTransfer,
+    kKeyBin,
+    kKeyResume,
+    kKeyStatus,
+    kKeyChapter,
+    kKeyCancel,
+    kKeyDelete,
+    kKeySpeed,
+    kKeySleep,
+    kKeyVolume,
+    kKeyMenu,   // the wheel's MENU
+    kKeyWheel,  // the wheel's centre: the player's resting place
+    // Find (AudiobooksFind.cpp) and Downloads (AudiobooksDownloads.cpp)
+    kKeyFindSegment,  // Search's Title | Author: one target
+    kKeyFindField,
+    kKeyFindMenu,  // value: the menu's item
+    kKeyFindRow,   // value: the row's index in the level's list
+    kKeyFindTry,
+    kKeyFindButton,
+    kKeyFindStatus,
+    kKeyFaster,     // Download faster (the LibriVox page and Downloads)
+    kKeyDlRow,      // value: the queue's index
+    kKeyDlCancel,   // the row's X
+    kKeyDlGroup,    // Pause downloads / Download now
+  };
+  void addPlayerKeys();  // the player's stops above the wheel (drawPlayer())
+  void focusOffPlayer();  // the ring's place on the screen the player was left for
+  static int menuRowFor(Screen list);  // MENU's row that opens the list (Chapters, Speed, Sleep timer)
+  KeyResult playerKey(const cf::ui::FocusKey& key);
+  KeyResult listKey(const cf::ui::FocusKey& key);
+  KeyResult libraryKey(const cf::ui::FocusKey& key);
+  KeyResult bookKey(const cf::ui::FocusKey& key);
+  // Find and Downloads (AudiobooksFind.cpp, AudiobooksDownloads.cpp): their targets as drawn, Up/Down one a press with
+  // the page following (ListKeys.h pagedStep()), Left/Right a page, Confirm as a tap there.
+  KeyResult findKey(const cf::ui::FocusKey& key);
+  KeyResult downloadsKey(const cf::ui::FocusKey& key);
+  void findKeyBack();                     // Back on Find: the level under it, the ring where it was there
+  void findSearchSide(int step);          // Search's Title | Author: the option on that side
+  bool findPageAfter() const;             // a page of rows after the one shown (held, or to ask for)
+  static bool findKeysHook(void* self, cf::ui::FocusKey::Kind key);  // a key while a request waits (FindNet.h)
+  void findInputKey(cf::ui::FocusKey::Kind key);  // that key, after the request
+  // Up/Down on Find: the step they take (ListKeys.h pagedStep()); from: the ringed target (-1: none yet).
+  apps::audioui::PagedStep findUpDown(bool down, bool repeat, int& from) const;
+  // Up/Down pressed while a request waits would show another page (a page turn may end the request).
+  bool findUpDownTurns(bool down) const;
+  void findRequestDone();  // after each of Find's requests (keys alone: a Confirm still held is not a choice)
+  // 8a, keys alone: the ring moved while a request waited (drawn once it is done), and whether Confirm was up since
+  // the last request (one pressed during it and let go after is not a choice of a row the page had not shown).
+  bool findKeyMoved_ = false;
+  bool findConfirmUp_ = true;
+  void keyTap(const cf::ui::Hit& hit);  // Confirm on a target of the list or the book page: as a tap there
+  int pageBook() const;                 // the open book page's book (books_ index), its chapters' first shown
+  int pageChapterTop() const;
+  void segmentTap(int segment);         // the Library's segment as drawn, tapped
 };
 
 }  // namespace apps::audiobooks

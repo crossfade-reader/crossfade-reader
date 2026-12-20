@@ -45,12 +45,12 @@ TEST(CosmosWeather, ParsesAnOpenMeteoForecast) {
   }
 }
 
-// A real response for the full request (North Port, FL, 7 Nov 2026 15:00). CrossFade: the hourly series begins at
-// local midnight, as Open-Meteo answers forecast_days=6 (checked against a live answer on 2 Dec 2026, see
-// CosmosLiveTest); WriteInk's copy still began at 15:00, from an older forecast_hours=13 request, so its hourly test
-// failed there. Hours 15:00-03:00 are the real values; the others are filled in.
+// A real response for the full request (7 Nov 2026 15:00; its place's coordinates replaced with Times Square's).
+// CrossFade: the hourly series begins at local midnight, as Open-Meteo answers forecast_days=6 (checked against a live
+// answer on 2 Dec 2026, see CosmosLiveTest); WriteInk's copy still began at 15:00, from an older forecast_hours=13
+// request, so its hourly test failed there. Hours 15:00-03:00 are the real values; the others are filled in.
 const char kFullForecast[] =
-    R"({"latitude":27.036253,"longitude":-82.22255,"utc_offset_seconds":-18000,"timezone":"America/New_York",)"
+    R"({"latitude":40.75952,"longitude":-73.98527,"utc_offset_seconds":-18000,"timezone":"America/New_York",)"
     R"("current_units":{"time":"iso8601","interval":"seconds","temperature_2m":"°F"},)"
     R"("current":{"time":"2026-11-07T15:00","interval":900,"temperature_2m":83.5,"apparent_temperature":88.1,)"
     R"("relative_humidity_2m":62,"weather_code":1,"wind_speed_10m":6.9,"wind_direction_10m":345},)"

@@ -203,12 +203,28 @@ struct ClipSelectionActivity {
   template<typename... Args> explicit ClipSelectionActivity(Args&&...) {}
 };
 ''' + return_selection_for + r'''
+namespace psram { struct Scope { Scope() {} ~Scope() {} }; }
+// The styled pages on the card: a count, the loads and removals made, and a card that can fail to read.
+struct DictionaryPages {
+  size_t count = 0;
+  static inline unsigned loads = 0;
+  static inline unsigned removals = 0;
+  static inline bool failLoad = false;
+  bool empty() const { return count == 0; }
+  size_t size() const { return count; }
+  std::unique_ptr<Page> load(size_t index) const {
+    if (failLoad || index >= count) return nullptr;
+    ++loads;
+    return std::make_unique<Page>();
+  }
+  void clear() { count = 0; ++removals; }
+};
 bool styledAvailable = false;
-bool buildDictionaryHtmlPages(Renderer& renderer, const std::string&, uint16_t, uint16_t,
-                               std::vector<std::unique_ptr<Page>>& pages) {
+bool buildDictionaryHtmlPages(Renderer& renderer, const std::string&, uint16_t, uint16_t, DictionaryPages& pages) {
   renderer.cache.released = false;
+  pages.clear();
   if (!styledAvailable) return false;
-  for (int i = 0; i < 4; ++i) pages.push_back(std::make_unique<Page>());
+  pages.count = 4;
   return true;
 }
 std::string htmlToPlainText(std::string text, char) { return text; }
@@ -283,7 +299,7 @@ int main() {
   // On C3 the inflate window must fit before another definition is allocated.
   dictionary.canRead = [&] {
     return view.content.text.empty() && view.content.text.capacity() == std::string{}.capacity() &&
-           view.content.pages.capacity() == 0 && view.content.lines.capacity() == 0 &&
+           view.content.pages.empty() && !view.content.shown && view.content.lines.capacity() == 0 &&
            view.renderer.cache.released;
   };
   view.lookup->pendingWord = "alias";
@@ -366,6 +382,30 @@ int main() {
   styledAvailable = true;
   view.navigateDefinition(true);
   assert(view.lookup->depth == 0 && !view.content.pages.empty());
+  // A styled selection reads only its window of pages from the card, and drops them when it closes.
+  view.content.currentPage = 2;
+  view.content.selection.valid = false;
+  DictionaryPages::loads = 0;
+  view.startSelection();
+  assert(view.child && DictionaryPages::loads == 2 && view.lookup->selectionPages.size() == 2);
+  view.child.reset();
+  ActivityResult closed;
+  closed.isCancelled = true;
+  view.callback(closed);
+  assert(view.lookup->selectionPages.empty() && view.lookup->pendingWord.empty());
+  // A card that cannot give the pages back opens no selection.
+  DictionaryPages::failLoad = true;
+  view.content.selection.valid = false;
+  view.startSelection();
+  assert(!view.child && view.lookup->selectionPages.empty() && view.message == StrId::STR_DICT_READ_FAILED);
+  DictionaryPages::failLoad = false;
+  // Leaving the entry for another removes its page file before the next lookup is read.
+  const unsigned removalsBefore = DictionaryPages::removals;
+  view.lookup->pendingWord = "alias";
+  view.navigateDefinition(false);
+  assert(DictionaryPages::removals > removalsBefore && view.lookup->depth == 1 && !view.content.pages.empty());
+  view.navigateDefinition(true);
+  assert(view.lookup->depth == 0 && view.content.currentPage == 2 && !view.content.pages.empty());
   // A plain-text parent stays plain even when styled layout becomes available later.
   view.content = {};
   view.content.headword = "same";
@@ -525,7 +565,8 @@ int main() {
 
 dictionary_source = (ROOT / "src/util/Dictionary.cpp").read_text()
 lookup_methods = "\n".join(block(dictionary_source, name) for name in (
-    "std::string Dictionary::cleanWord", "void Dictionary::stemVariants", "bool Dictionary::lookup"
+    "bool definitionBufferFits", "std::string Dictionary::cleanWord", "void Dictionary::stemVariants",
+    "bool Dictionary::lookup"
 ))
 lookup_harness = r'''
 #include <algorithm>
@@ -546,6 +587,8 @@ struct HalMemory {
   struct Heap { size_t freeBytes, largestBlockBytes; };
   static inline Heap heap{65536, 65536};
   static Heap getDefaultHeap() { return heap; }
+  struct PsramHeap { size_t totalBytes, largestBlockBytes; };
+  static PsramHeap getPsramHeap() { return {0, 0}; }
 };
 bool isWordByte(unsigned char c) { return c >= 0x80 || std::isalnum(c) != 0; }
 struct EspStub {

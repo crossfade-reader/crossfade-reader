@@ -7,6 +7,7 @@
 #include "apps/AppRegistry.h"
 #include "apps/KeyRepeat.h"
 #include "components/themes/BaseTheme.h"
+#include "crossfade/ui/CfFocus.h"
 
 // Hosts one audio app: the theme's header (app name + the app's subtitle) and
 // a bar of on-screen buttons around an AppCanvas, with buttons and touch
@@ -43,6 +44,11 @@ class AppActivity final : public Activity {
   int touchY = 0;
   // The side buttons as volume keys (App::sideButtonsRepeat()): [0] Up, [1] Down.
   KeyRepeat sideRepeats[2];
+  // Keys alone (8a, App::takesFocusKeys() on a reader without a touchscreen).
+  cf::ui::FocusKeys focusKeys;
+  cf::ui::SideRelease sideRelease;
+  bool appTakesKeys() const;
+  bool pollFocusKeys();
 
   void layout();
   const Rect& pageArea() const {

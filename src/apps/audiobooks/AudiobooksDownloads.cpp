@@ -208,6 +208,8 @@ int AudiobooksApp::drawFasterRow(const int y) {
   textCenter(d_, n, width_ / 2, ty + lineHeight(d_, f) + 2, tr(STR_DL_FASTER_NOTE), w - 20);
   fasterRowY_ = y;
   fasterRowH_ = h;
+  // Keys alone: its ring clear of its frame.
+  keys_.add(kPageMargin, y - cf::ui::kFocusOut, w, h + 2 * cf::ui::kFocusOut, kKeyFaster);
   return y + h;
 }
 
@@ -251,6 +253,7 @@ void AudiobooksApp::openDownloads(const Screen from) {
   downloadsFrom_ = from;
   downloadsTop_ = 0;
   screen_ = Screen::Downloads;
+  keys_.focusOn(kKeyDlRow, 0);  // keys alone: the ring on the first book (else the page's first target)
   figuresKnown_ = downloads::cardFigures(booksBytes_, freeBytes_);  // 7a-20: kept figures (counted off the main loop)
   covers_.clear();
   full_ = true;
@@ -350,6 +353,12 @@ void AudiobooksApp::drawDownloads() {
     thickRect(d_, bx, by, kRowButton, kRowButton, 2, true);
     crossSign(d_, bx + (kRowButton - 22) / 2, by + (kRowButton - 22) / 2);
     if (k + 1 < shown) d_.drawFastHLine(kPageMargin, y + h - 1, w, true);
+    // Keys alone: the row (its book's page) and its X, two targets as Podcasts' rows and their buttons. The row's ring
+    // just outside its band: the book coming in fills it to 4 px from its edges (its words, bar and time left).
+    const int rowW = width_ - 2 * kPageMargin - kRowButton - 14;
+    constexpr int kOut = cf::ui::kFocusLine + 1;
+    keys_.add(mirrorX(d_, kPageMargin, rowW), y - kOut, rowW, h + 2 * kOut, kKeyDlRow, qi);
+    keys_.add(bx, by, kRowButton, kRowButton, kKeyDlCancel, qi);
     y += h;
   }
   // The group's one button: Pause downloads while they come in; Download now when paused; with audio playing,
@@ -368,6 +377,7 @@ void AudiobooksApp::drawDownloads() {
     thickRect(d_, kPageMargin, by, w, kGroupH, 2, true);
     const Face bf = strongFace();
     textCenter(d_, bf, width_ / 2, by + (kGroupH - lineHeight(d_, bf)) / 2, label, w - 20);
+    keys_.add(kPageMargin, by - cf::ui::kFocusOut, w, kGroupH + 2 * cf::ui::kFocusOut, kKeyDlGroup);  // keys alone
     y = by + kGroupH;
   }
   // 7a-18: Bluetooth on, nothing playing, a book coming in or queued: the row that turns Bluetooth off for speed, when
@@ -431,6 +441,77 @@ void AudiobooksApp::downloadsTap(const int tapX, const int y) {
       openBookPage(static_cast<int>(i));
       return;
     }
+  }
+}
+
+// Keys alone (8a, AudioKeys.h): a ring on the rows, their X, the group's button and Download faster. Up/Down one a
+// press, the page following (ListKeys.h pagedStep()); Left/Right a page (a plain list); Confirm as a tap there; Back
+// where Downloads was opened from, the ring on what opened it.
+App::KeyResult AudiobooksApp::downloadsKey(const cf::ui::FocusKey& key) {
+  if (key.release) return KeyResult::None;
+  using Kind = cf::ui::FocusKey::Kind;
+  cf::ui::Hit at{};
+  const bool on = keys_.current(at);
+  const DownloadsLayout l = downloadsLayout(d_, height_, layout_.rowH);
+  const int n = downloads::queue().count();
+  const auto showRow = [&](const int qi) {
+    const int page = cf::library::pageStart(qi, l.rows);
+    keys_.focusOn(kKeyDlRow, qi);
+    if (page == downloadsTop_) return;  // on this page: the ring moves (a fast refresh)
+    downloadsTop_ = page;
+    covers_.clear();
+    full_ = true;  // another page: as a page turn
+  };
+  switch (key.kind) {
+    case Kind::Back: {
+      const Screen from = downloadsFrom_;
+      downloadsBack();
+      keys_.focusOn(screen_ == Screen::Find      ? kKeyFindStatus
+                    : from == Screen::Book && screen_ == Screen::Book ? kKeyStatus
+                                                                       : kKeyDownloads);
+      return KeyResult::Redraw;
+    }
+    case Kind::Up:
+    case Kind::Down: {
+      const bool down = key.kind == Kind::Down;
+      const int from = keys_.find();
+      if (from < 0) return keys_.walk(1, false) < 0 ? KeyResult::None : KeyResult::Redraw;
+      const bool ahead = cf::ui::walkStep(keys_.hits(), from, down ? 1 : -1, false, cf::rtl()) >= 0;
+      const bool firstRowLater = at.id == kKeyDlRow && at.value == downloadsTop_ && downloadsTop_ > 0;
+      switch (pagedStep(down, key.repeat, ahead, firstRowLater, downloadsTop_ + l.rows < n, n > 0)) {
+        case PagedStep::Walk:
+          return keys_.walk(down ? 1 : -1, false) < 0 ? KeyResult::None : KeyResult::Redraw;
+        case PagedStep::Round:
+          return keys_.walk(down ? 1 : -1, true) < 0 ? KeyResult::None : KeyResult::Redraw;
+        case PagedStep::Stay:
+          return KeyResult::None;
+        case PagedStep::NextPage:
+          showRow(downloadsTop_ + l.rows);
+          return KeyResult::Redraw;
+        case PagedStep::PrevPage:
+          showRow(downloadsTop_ - 1);
+          return KeyResult::Redraw;
+        case PagedStep::First:
+          showRow(0);
+          return KeyResult::Redraw;
+        case PagedStep::Last:
+          showRow(n - 1);
+          return KeyResult::Redraw;
+      }
+      return KeyResult::None;
+    }
+    case Kind::Left:
+    case Kind::Right:
+      if (!downloadsTurn(cf::ui::sideStep(key.kind == Kind::Right, cf::rtl()))) return KeyResult::None;
+      if (on && (at.id == kKeyDlRow || at.id == kKeyDlCancel)) keys_.focusOn(kKeyDlRow, downloadsTop_);
+      return KeyResult::Redraw;
+    case Kind::Confirm:
+      if (!on || key.repeat) return KeyResult::None;
+      downloadsTap(at.x + at.w / 2, at.y + at.h / 2);
+      if (screen_ == Screen::Book) keys_.focusOn(kKeyResume);  // a book's page opens with the ring on its button
+      return KeyResult::Redraw;
+    default:
+      return KeyResult::None;
   }
 }
 

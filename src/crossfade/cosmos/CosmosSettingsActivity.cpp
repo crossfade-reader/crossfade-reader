@@ -352,8 +352,9 @@ void CosmosSettingsActivity::loop() {
     finish();
     return;
   }
-  if (!picker_.active) {
-    // Screens: a vertical swipe or the side buttons.
+  if (ui::focusShown() && keys()) return;
+  if (!picker_.active && !ui::focusShown()) {
+    // Screens: a vertical swipe or the side buttons (keys alone: keys()).
     int page = page_;
     const auto swipe = mappedInput.wasSwipe();
     if (swipe == MappedInputManager::SwipeDir::Up) page = std::min(page + 1, kPages - 1);
@@ -389,6 +390,52 @@ void CosmosSettingsActivity::loop() {
   onTap(hit);
 }
 
+// --- 8a: the keys (a reader without a touchscreen) ------------------------------------------------------------------
+
+bool CosmosSettingsActivity::skipTarget(const ui::Hit& hit, const void* ctx) {
+  const auto* self = static_cast<const CosmosSettingsActivity*>(ctx);
+  // The footer (the keys turn the screens), the editor's backdrop, the page under the editor, and the units
+  // control's second segment (the control is one target: Left/Right choose).
+  if (hit.id == HitFooter || hit.id == HitPickerBox) return true;
+  if (self->picker_.active && hit.id < HitPickerPlus) return true;
+  return hit.id == HitUnits && hit.value != 0;
+}
+
+bool CosmosSettingsActivity::keys() {
+  bool onUnits = false;
+  bool picker = false;
+  {
+    RenderLock lock(*this);
+    ui::Hit hit{};
+    onUnits = focus_.focus().current(hit) && hit.id == HitUnits;
+    picker = picker_.active;
+  }
+  static constexpr int kPageCount = kPages;
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, !onUnits, picker ? nullptr : &page_, &kPageCount);
+  const int16_t units = settings_.units == 'C' ? 1 : 0;
+  switch (p.kind) {
+    case ui::FocusPass::Kind::Moved:
+      requestUpdate();
+      return true;
+    case ui::FocusPass::Kind::Side: {
+      // The units: the option on that side of the chosen one (right to left the first is at the right).
+      const int target = units + p.step;
+      if (onUnits && (target == 0 || target == 1) && target != units) {
+        onTap(ui::Hit{0, 0, 0, 0, HitUnits, static_cast<int16_t>(target)});
+      }
+      return true;
+    }
+    case ui::FocusPass::Kind::Tap:
+      // Confirm on the units takes the other one, as a tap on it does.
+      onTap(p.hit.id == HitUnits ? ui::Hit{0, 0, 0, 0, HitUnits, static_cast<int16_t>(1 - units)} : p.hit);
+      return true;
+    case ui::FocusPass::Kind::Back:
+    case ui::FocusPass::Kind::None:
+      break;
+  }
+  return false;
+}
+
 // --- Drawing ----------------------------------------------------------------------------------------------------
 
 void CosmosSettingsActivity::drawPage0(int y) {
@@ -418,6 +465,8 @@ void CosmosSettingsActivity::drawPage0(int y) {
     int segX[3];
     ui::segmented(r, sx, y + (rowH - 44) / 2, segW, 44, labels, 2, settings_.units == 'C' ? 1 : 0, face::bodyStrong(),
                   segX);
+    ringBoxes_.add(sx - ui::kFocusOut, y + (rowH - 44) / 2 - ui::kFocusOut, segW + 2 * ui::kFocusOut,
+                   44 + 2 * ui::kFocusOut, HitUnits, 0);
     for (int k = 0; k < 2; ++k) {
       int kx = 0;
       int kw = 0;
@@ -547,6 +596,7 @@ void CosmosSettingsActivity::drawPicker() {
     stroke(r, cx + colW / 2 - 9, by + btnH / 2, cx + colW / 2 + 9, by + btnH / 2, 3);
     stroke(r, cx + colW / 2, by + btnH / 2 - 9, cx + colW / 2, by + btnH / 2 + 9, 3);
     hits_.add(cx, by, colW, btnH, HitPickerPlus, i);
+    ringBoxes_.add(cx + 3, by + 3, colW - 6, btnH - 6, HitPickerPlus, i);  // the keys' ring, inside the touching cells
     by += btnH;
     frame(r, cx, by - 2, colW, boxH + 4, 2);
     char value[16];
@@ -568,6 +618,7 @@ void CosmosSettingsActivity::drawPicker() {
     frame(r, cx, by, colW, btnH, 2);
     stroke(r, cx + colW / 2 - 9, by + btnH / 2, cx + colW / 2 + 9, by + btnH / 2, 3);
     hits_.add(cx, by, colW, btnH, HitPickerMinus, i);
+    ringBoxes_.add(cx + 3, by + 3, colW - 6, btnH - 6, HitPickerMinus, i);  // the keys' ring, inside the touching cells
   }
   y += lineBox(lf) + 6 + btnH + boxH + btnH + 20;
   if (picker_.time) {
@@ -590,9 +641,13 @@ void CosmosSettingsActivity::drawPicker() {
 }
 
 void CosmosSettingsActivity::render(RenderLock&&) {
-  if (popup_.processRender(renderer, mappedInput)) return;
+  // Keys (8a): under a popup the page is drawn again without its ring, so that only the popup's shows (as the Library
+  // and Settings do).
+  const bool keysUnderPopup = ui::focusShown() && popup_.isActive();
+  if (!keysUnderPopup && popup_.processRender(renderer, mappedInput)) return;
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   // 6p: opened for one screen, the title is that screen's, not "Home widgets": the place page is the Weather app's
   // set-up, so it has the app's name (the word on its tile); the other is the sign's.
@@ -608,6 +663,21 @@ void CosmosSettingsActivity::render(RenderLock&&) {
   ui::pageFooter(renderer, page_, kPages, page_ + 1 < kPages ? tr(STR_CF_MORE_SETTINGS) : tr(STR_CF_FIRST_PAGE));
   hits_.add(ui::mx(ui::screenW() / 2, ui::screenW() / 2), ui::footerTop() + 2, ui::screenW() / 2, 52, HitFooter);
   if (picker_.active) drawPicker();
+  // The keys: the ring goes into the editor when it opens and back to its row when it closes.
+  if (picker_.active != pickerShown_) {
+    pickerShown_ = picker_.active;
+    if (pickerShown_) {
+      pickerTime_ = picker_.time;
+      focus_.focus().reset();
+    } else {
+      focus_.focus().focusOn(pickerTime_ ? HitBirthTime : HitBirthDate, 0);
+    }
+  }
+  if (keysUnderPopup) {
+    popup_.processRender(renderer, mappedInput);
+    return;
+  }
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

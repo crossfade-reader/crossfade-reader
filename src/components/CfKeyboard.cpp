@@ -58,14 +58,17 @@ void label(const GfxRenderer& r, const cf::Face& f, const int cx, const int w, c
 }
 }  // namespace
 
+bool keyDark(const fui::KeyboardKey& key, const State& st) {
+  return (key.kind == fui::KeyKind::Ok) != (key.value == st.pressedValue);
+}
+
 void drawKey(const GfxRenderer& r, const int x, const int y, const int w, const int h, const fui::KeyboardKey& key,
              const State& st) {
   const int cx = x + w / 2;
   const int cy = y + h / 2;
   const cf::Face control = cf::face::bodyStrong();
   // Done is a black key; the key just pressed is drawn the other way round: a black key, or Done white in its frame.
-  const bool pressed = key.value == st.pressedValue;
-  const bool dark = (key.kind == fui::KeyKind::Ok) != pressed;
+  const bool dark = keyDark(key, st);
   const bool ink = !dark;  // its marks: black on a white key, white on a black one
   if (dark) {
     r.fillRect(x, y, w, h, true);
@@ -113,7 +116,14 @@ void drawKey(const GfxRenderer& r, const int x, const int y, const int w, const 
     }
   }
   if (!key.label) return;
-  const cf::Face f = singleChar(key.label) ? (st.smallLetters ? cf::face::rowLabel() : cf::face::rowTitle()) : control;
+  const bool letter = singleChar(key.label);
+  cf::Face f = letter ? (st.smallLetters ? cf::face::rowLabel() : cf::face::rowTitle()) : control;
+  // One letter wider than its key (Arabic ض, ص, ش and س on the 10-key rows) is set a size or two smaller, not cut to a
+  // lone "…": the letter is all the key says.
+  if (letter) {
+    const cf::Face full = f;
+    for (int step = 1; step <= 3 && cf::textWidth(r, f, key.label) > w - 4; ++step) f = cf::face::smaller(full, step);
+  }
   // With a corner mark the label moves left of the middle, clear of it.
   const int lx = key.alt && *key.alt ? cx - w / 8 : cx;
   label(r, f, lx, w, baseIn(f, y, h), key.label, w - 4, ink);
@@ -124,6 +134,22 @@ bool keyBox(const fui::KeyboardLayout& layout, const int top, const State& st, c
   bool found = false;
   forEachKey(layout, top, st, [&](const fui::KeyboardKey& key, const int kx, const int ky, const int kw, bool) {
     if (found || key.value != value) return;
+    found = true;
+    x = kx;
+    y = ky;
+    w = kw;
+    h = kKeyH;
+  });
+  return found;
+}
+
+bool keyBoxAt(const fui::KeyboardLayout& layout, const int top, const State& st, const int row, const int col, int& x,
+              int& y, int& w, int& h) {
+  if (row < 0 || row >= layout.rowCount || col < 0 || col >= layout.rows[row].count) return false;
+  const fui::KeyboardKey* want = &layout.rows[row].keys[col];
+  bool found = false;
+  forEachKey(layout, top, st, [&](const fui::KeyboardKey& key, const int kx, const int ky, const int kw, bool) {
+    if (found || &key != want) return;
     found = true;
     x = kx;
     y = ky;

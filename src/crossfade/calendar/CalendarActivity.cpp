@@ -2,6 +2,7 @@
 
 #if CROSSFADE_AUDIO
 
+#include <Arduino.h>
 #include <CalTime.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
@@ -181,6 +182,10 @@ void CalendarActivity::onEnter() {
   anchorDay_ = -1;
   rebuild();
   if (startDay_ > 0) jumpTo(startDay_);
+  if (ui::focusShown()) {
+    RenderLock lock(*this);
+    focus_.focusOn(HitDay, keys::startDay(startDay_, today_.weekday));  // keys alone: the ring on today
+  }
   requestUpdate();
 }
 
@@ -205,6 +210,12 @@ void CalendarActivity::loop() {
     if (haveToday && haveToday_ && dayNumber(now) != todayKey_) anchorDay_ = -1;
     rebuild();
     requestUpdate();
+    return;
+  }
+  // 8a: a reader with keys alone works the page with them; the swipes, page buttons and taps below are the touch
+  // readers'.
+  if (ui::focusShown()) {
+    keyPass();
     return;
   }
 
@@ -243,6 +254,91 @@ void CalendarActivity::loop() {
   } else if (hit.id == HitDay) {
     jumpTo(hit.value);
   }
+}
+
+// --- 8a: the keys (a reader without a touchscreen; CalendarKeys.h) ---------------------------------------------
+
+void CalendarActivity::keyPass() {
+  using Key = ui::FocusKey::Kind;
+  const ui::FocusKey key = keyIn_.poll(mappedInput, millis());
+  switch (key.kind) {
+    case Key::Up:
+    case Key::Down: {
+      // The ring one stop on (a fast refresh, as every frame of this page).
+      {
+        RenderLock lock(*this);
+        const int from = focus_.find(hits_, keys::skip);
+        if (from < 0) {
+          if (focus_.settle(hits_, keys::skip) < 0) return;  // nothing ringed yet: the first target is the move
+        } else {
+          const int to = keys::walk(hits_, from, key.kind == Key::Down, key.repeat, rtl());
+          if (to < 0 || to == from) return;
+          focus_.focusOn(hits_.at(to).id, hits_.at(to).value);
+          focus_.settle(hits_, keys::skip);
+        }
+      }
+      requestUpdate();
+      return;
+    }
+    case Key::Left:
+    case Key::Right: {
+      // The agenda's page, as a swipe turns it; a press at the last goes round to the first, a held key stops there.
+      {
+        RenderLock lock(*this);
+        const int next = ui::focusStep(page_, static_cast<int>(pages_.size()),
+                                       ui::sideStep(key.kind == Key::Right, rtl()), !key.repeat);
+        if (next < 0 || next == page_) return;
+        page_ = next;
+      }
+      requestUpdate();
+      return;
+    }
+    case Key::Confirm: {
+      ui::Hit hit{};
+      {
+        RenderLock lock(*this);
+        const int at = focus_.find(hits_, keys::skip);
+        if (at < 0) return;
+        hit = hits_.at(at);
+      }
+      if (hit.id == HitUpdate) {
+        update();
+      } else if (hit.id == HitDay) {
+        jumpTo(hit.value);
+      }
+      return;
+    }
+    default:
+      return;  // Back: loop()
+  }
+}
+
+// The ring: Update's as a button's (CfFocus.h ringOn()). A day's: the strip's days touch and their names nearly fill
+// them (Arabic), so its sides stand on the cell's edges, a px either side, in the gap between two names; its top and
+// foot 1 px off the strip's frame, outside it. Today's black cell gets a line of paper 2 px inside it as well (a dark
+// key's, CfFocus.h keyRing()).
+void CalendarActivity::drawRing() {
+  if (!ui::focusShown()) return;
+  const int at = focus_.settle(hits_, keys::skip);
+  if (at < 0) return;
+  const ui::Hit& h = hits_.at(at);
+  if (h.id != HitDay) {
+    ui::ringOn(renderer, h);
+    return;
+  }
+  ui::focusRing(renderer, h.x - 1, h.y - 1 - ui::kFocusLine, h.w + 3, h.h + 2 * (1 + ui::kFocusLine));
+  if (h.value != 0) return;
+  // Today's cell is black from 2 px under the strip's top to 2 px over its foot (drawStrip()).
+  constexpr int kIn = 2;
+  constexpr int kT = 2;
+  const int x = h.x + kIn;
+  const int y = h.y + 2 + kIn;
+  const int w = h.w - 2 * kIn;
+  const int hh = h.h - 4 - 2 * kIn;
+  renderer.fillRect(x, y, w, kT, false);
+  renderer.fillRect(x, y + hh - kT, w, kT, false);
+  renderer.fillRect(x, y, kT, hh, false);
+  renderer.fillRect(x + w - kT, y, kT, hh, false);
 }
 
 // --- Drawing ----------------------------------------------------------------------------------------------------
@@ -427,6 +523,7 @@ void CalendarActivity::render(RenderLock&&) {
     }
   }
   drawFooter();
+  drawRing();  // keys alone (none on a touch reader)
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

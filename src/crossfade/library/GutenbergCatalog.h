@@ -11,13 +11,16 @@
 //  - lists: /ebooks/search.opds/?query=<q>&sort_order=downloads|release_date, /ebooks/bookshelf/<id>.opds,
 //    /ebooks/author/<id>.opds: 25 entries a page, a rel="next" link for the next 25 (start_index=26). An entry
 //    carries only the book's number, its title and its author (in <content>). Each also carries its thumbnail as a
-//    1.8 KB data: address (about 45 KB of a 56 KB page): it is passed over as it is read and never kept. Searches
-//    begin with entries that are not books ("Authors", "Subjects"), and an author's list with a "See also" link:
-//    left out (only /ebooks/<number>.opds entries are books).
+//    1.8 KB data: address (about 45 KB of a 56 KB page): a type icon, the same for every text, image or data item
+//    and a loudspeaker for a sound recording (audiobooks, music). It is passed over as it is read and never kept;
+//    the loudspeaker's entries are left out (checked 2026-12-20: nothing else in a list tells them apart, and a
+//    list says nothing of rights or files). Searches begin with entries that are not books ("Authors",
+//    "Subjects"), and an author's list with a "See also" link: left out (only /ebooks/<number>.opds entries are
+//    books).
 //  - a book: /ebooks/<id>.opds (2 to 14 KB), up to two entries, the edition without images first, then the one with
 //    images: the summary (in the XHTML <content>, the paragraph that starts "Summary:"), the subjects (LCSH
-//    categories), the language, <rights>, the EPUB of each edition with its size in bytes (length), the cover, and
-//    related lists (the author's).
+//    categories), its type (DCMIType: Text, Sound, StillImage, Image, Dataset...), the language, <rights>, the EPUB
+//    of each edition with its size in bytes (length), the cover, and related lists (the author's).
 //  - the query words of their search: l.<language>, s.<subject>, a.<author>.
 // Their terms for apps that use the feed: a user-agent with a contact address (cf::about::userAgent()), no more
 // requests than a person browsing (one per action, nothing fetched ahead, no covers in lists), files downloaded as
@@ -32,6 +35,9 @@ constexpr size_t kAuthorBytes = 100;
 constexpr size_t kSummaryBytes = 1600;
 constexpr size_t kUrlBytes = 192;
 constexpr uint64_t kMaxBookBytes = 64ull * 1024 * 1024;  // a larger EPUB is not downloaded
+// A list page that showed nothing because every book on it was left out: the screens ask for the next one at once,
+// this many times at most for one action (followOn()).
+constexpr int kFollowPages = 3;
 
 // The parsers' and lists' memory (device: PSRAM). Defaults to malloc / realloc / free.
 void setAllocator(void* (*alloc)(size_t), void* (*grow)(void*, size_t), void (*release)(void*));
@@ -58,6 +64,8 @@ class BookList {
   Entry& at(int i) { return items_[i]; }
   // A new entry at the end; nullptr when the list is full (kMaxEntries) or there is no memory.
   Entry* add();
+  // The entries with that number taken out, the rest moved up. The first one's index, -1 when there was none.
+  int removeId(uint32_t id);
   // The next page's address ("" when the catalogue said there is none, or the list is full).
   const char* next() const { return more() ? next_ : ""; }
   void setNext(const char* url);
@@ -86,6 +94,7 @@ struct Book {
   char subjects[2][64] = {};       // the first two plain subjects ("Science fiction"; none with " -- ")
   char rights[96] = {};
   bool copyrighted = false;        // <rights> says so: nothing is offered for download
+  char type[16] = {};              // DCMIType: "Text" when one of them says so, else the first; "" none given
   Edition text;                    // without images
   Edition images;                  // with images
   char cover[kUrlBytes] = {};      // the medium cover (about 200 x 300, 20 to 45 KB)
@@ -111,7 +120,14 @@ class FeedReader {
   bool sawFeed() const { return sawFeed_; }
   int added() const { return added_; }      // books added to the list by this answer
   int skipped() const { return skipped_; }  // entries that are not books
+  int leftOut() const { return leftOut_; }  // books left out: sound recordings, and the numbers hide() names
   const char* error() const { return error_; }
+  // A list's books with these numbers are left out (books whose page said they cannot be downloaded). The array is
+  // the caller's and must outlive the reading.
+  void hide(const uint32_t* ids, int count) {
+    hidden_ = ids;
+    hiddenCount_ = count;
+  }
 
  private:
   enum class Field : uint8_t { None, Id, Title, Content, Rights, Language, Name, Para };
@@ -140,12 +156,20 @@ class FeedReader {
   bool bufSpace_ = false;  // a space is owed before the next letter
   Entry cur_;
   uint32_t curLinkId_ = 0;
+  bool curSound_ = false;  // the entry's thumbnail is the loudspeaker
   bool broken_ = false;
   bool sawFeed_ = false;
   int added_ = 0;
   int skipped_ = 0;
+  int leftOut_ = 0;
+  const uint32_t* hidden_ = nullptr;
+  int hiddenCount_ = 0;
   const char* error_ = "";
 };
+
+// A list's answer, read whole, showed nothing although it had books (all left out) and names a next page: worth
+// asking for that next page straight away (kFollowPages at most), so a list does not open on, or turn to, nothing.
+bool followOn(const FeedReader& reader, const BookList& list);
 
 // ---- Addresses ------------------------------------------------------------------------------------------------
 
@@ -208,9 +232,13 @@ void sizeNumber(uint64_t bytes, char* out, size_t cap);
 // What has come of a download so far: "0.0" before the first 50 KB, as the number above after.
 void progressNumber(uint64_t bytes, char* out, size_t cap);
 // The edition a choice downloads: 0 text only, 1 with images. nullptr when there is none to download (copyrighted,
-// no EPUB, or over kMaxBookBytes).
+// not text, no EPUB, or over kMaxBookBytes).
 const Edition* chosen(const Book& b, int choice);
 bool downloadable(const Edition& e);
+// A book to read: the catalogue's type is text (or not given).
+bool isText(const Book& b);
+// One of its editions can be downloaded (chosen() of either).
+bool readable(const Book& b);
 // The choice a page opens with: text only when there is one, else with images.
 int firstChoice(const Book& b);
 // The "1–5 / 25+" count of a list page.

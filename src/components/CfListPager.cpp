@@ -66,6 +66,20 @@ bool measurable(const fui::ListProps& props) {
   return props.items && props.itemsWindowFirst == 0 && props.itemsWindowCount == 0;
 }
 
+// Whether row `index` can take the keys' focus: not a section label, not a row that is off. A row outside the items
+// window is not known here and counts as one that can.
+bool focusable(const fui::ListProps& props, const int index, fui::ListItem& scratch) {
+  const fui::ListItem* item = cflist::itemAt(props, index, scratch);
+  return !item || (!item->isHeader && item->enabled);
+}
+
+// The row the focus rests on: `row` held to the list, passed on in direction dir while it cannot take it, round past
+// the end for a press (wrap), stopping at the end for a held key (cf::ui::focusRest()).
+int focusRestRow(const fui::ListProps& props, const int count, const int row, const int dir, const bool wrap) {
+  fui::ListItem scratch;
+  return cf::ui::focusRest(row, count, dir, wrap, [&](const int r) { return focusable(props, r, scratch); });
+}
+
 // A row as draw() lays it out, its section label included.
 int rowHeight(const fui::ListItem* item, const int index, const CfListPager::RowInfo& info) {
   if (!item) return cf::ui::itemRowHeight(false);
@@ -122,18 +136,41 @@ void CfListPager::sync(fui::ListProps& props, fui::ListNav& nav, const int top, 
     return p;
   };
 
+  // Keys (no touchscreen): the selection is the focus, always on a row that can take it.
+  const bool focus = cf::ui::focusShown() && count > 0;
   int selected = nav.selected.load() - selectionOffset;
+  bool follow = nav.followOnBuild.exchange(false);
+  if (focus) {
+    const int rest = focusRestRow(props, count, selected, focusDir_.load(), focusWrap_.load());
+    if (rest != selected) {
+      int expected = selected + selectionOffset;
+      nav.selected.compare_exchange_strong(expected, rest + selectionOffset);
+      selected = rest;
+      follow = true;
+    }
+  }
   if (selected >= count) selected = count - 1;
   int page = std::min(page_, pages - 1);
-  if (nav.followOnBuild.exchange(false) && selected >= 0) page = pageOf(selected);
+  if (follow && selected >= 0) page = pageOf(selected);
+  const int pageBefore = page;
   const int step = step_.exchange(0);
+  const bool focusToPage = step != 0 && focusToPage_.exchange(false);
   if (step == kNextWrapping) {
     page = page + 1 < pages ? page + 1 : 0;
+  } else if (step == kPreviousWrapping) {
+    page = page > 0 ? page - 1 : pages - 1;
   } else if (step != 0) {
     page = std::max(0, std::min(pages - 1, page + step));
   }
   const int start = std::min(startOf(page), std::max(0, count));
   const int end = page + 1 < pages ? std::min(count, startOf(page + 1)) : count;
+  if (focus && focusToPage && page != pageBefore) {
+    // A key turned the page: the focus goes to its first row that can take it.
+    const int first = focusRestRow(props, count, start, 1, true);
+    int expected = selected + selectionOffset;
+    if (nav.selected.compare_exchange_strong(expected, first + selectionOffset)) selected = first;
+  }
+  focusRow_ = focus && selected >= start && selected < end ? selected : -1;
   page_ = page;
   pages_ = pages;
   end_ = end;

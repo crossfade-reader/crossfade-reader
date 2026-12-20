@@ -125,6 +125,9 @@ constexpr const uint8_t* kMenuInk = kMenuSteps;
 #endif
 
 std::atomic<bool> g_carouselWipe{false};
+// 8a: the target the keys' focus was on when Home was left, so that Back from a section lands on it again.
+ui::Hit g_homeFocus{};
+bool g_homeFocusSet = false;
 std::atomic<bool> g_fullCleanNext{false};  // a player screen has just closed: Home's next frame is a full refresh
 std::atomic<MenuFade> g_menuFade{MenuFade::Eighths};  // the Home words (CMD:FADE EIGHTHS|SIX|PAIRS)
 bool carouselWipe() { return g_carouselWipe.load(); }
@@ -222,11 +225,21 @@ void CfHomeActivity::onEnter() {
   if (SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_INDEX) index::shortcuts();
   memset(tilePage_, 0, sizeof(tilePage_));
   lastMinute_ = -1;
+  // 8a, keys: the focus where it was when Home was left; at first the cover (Fade, Solid) or Continue.
+  const bool carousel = SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_FADE ||
+                        SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_SOLID;
+  if (g_homeFocusSet) {
+    focus_.focus().focusOn(g_homeFocus.id, g_homeFocus.value);
+  } else {
+    focus_.focus().focusOn(carousel ? HitCentre : HitRecent, 0);
+  }
   requestUpdate();
 }
 
 void CfHomeActivity::onExit() {
   Activity::onExit();
+  // (The activity manager holds the render lock here.)
+  g_homeFocusSet = focus_.focus().current(g_homeFocus) || g_homeFocusSet;
   for (auto& t : thumbs_) t.release();
   free(items_);
   items_ = nullptr;
@@ -528,6 +541,9 @@ void CfHomeActivity::loop() {
     return;
   }
 
+  // 8a: a reader without a touchscreen works Home with the keys.
+  if (ui::focusShown() && homeKeys()) return;
+
   // Carousel: a sideways swipe above the rule moves one item.
   int sx = 0;
   int sy = 0;
@@ -557,48 +573,9 @@ void CfHomeActivity::loop() {
     }
     if (found) {
       haptic_feedback::touchAction();
-      switch (hit.id) {
-        case HitCentre:
-          resumeCentre();
-          return;
-        case HitLeft:
-          move(-1);
-          return;
-        case HitRight:
-          move(1);
-          return;
-        case HitMenu:
-          openMenu(static_cast<Menu>(hit.value));
-          return;
-        case HitPlayPause:
-          np_.tapButton();
-          requestUpdate();
-          return;
-        case HitClosePlayer:
-          np_.tapClose();
-          cleanNext_ = true;  // the bar leaves a ghost where it was
-          requestUpdate();
-          return;
-        case HitNowPlaying:
-          NowPlayingBar::tapText();
-          return;
-        case HitTile:
-          tapTile(hit.value);
-          return;
-        case HitRecent:
-          resumeItem(hit.value);
-          return;
-        case HitWeather:
-          openWeather();
-          return;
-        case HitShortcut:
-          openShortcut(hit.value);
-          return;
-        case HitCalendar:
-          openCalendar();
-          return;
-        default:
-          break;
+      if (hit.id >= HitCentre && hit.id <= HitCalendar) {
+        tapHit(hit);
+        return;
       }
     }
   }
@@ -660,13 +637,16 @@ void CfHomeActivity::loop() {
     requestUpdate();
   }
 
-  if (theme == CrossPointSettings::CF_HOME_FADE || theme == CrossPointSettings::CF_HOME_SOLID) {
-    ButtonNavigator::onNextPress([this] { move(1); });
-    ButtonNavigator::onPreviousPress([this] { move(-1); });
-  }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    resumeCentre();
-    return;
+  // The side buttons of a touch reader turn the carousel and Confirm resumes its centre (keys alone: homeKeys()).
+  if (!ui::focusShown()) {
+    if (theme == CrossPointSettings::CF_HOME_FADE || theme == CrossPointSettings::CF_HOME_SOLID) {
+      ButtonNavigator::onNextPress([this] { move(1); });
+      ButtonNavigator::onPreviousPress([this] { move(-1); });
+    }
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      resumeCentre();
+      return;
+    }
   }
 
   // The now-playing bar follows the player (a song change, pause, the end).
@@ -699,6 +679,7 @@ void CfHomeActivity::render(RenderLock&&) {
   }
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   {
     // A larger screen's Home has its text one size up (CfScale.h); the top bar and the now-playing bar keep theirs.
@@ -716,7 +697,9 @@ void CfHomeActivity::render(RenderLock&&) {
     }
   }
 
-  np_.draw(renderer, hits_, HitNowPlaying, HitPlayPause, HitClosePlayer);
+  const bool keys = ui::focusShown();
+  np_.draw(renderer, hits_, HitNowPlaying, HitPlayPause, HitClosePlayer, keys ? &ringBoxes_ : nullptr);
+  if (keys) focus_.ring(renderer, hits_, &ringBoxes_);
 
   const bool clean = cleanNext_.exchange(false);
   // Back from a player (the wheel's rings and the cover ghost through a half refresh): one full refresh.
@@ -762,6 +745,13 @@ void CfHomeActivity::renderCarousel() {
     renderer.fillRect(sx, l.top, l.h, l.h, false);
     drawCentre(renderer, thumbs_[c], items_[c], sx, l.top, l.h);
     hits_.add(sx, l.top, l.h, l.h, HitCentre);
+    if (ui::focusShown()) {
+      // The keys' ring hugs the cover as drawn, in the slot's air (clear of the side stacks).
+      int bx = 0, by = 0, bw = 0, bh = 0;
+      centreBox(thumbs_[c], items_[c], sx, l.top, l.h, bx, by, bw, bh);
+      const int out = std::min(ui::kFocusOut, std::max(ui::kFocusLine, bx - sx));
+      ringBoxes_.add(bx - out, by - out, bw + 2 * out, bh + 2 * out, HitCentre);
+    }
     const int maxW = ui::screenW() - 2 * ui::kStatusSide;
     textCenter(renderer, titleFace, midX, baseline(titleFace, titleTop), items_[c].title, kInk, maxW);
     textCenter(renderer, subFace, midX, baseline(subFace, titleTop + lineBox(titleFace) - 2), items_[c].subtitle, kGrey,
@@ -797,9 +787,15 @@ void CfHomeActivity::renderCarousel() {
   const int rowH = l.rowH;
   for (int i = 0; i < static_cast<int>(Menu::Count); ++i) {
     const int top = l.menuTop + i * rowH;
-    ui::textFrom(renderer, word, ui::kStatusSide, baseline(word, top + (rowH - lineBox(word)) / 2), menuLabel(i),
-                 menuLevel(renderer, i), innerW);
+    const int tw = ui::textFrom(renderer, word, ui::kStatusSide, baseline(word, top + (rowH - lineBox(word)) / 2),
+                                menuLabel(i), menuLevel(renderer, i), innerW);
     hits_.add(ui::kStatusSide, top, innerW, rowH, HitMenu, i);
+    // The keys' ring goes around the word, not the whole row.
+    if (ui::focusShown()) {
+      constexpr int kPadX = 10;
+      const int w = std::min(tw, innerW) + 2 * kPadX;
+      ringBoxes_.add(ui::mx(ui::kStatusSide - kPadX, w), top + 2, w, rowH - 4, HitMenu, i);
+    }
   }
 }
 
@@ -830,6 +826,10 @@ void CfHomeActivity::renderTiles() {
     y += paragraph(renderer, tf, textX, baseline(tf, y), textW, lineBox(tf), item.title, 2) * lineBox(tf) + s.px(2);
     ui::textStart(renderer, sf, textX, textW, baseline(sf, y), item.subtitle, kInk, textW);
     hits_.add(x, continueTop, ui::screenW() - 2 * x, coverH, HitRecent, 0);
+    if (ui::focusShown()) {
+      const int out = ui::kFocusOut;
+      ringBoxes_.add(x - out, continueTop - out, ui::screenW() - 2 * x + 2 * out, coverH + 2 * out, HitRecent, 0);
+    }
   } else {
     frame(renderer, x, continueTop, coverW, coverH, 2, kLight);
     ui::textStart(renderer, tf, textX, textW, baseline(tf, continueTop + s.px(30)), tr(STR_CF_NOTHING_YET), kInk,
@@ -852,6 +852,11 @@ void CfHomeActivity::renderTiles() {
     tiles::content(e, tilePage_[p.index], *c);
     tiles::draw(renderer, p, e, *c, tilePage_[p.index]);
     hits_.add(p.x, p.y, p.w, p.h, HitTile, p.index);
+    // The keys' ring: round the tile and its border, whatever its size.
+    if (ui::focusShown()) {
+      ringBoxes_.add(p.x - ui::kFocusOut, p.y - ui::kFocusOut, p.w + 2 * ui::kFocusOut, p.h + 2 * ui::kFocusOut, HitTile,
+                     p.index);
+    }
   }
   free(c);
 }
@@ -1087,6 +1092,12 @@ void CfHomeActivity::renderIndex() {
       const int nameBase = k == 0 ? base : baseline(steps[k], top + (rowH - lineBox(steps[k])) / 2);
       ui::textFrom(renderer, steps[k], cx + kNumberW, nameBase, name, kInk, colW - kNumberW);
       hits_.add(ui::mx(cx, colW), top, colW, rowH, cell.shortcut ? HitShortcut : HitMenu, cell.index);
+      if (ui::focusShown()) {
+        // The keys' ring: the cell's band, a little wider (the rule above the table stays clear).
+        constexpr int kPad = 8;
+        ringBoxes_.add(ui::mx(cx - kPad, colW + 2 * kPad), top, colW + 2 * kPad, rowH,
+                       cell.shortcut ? HitShortcut : HitMenu, cell.index);
+      }
     }
   }
 }
@@ -1220,16 +1231,8 @@ void CfHomeActivity::tapTile(const int index) {
         }
         break;
       }
-      // A tap fetches now (the arrivals, and whatever else is set up), as a Wi-Fi session: it runs at once even
-      // over music, and ends with a quiet restart back to Home. The tiles say "Updating" meanwhile.
-      tiles::setUpdating(true);
-      requestUpdateAndWait();
-      const cosmos::RefreshResult result = cosmos::refresh();
-      tiles::setUpdating(false);
-      LOG_INF("CFHOME", "widgets refresh: %s", cosmos::resultText(result));
-      (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
-      cleanNext_ = true;
-      requestUpdate();
+      // A tap fetches now (the arrivals, and whatever else is set up).
+      fetchWidgets();
       break;
     }
     case tiles::Kind::Todo:
@@ -1248,27 +1251,10 @@ void CfHomeActivity::tapTile(const int index) {
             });
           }
           break;
-        case tiles::CalendarTap::Fetch: {
-          // "Tap to load", "Tap to retry": the only taps on the tile that fetch. The tiles say "Updating" meanwhile.
-          tiles::setUpdating(true);
-          requestUpdateAndWait();
-#ifdef SIMULATOR
-          // No Wi-Fi there: straight to the calendars (they are read from the sample card).
-          calendar::fetchAll();
-#else
-          // The widget fetch takes the calendars along in its one Wi-Fi session, and ends with a quiet restart back
-          // to Home.
-          const cosmos::RefreshResult result = cosmos::refresh();
-          LOG_INF("CFHOME", "calendar tile refresh: %s", cosmos::resultText(result));
-          (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
-#endif
-          tiles::setUpdating(false);
-          calendarVersion_ = calendar::version();
-          tilePage_[index] = 0;
-          cleanNext_ = true;
-          requestUpdate();
+        case tiles::CalendarTap::Fetch:
+          // "Tap to load", "Tap to retry": the only taps on the tile that fetch.
+          fetchCalendars(index);
           break;
-        }
         case tiles::CalendarTap::Open:
           openCalendar(day);
           break;
@@ -1277,6 +1263,238 @@ void CfHomeActivity::tapTile(const int index) {
     }
     default:
       break;
+  }
+}
+
+// The widget fetch, as a Wi-Fi session: it runs at once even over music, and ends with a quiet restart back to Home.
+// The tiles say "Updating" meanwhile.
+void CfHomeActivity::fetchWidgets() {
+  tiles::setUpdating(true);
+  requestUpdateAndWait();
+  const cosmos::RefreshResult result = cosmos::refresh();
+  tiles::setUpdating(false);
+  LOG_INF("CFHOME", "widgets refresh: %s", cosmos::resultText(result));
+  (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
+  cleanNext_ = true;
+  requestUpdate();
+}
+
+// The calendars, for the Calendar tile at `tileIndex` (its first page afterwards). The tiles say "Updating" meanwhile.
+void CfHomeActivity::fetchCalendars(const int tileIndex) {
+  tiles::setUpdating(true);
+  requestUpdateAndWait();
+#ifdef SIMULATOR
+  // No Wi-Fi there: straight to the calendars (they are read from the sample card).
+  calendar::fetchAll();
+#else
+  // The widget fetch takes the calendars along in its one Wi-Fi session, and ends with a quiet restart back to Home.
+  const cosmos::RefreshResult result = cosmos::refresh();
+  LOG_INF("CFHOME", "calendar tile refresh: %s", cosmos::resultText(result));
+  (void)net::takeLeave();  // 7b2: Back or Home on Home ended it; Home stays
+#endif
+  tiles::setUpdating(false);
+  calendarVersion_ = calendar::version();
+  if (tileIndex >= 0 && tileIndex < static_cast<int>(sizeof(tilePage_))) tilePage_[tileIndex] = 0;
+  cleanNext_ = true;
+  requestUpdate();
+}
+
+void CfHomeActivity::tapHit(const ui::Hit& hit) {
+  switch (hit.id) {
+    case HitCentre:
+      resumeCentre();
+      return;
+    case HitLeft:
+      move(-1);
+      return;
+    case HitRight:
+      move(1);
+      return;
+    case HitMenu:
+      openMenu(static_cast<Menu>(hit.value));
+      return;
+    case HitPlayPause:
+      np_.tapButton();
+      requestUpdate();
+      return;
+    case HitClosePlayer:
+      np_.tapClose();
+      cleanNext_ = true;  // the bar leaves a ghost where it was
+      requestUpdate();
+      return;
+    case HitNowPlaying:
+      NowPlayingBar::tapText();
+      return;
+    case HitTile:
+      tapTile(hit.value);
+      return;
+    case HitRecent:
+      resumeItem(hit.value);
+      return;
+    case HitWeather:
+      openWeather();
+      return;
+    case HitShortcut:
+      openShortcut(hit.value);
+      return;
+    case HitCalendar:
+      openCalendar();
+      return;
+    default:
+      return;
+  }
+}
+
+// --- 8a: the keys (a reader without a touchscreen) ------------------------------------------------------------------
+
+bool CfHomeActivity::skipTarget(const ui::Hit& hit, const void*) {
+  // The carousel's side stacks: Left and Right turn the carousel.
+  return hit.id == HitLeft || hit.id == HitRight;
+}
+
+// The walk's order on Tiles and Index (CfFocus.h walkStep(); within a rank, top to bottom, then from the start edge).
+int CfHomeActivity::walkRank(const ui::Hit& hit, const void*) {
+  constexpr int kBar = 3000;
+  const bool bar = hit.id == HitNowPlaying || hit.id == HitPlayPause || hit.id == HitClosePlayer;
+  if (bar) return kBar;
+  if (SETTINGS.cfHomeTheme == CrossPointSettings::CF_HOME_TILES) {
+    // The Continue block first, then the tiles.
+    return hit.id == HitRecent ? 0 : 1;
+  }
+  // Index: the table's cells by their printed number ("01" is 1), after everything over the table.
+  if (hit.id == HitShortcut || hit.id == HitMenu) {
+    const index::Table table = index::table(index::shortcuts().count);
+    const bool shortcut = hit.id == HitShortcut;
+    for (int col = 0; col < 2; ++col) {
+      const index::Cell* cells = col == 0 ? table.left : table.right;
+      const int n = col == 0 ? table.nLeft : table.nRight;
+      for (int i = 0; i < n; ++i) {
+        if (cells[i].shortcut == shortcut && cells[i].index == hit.value) return 1000 + cells[i].number;
+      }
+    }
+    return 1999;
+  }
+  return 0;
+}
+
+bool CfHomeActivity::homeKeys() {
+  const uint8_t theme = SETTINGS.cfHomeTheme;
+  const bool carousel = theme == CrossPointSettings::CF_HOME_FADE || theme == CrossPointSettings::CF_HOME_SOLID;
+  // Tiles: Confirm held refreshes the focused tile; its release is then no tap (wasLongPressed() takes it). Held on
+  // anything else (the Continue block, the now-playing bar): what a short Confirm there does, rather than nothing.
+  if (theme == CrossPointSettings::CF_HOME_TILES &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, kTileRefreshMs)) {
+    ui::Hit hit{};
+    bool onTile = false;
+    bool onOther = false;
+    {
+      RenderLock lock(*this);
+      onTile = focus_.focus().current(hit) && hit.id == HitTile;
+      if (!onTile) {
+        const int i = focus_.focus().find(hits_, skipTarget, this);
+        if (i >= 0) {
+          hit = hits_.at(i);
+          onOther = true;
+        }
+      }
+    }
+    if (onTile) {
+      refreshTile(hit.value);
+    } else if (onOther) {
+      tapHit(hit);
+    }
+    return true;
+  }
+  if (!carousel) {
+    // Tiles and Index: Up/Down walk the outline block to block; Left/Right turn the outlined tile's pages.
+    using Key = ui::FocusKey::Kind;
+    const ui::FocusKey key = walkKeys_.poll(mappedInput, millis());
+    if (key.kind == Key::None) return false;
+    if (key.kind == Key::Back) return true;  // Home is where Back ends
+    ui::Hit at{};
+    bool onBar = false;
+    {
+      RenderLock lock(*this);
+      const int i = focus_.focus().find(hits_, skipTarget, this);
+      if (i < 0) {
+        // Nothing outlined yet: the first block is the move.
+        if (focus_.focus().settle(hits_, skipTarget, this) >= 0) requestUpdate();
+        return true;
+      }
+      at = hits_.at(i);
+      onBar = at.id == HitNowPlaying || at.id == HitPlayPause || at.id == HitClosePlayer;
+      if (key.kind == Key::Up || key.kind == Key::Down) {
+        const int to = ui::walkStep(hits_, i, key.kind == Key::Down ? 1 : -1, !key.repeat, rtl(), walkRank, this,
+                                    skipTarget, this);
+        if (to < 0 || to == i) return true;
+        focus_.focus().focusOn(hits_.at(to).id, hits_.at(to).value);
+        requestUpdate();
+        return true;
+      }
+      if ((key.kind == Key::Left || key.kind == Key::Right) && onBar) {
+        // The now-playing bar: Left/Right move along it, as before.
+        if (focus_.focus().move(hits_, key.kind == Key::Right ? ui::FocusDir::Right : ui::FocusDir::Left, false,
+                                skipTarget, this) >= 0) {
+          requestUpdate();
+        }
+        return true;
+      }
+    }
+    switch (key.kind) {
+      case Key::Left:
+      case Key::Right:
+        // The outlined tile's pages, in place and round (Right the next, as a swipe to the left; not mirrored, as the
+        // swipe is not). A block of one page: nothing.
+        if (at.id == HitTile) turnTilePage(at.value, key.kind == Key::Right ? 1 : -1);
+        return true;
+      case Key::Confirm:
+        tapHit(at);
+        return true;
+      default:
+        return true;
+    }
+  }
+  // Fade and Solid: Left and Right turn the carousel, except in the now-playing bar, where they move along it.
+  bool onBar = false;
+  {
+    RenderLock lock(*this);
+    ui::Hit hit{};
+    onBar = focus_.focus().current(hit) &&
+            (hit.id == HitNowPlaying || hit.id == HitPlayPause || hit.id == HitClosePlayer);
+  }
+  const ui::FocusPass p = focus_.pass(mappedInput, hits_, !carousel || onBar);
+  switch (p.kind) {
+    case ui::FocusPass::Kind::Moved:
+      requestUpdate();
+      return true;
+    case ui::FocusPass::Kind::Side:
+      // The carousel is not mirrored right to left: Right brings in the right stack, as a tap on it does.
+      if (carousel && !onBar) move(p.right ? 1 : -1);
+      return true;
+    case ui::FocusPass::Kind::Tap:
+      tapHit(p.hit);
+      return true;
+    case ui::FocusPass::Kind::Back:
+      return true;  // Home is where Back ends
+    case ui::FocusPass::Kind::None:
+      break;
+  }
+  return false;
+}
+
+// Confirm held on a Tiles tile: a widget whose data comes over Wi-Fi fetches it now (the calendars for the Calendar
+// tile), as its own Update or "Tap to load" would; any other tile is drawn again on a clean refresh.
+void CfHomeActivity::refreshTile(const int index) {
+  const tiles::Layout& layout = tiles::layout();
+  if (index < 0 || index >= layout.count) return;
+  const tiles::Kind kind = layout.e[index].kind;
+  if (kind == tiles::Kind::Calendar) {
+    fetchCalendars(index);
+  } else if (tiles::needsWifi(kind)) {
+    fetchWidgets();
+  } else {
+    cleanNext_ = true;
+    requestUpdate();
   }
 }
 
@@ -1290,17 +1508,21 @@ bool CfHomeActivity::swipeTile(const int x, const int y, const int delta) {
     if (!h || h->id != HitTile) return false;
     hit = *h;
   }
+  return turnTilePage(hit.value, delta);
+}
+
+bool CfHomeActivity::turnTilePage(const int index, const int delta) {
   const tiles::Layout& layout = tiles::layout();
-  if (hit.value < 0 || hit.value >= layout.count || !tiles::isWidget(layout.e[hit.value].kind)) return false;
+  if (index < 0 || index >= layout.count || !tiles::isWidget(layout.e[index].kind)) return false;
   auto* c = static_cast<tiles::Content*>(heap_caps_malloc(sizeof(tiles::Content), MALLOC_CAP_SPIRAM));
   if (!c) return false;
-  tiles::content(layout.e[hit.value], 0, *c);
+  tiles::content(layout.e[index], 0, *c);
   const int pages = c->pages;
   free(c);
   if (pages <= 1) return false;
   {
     RenderLock lock(*this);
-    tilePage_[hit.value] = static_cast<uint8_t>((tilePage_[hit.value] % pages + pages + delta) % pages);
+    tilePage_[index] = static_cast<uint8_t>((tilePage_[index] % pages + pages + delta) % pages);
   }
   if (++movesSinceClean_ >= 5) {
     movesSinceClean_ = 0;

@@ -134,7 +134,19 @@ Box dialogCard(const GfxRenderer& r, const char* title, const char* item, const 
                            ? std::max(1, static_cast<int>(r.wrappedText(mf.id, message, innerW, 4, mf.style).size()))
                            : 0;
   const bool sideBySide = count <= 2;
-  const int buttonsH = count <= 0 ? 0 : sideBySide ? kButtonH : count * kButtonH + (count - 1) * 10;
+  // A label too wide for its button takes two lines in a taller button (buttonHeight(r, w, label)); two side by
+  // side stay as tall as each other.
+  const int pairW = count == 1 ? innerW : (innerW - kButtonGap) / 2;
+  int pairH = kButtonH;
+  int buttonsH = 0;
+  for (int i = 0; i < count; ++i) {
+    if (sideBySide) {
+      pairH = std::max(pairH, buttonHeight(r, pairW, buttons[i].label));
+      buttonsH = pairH;
+    } else {
+      buttonsH += buttonHeight(r, innerW, buttons[i].label) + (i > 0 ? 10 : 0);
+    }
+  }
   int h = 2 + kPad + titleLines * titleStep + (itemLines ? 4 + itemLines * itemStep : 0) +
           (msgLines ? 6 + msgLines * msgStep : 0) + (count > 0 ? 18 + buttonsH : 0) + kPad + 2;
   const int y = std::max(kListTop, (screenH() - h) / 2 - 20);
@@ -160,15 +172,17 @@ Box dialogCard(const GfxRenderer& r, const char* title, const char* item, const 
     for (int i = 0; i < count; ++i) {
       DialogButton& b = buttons[i];
       if (sideBySide) {
-        b.w = count == 1 ? innerW : (innerW - kButtonGap) / 2;
+        b.w = pairW;
         b.x = mx(innerX + i * (b.w + kButtonGap), b.w);
         b.y = yy;
+        b.h = pairH;
       } else {
         b.w = innerW;
         b.x = innerX;
-        b.y = yy + i * (kButtonH + 10);
+        b.y = yy;
+        b.h = buttonHeight(r, innerW, b.label);
+        yy += b.h + 10;
       }
-      b.h = kButtonH;
       button(r, b.x, b.y, b.w, b.h, b.label ? b.label : "", b.filled);
     }
   }

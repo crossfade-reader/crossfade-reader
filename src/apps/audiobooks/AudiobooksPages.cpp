@@ -354,6 +354,9 @@ void AudiobooksApp::drawListHeader() {
   if (dw) drawDownloadsButton(bx - 10 - dw, by, dw);
   const int shownX = mirrorX(d_, bx, kButton);
   thickRect(d_, shownX, by, kButton, kButton, 2, true);
+  // Keys alone (AudiobooksKeys.cpp): the two buttons are targets of the ring.
+  if (dw) keys_.add(mirrorX(d_, bx - 10 - dw, dw), by, dw, kButton, kKeyDownloads);
+  keys_.add(shownX, by, kButton, kButton, kKeyView);
   const int ix = shownX + (kButton - 24) / 2;
   const int iy = by + (kButton - 24) / 2;
   if (prefs_.grid) {
@@ -371,6 +374,9 @@ void AudiobooksApp::drawSegments() {
   const char* labels[model::kSortCount] = {tr(STR_LIBRARY_TAB_RECENT), tr(STR_LIBRARY_TAB_TITLE),
                                            tr(STR_LIBRARY_TAB_AUTHOR)};
   thickRect(d_, kPageMargin, sy, sw, model::kSegH, 2, true);
+  // Keys alone: the bar is one target (Left/Right choose a segment, Confirm turns the chosen one round); its ring
+  // stands clear of the bar's frame.
+  keys_.add(kPageMargin, sy - cf::ui::kFocusOut, sw, model::kSegH + 2 * cf::ui::kFocusOut, kKeySegments);
   const int sel = static_cast<int>(prefs_.sort);
   for (int i = 0; i < model::kSortCount; i++) {
     const int cx = kPageMargin + sw * i / model::kSortCount;
@@ -405,6 +411,7 @@ void AudiobooksApp::drawSegments() {
 // rule under it; in the rows' title face, so it grows with the text.
 void AudiobooksApp::drawFindRow(const int y) {
   findRow(d_, width_, y, layout_.findH, titleFace(), tr(STR_AUDIO_FIND_AUDIOBOOKS));
+  keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, layout_.findH, kKeyFind);
 }
 
 // A row's play button: outlined with a black triangle; while this book plays, solid with white bars.
@@ -511,6 +518,7 @@ void AudiobooksApp::drawGrid() {
     const int y = layout_.gridTop + (k / g.cols) * g.pitch;
     const int cellX = mirrorX(d_, x, g.cell);
     if (!cover(d_, b.cover, cellX, y, g.cell, false, audio::blankart::Kind::Audiobook)) covers_.want(b.cover, g.cell);
+    keys_.add(cellX, y, g.cell, g.cell, kKeyCell, k);  // keys alone: the cover
     const auto lines = wrapCut(d_, f, b.title, g.cell, 2);
     int ty = y + g.cell + 8;
     for (const auto& l : lines) {
@@ -554,6 +562,7 @@ void AudiobooksApp::drawEmpty() {
   const int blockH = layout_.titleLine + 2 + static_cast<int>(note.size()) * layout_.metaLine;
   const int h = std::max(78, blockH + 24);
   transferSign(d_, mirrorX(d_, kPageMargin + (model::kCover - 28) / 2, 28), y + (h - 28) / 2, 28);
+  keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyTransfer);  // keys alone
   int ty = y + (h - blockH) / 2;
   textFrom(d_, tf, tx, ty, tr(STR_FILE_TRANSFER), tw);
   ty += layout_.titleLine + 2;
@@ -596,7 +605,18 @@ void AudiobooksApp::drawLibrary() {
   int y = layout_.rowsTop;
   for (int k = 0; k < rows && libTop_ + k < n; k++) {
     const bool rule = k + 1 < rows && libTop_ + k + 1 < n;
-    y += drawRow(y, order_[libTop_ + k], rule);
+    const int h = drawRow(y, order_[libTop_ + k], rule);
+    // Keys alone: the row, and the play button at its end as a target of its own.
+    const int rowW = width_ - 2 * kPageMargin;
+    if (order_[libTop_ + k] == resume_) {
+      const int textW = rowW - kRowButton - 8 - cf::ui::kFocusRowOut;  // its ring ends 8 px short of the button
+      keys_.add(mirrorX(d_, kPageMargin, textW), y, textW, h, kKeyRow, k);
+      keys_.add(mirrorX(d_, width_ - kPageMargin - kRowButton, kRowButton), y + (h - kRowButton) / 2, kRowButton,
+                kRowButton, kKeyRowPlay, k);
+    } else {
+      keys_.add(kPageMargin, y, rowW, h, kKeyRow, k);
+    }
+    y += h;
   }
   // Under the last row's place. 7a-19 (A5): a page with the book coming in on it has that row taller by a few px
   // (model::comingInExtra(), 8 to 9 px at the text sizes): the rows keep their count, and the count sits lower by as
@@ -743,6 +763,9 @@ void AudiobooksApp::reloadBookPage(const char* path) {
   page_->bytesKnown = false;
 }
 
+int AudiobooksApp::pageBook() const { return page_ ? page_->booksIndex : -1; }
+int AudiobooksApp::pageChapterTop() const { return page_ ? page_->chapterTop : 0; }
+
 void AudiobooksApp::closeBookPage() {
   BookPage::destroy(page_);
   page_ = nullptr;
@@ -779,6 +802,7 @@ void AudiobooksApp::drawBookPage() {
   const int binX = mirrorX(d_, width_ - kPageMargin - kButton, kButton);
   thickRect(d_, binX, 36, kButton, kButton, 2, true);
   binSign(d_, binX + (kButton - 24) / 2, 36 + (kButton - 24) / 2);
+  if (!sheet_) keys_.add(binX, 36, kButton, kButton, kKeyBin);  // keys alone
   // The title, on as many lines as it takes (up to four), set closer than single lines are.
   const int w = width_ - 2 * kPageMargin;
   const Face hf = headlineFor(m.title());
@@ -862,11 +886,16 @@ void AudiobooksApp::drawBookPage() {
   }
   const Face btf = titleFace();
   textCenter(d_, btf, width_ / 2, by + (kBigButtonH - lineHeight(d_, btf)) / 2, buf, w - 24, false);
+  // Keys alone: the solid button's ring stands clear of it.
+  if (!sheet_) keys_.add(kPageMargin, by - cf::ui::kFocusOut, w, kBigButtonH + 2 * cf::ui::kFocusOut, kKeyResume);
   // A book coming in (frame 2d): how its download stands; a tap opens Downloads.
   statusRowY_ = -1;
   const int qi = queueIndexOf(p.path);
   int chaptersTop = by + kBigButtonH + 18;
-  if (qi >= 0) chaptersTop = drawStatusRow(by + kBigButtonH + 12, qi) + 18;
+  if (qi >= 0) {
+    chaptersTop = drawStatusRow(by + kBigButtonH + 12, qi) + 18;
+    if (!sheet_) keys_.add(kPageMargin, statusRowY_, w, statusRowH_, kKeyStatus);  // keys alone
+  }
   drawChapters(chaptersTop);
   if (sheet_) drawSheet();
 }
@@ -999,6 +1028,8 @@ void AudiobooksApp::drawChapters(const int top) {
     }
     textTo(d_, now ? strongFace() : mf, width_ - kPageMargin, y + (h - lineHeight(d_, mf)) / 2, len);
     if (grey) veil(d_, kPageMargin, y, width_ - 2 * kPageMargin, h - 1);
+    // Keys alone: a chapter on the card is a target (a grey one cannot be chosen).
+    if (!grey && !sheet_) keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, h, kKeyChapter, i);
     if (i + 1 < last) d_.drawFastHLine(kPageMargin, y + h - 1, width_ - 2 * kPageMargin, true);
     y += h;
   }
@@ -1059,6 +1090,9 @@ void AudiobooksApp::drawSheet() {
   const int cancelX = mirrorX(d_, kPageMargin, bw);
   const int deleteX = mirrorX(d_, kPageMargin + bw + 12, bw);
   thickRect(d_, cancelX, by, bw, kSheetButtonH, 2, true);
+  // Keys alone: the question's two buttons are the targets while it is up.
+  keys_.add(cancelX, by, bw, kSheetButtonH, kKeyCancel);
+  keys_.add(deleteX, by, bw, kSheetButtonH, kKeyDelete);
   textCenter(d_, bf, cancelX + bw / 2, by + (kSheetButtonH - lineHeight(d_, bf)) / 2, tr(STR_CANCEL), bw - 12);
   d_.fillRect(deleteX, by, bw, kSheetButtonH, true);
   textCenter(d_, bf, deleteX + bw / 2, by + (kSheetButtonH - lineHeight(d_, bf)) / 2, tr(STR_DELETE), bw - 12, false);

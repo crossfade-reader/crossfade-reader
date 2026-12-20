@@ -24,10 +24,11 @@ SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
 DEFS="-DASTRONOMY_ENGINE_WHOLE_SECOND -DASTRONOMY_ENGINE_NO_ECLIPSE_DURATIONS -DCF_HOST_TEST"
 # The translations (the horoscope vocabulary of src/crossfade/cosmos/CosmosVocab), generated as the firmware build
 # does, into the build directory beside a copy of lib/I18n's code (so a firmware build's own generated files in
-# lib/I18n, stripped of the keys it does not use, are never picked up); regenerated when a translation changes.
+# lib/I18n, stripped of the keys it does not use, are never picked up); regenerated when a translation, lib/I18n's
+# code or the generator changes.
 I18N="$BUILD/i18n"
 mkdir -p "$I18N"
-if [ ! -f "$I18N/I18nStrings.cpp" ] || [ -n "$(find "$ROOT/lib/I18n/translations" "$ROOT/lib/I18n/I18n.h" "$ROOT/lib/I18n/I18n.cpp" -newer "$I18N/I18nStrings.cpp" -print -quit)" ]; then
+if [ ! -f "$I18N/I18nStrings.cpp" ] || [ -n "$(find "$ROOT/lib/I18n/translations" "$ROOT/lib/I18n/I18n.h" "$ROOT/lib/I18n/I18n.cpp" "$ROOT/scripts/gen_i18n.py" -newer "$I18N/I18nStrings.cpp" -print -quit)" ]; then
   mkdir -p "$I18N/new"
   python3 "$ROOT/scripts/gen_i18n.py" "$ROOT/lib/I18n/translations" "$I18N/new" >"$I18N/gen.log" 2>&1 || { cat "$I18N/gen.log"; exit 1; }
   cp "$ROOT/lib/I18n/I18n.h" "$ROOT/lib/I18n/I18n.cpp" "$I18N/new/"

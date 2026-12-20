@@ -93,6 +93,9 @@ void ClockSyncActivity::runSync() {
 }
 
 void ClockSyncActivity::loop() {
+  // With the keys (8a) Back leaves when let go, pressed on the result (ReleaseKeys): taken on the press, its release
+  // went back a second screen.
+  cfRelease.pass(mappedInput, state);
   if (state == SYNCING) {
     // First-tick: render the "Syncing..." screen, then perform the (blocking) sync.
     // requestUpdateAndWait below forces the render before we block on WiFi.
@@ -103,7 +106,7 @@ void ClockSyncActivity::loop() {
 
   int x = 0;
   int y = 0;
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasScreenTapped(x, y)) {
+  if (cfRelease.back(mappedInput) || mappedInput.wasScreenTapped(x, y)) {
     finish();
   }
 }

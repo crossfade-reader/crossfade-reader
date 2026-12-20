@@ -142,7 +142,7 @@ struct FeedRead {
   // rc3: the answer's version (its ETag and Last-Modified), kept for the next update once the read is stored.
   char etag[72] = "";
   char modified[40] = "";
-  // rc3b: the status line says "Updating…" until the first feed answers; then this step is shown (0: nothing to do).
+  // rc3b: the status line says "Connecting…" until the first feed answers; then this step is shown (0: nothing to do).
   net::Progress* shown = nullptr;
   int stepOnHead = 0;
   void (*tell)(const net::Progress& p) = nullptr;
@@ -1008,7 +1008,7 @@ void runUpdate() {
   // rc3: a feed is handed over in pieces this small, so its parser can stop soon after what is new.
   constexpr size_t kFeedPieceBytes = 4 * 1024;
   for (int i = 0; i < f.count && !u.cancel; i++) {
-    // rc3b: "Updating…" until the first feed answers (the earbud wait, the join and the connection come first).
+    // rc3b: "Connecting…" until the first feed answers (the earbud wait, the join and the connection come first).
     shown.step = i == 0 ? 0 : i + 1;
     setProgress(shown);
     char host[64];

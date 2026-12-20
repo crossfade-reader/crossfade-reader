@@ -929,6 +929,27 @@ https://scripts.sil.org/OFL
 Full terms: see the shared OFL 1.1 section at the end of this file.
 
 ========================================================================
+CrossFade Reader Fallback
+Built-in reader fallback font: lib/EpdFont/builtinFonts/reader_fallback.h, made by
+lib/EpdFont/scripts/build-reader-fallback-font.py (which pins each source's address and SHA-256). A subset of five
+fonts merged into one and renamed; no Reserved Font Name is declared by any of them:
+  Noto Sans (lib/EpdFont/builtinFonts/source/NotoSans): phonetic letters, Greek, letterlike symbols, number forms
+  Noto Sans Math (https://github.com/notofonts/math): arrows, mathematical operators, technical and geometric shapes
+  Noto Sans Symbols and Noto Sans Symbols 2 (https://github.com/notofonts/symbols): symbols and dingbats
+  Noto Sans Mono (https://github.com/notofonts/latin-greek-cyrillic): box drawing and block elements
+========================================================================
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is also available with a FAQ at:
+https://openfontlicense.org
+
+Full terms: see the shared OFL 1.1 section at the end of this file.
+
+========================================================================
 Shared OFL 1.1 terms
 ========================================================================
 

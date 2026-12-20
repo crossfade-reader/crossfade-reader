@@ -9,6 +9,7 @@
 #include "CfAudioStatus.h"
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::settings {
@@ -68,8 +69,17 @@ class CfAudioSettingsActivity final : public Activity {
   void openDevices();  // build 6: the list of remembered and nearby LE Audio devices
   // Main task: +1 / -1 screen, or 2 for the footer's "More settings" (on from the last back to the first).
   void turnPage(int step);
+  // What a tap on a target does (a tap, or Confirm on the keys' ring); chooseOutput: wired or the earbuds.
+  void onHit(const ui::Hit& hit);
+  void chooseOutput(bool earbuds);
+  // The keys (8a): the Output control is one target (its first segment's; Left/Right choose, as on the Settings
+  // pages), the footer is none (the keys turn the screens); ringBoxes_: the control and the card's button.
+  static bool skipTarget(const ui::Hit& hit, const void* ctx);
+  bool keys();
 
   ui::HitTable hits_;
+  ui::HitTable ringBoxes_;
+  ui::PageFocus focus_{skipTarget};
   OptionPopup popup_;
   Shown shown_;
   unsigned long lastPoll_ = 0;

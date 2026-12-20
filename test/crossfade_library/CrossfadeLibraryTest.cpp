@@ -156,3 +156,36 @@ TEST(LibraryPlace, TheFirstEntryStaysInItsField) {
   // Past the end of the list as it is now: the last page (CfLibraryActivity::loadPage clamps it).
   EXPECT_EQ(clampPage(p.first, 393, 6), 390);
 }
+
+// The keys (8a): one book a press, in the list and the covers alike; before the first book are the tabs.
+TEST(LibraryKeys, OneBookAPressAndTheTabsBeforeTheFirst) {
+  EXPECT_EQ(entryStep(0, 5, -1, 1), 1);
+  EXPECT_EQ(entryStep(3, 5, -1, 1), 4);
+  EXPECT_EQ(entryStep(4, 5, -1, 1), kStepEnd);
+  EXPECT_EQ(entryStep(4, 5, -1, -1), 3);
+  EXPECT_EQ(entryStep(0, 5, -1, -1), kStepAbove);
+  // The search's Find row after the matches is one more entry.
+  EXPECT_EQ(entryStep(4, 5, 5, 1), 5);
+  EXPECT_EQ(entryStep(5, 5, 5, 1), kStepEnd);
+  EXPECT_EQ(entryStep(5, 5, 5, -1), 4);
+  // Nothing to step through, or a step from nothing shown.
+  EXPECT_EQ(entryStep(0, 0, -1, 1), kStepEnd);
+  EXPECT_EQ(entryStep(7, 5, -1, 1), kStepEnd);
+}
+
+// In the covers (three across) the Find row starts a row of its own: the gap after the last book is stepped over.
+TEST(LibraryKeys, TheGapBeforeTheCoversFindRowIsSteppedOver) {
+  // Seven books: [0 1 2] [3 4 5] [6 . .], the Find row at 9.
+  EXPECT_EQ(entryStep(6, 7, 9, 1), 9);
+  EXPECT_EQ(entryStep(9, 7, 9, -1), 6);
+  EXPECT_EQ(entryStep(9, 7, 9, 1), kStepEnd);
+  EXPECT_EQ(entryStep(8, 7, 9, 1), kStepEnd);  // the gap itself is never an entry
+}
+
+TEST(LibraryKeys, TheRingsEntryIsKeptSealed) {
+  EXPECT_EQ(focusOf(sealFocus(0)), 0);
+  EXPECT_EQ(focusOf(sealFocus(37)), 37);
+  EXPECT_EQ(focusOf(sealFocus(70000)), 0xFFFF);
+  EXPECT_EQ(focusOf(0), -1);           // nothing kept (the simulator's plain memory)
+  EXPECT_EQ(focusOf(sealFocus(5) ^ 4), -1);  // changed after sealing
+}

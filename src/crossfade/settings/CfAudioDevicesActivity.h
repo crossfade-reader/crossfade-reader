@@ -9,6 +9,7 @@
 #include "CfAudioStatus.h"
 #include "activities/Activity.h"
 #include "audio/LeAudioLink.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::settings {
@@ -41,6 +42,7 @@ class CfAudioDevicesActivity final : public Activity {
   Shown read() const;
 
   ui::HitTable hits_;
+  ui::PageFocus focus_;  // the keys (8a)
   Shown shown_;
   bool wired_ = false;  // 6c: the wired output is chosen (read when the page opens: the choice is not made here)
   bool sawSearching_ = false;

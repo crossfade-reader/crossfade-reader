@@ -106,6 +106,16 @@ uint32_t fnv(const char* s, const size_t n) {
   return h;
 }
 
+// A list entry's thumbnail that is the catalogue's loudspeaker icon (its sound recordings), a 22 x 22 PNG as a
+// data: address: its length and FNV-1a (seen in every answer saved, 2026-12-14 to 2026-12-20).
+constexpr size_t kSoundIconBytes = 1878;
+constexpr uint32_t kSoundIconHash = 0x7f3473a6u;
+
+bool soundIcon(const char* href) {
+  const size_t n = strlen(href);
+  return n == kSoundIconBytes && fnv(href, n) == kSoundIconHash;
+}
+
 constexpr Category kCategories[] = {
     {"Best Books Ever", 13, nullptr},
     {"Harvard Classics", 40, nullptr},
@@ -169,6 +179,21 @@ Entry* BookList::add() {
   Entry* e = &items_[count_++];
   *e = Entry{};
   return e;
+}
+
+int BookList::removeId(const uint32_t id) {
+  int first = -1;
+  int kept = 0;
+  for (int i = 0; i < count_; i++) {
+    if (items_[i].id == id) {
+      if (first < 0) first = i;
+      continue;
+    }
+    if (kept != i) items_[kept] = items_[i];
+    kept++;
+  }
+  count_ = kept;
+  return first;
 }
 
 void BookList::setNext(const char* url) {
@@ -251,6 +276,7 @@ void FeedReader::start(const char* fullName, const char** attrs) {
     entries_++;
     cur_ = Entry{};
     curLinkId_ = 0;
+    curSound_ = false;
     return;
   }
   if (strcmp(name, "link") == 0) {
@@ -284,6 +310,11 @@ void FeedReader::start(const char* fullName, const char** attrs) {
     } else if (strcmp(name, "category") == 0 && book_ && entries_ == 1) {
       const char* scheme = attr(attrs, "scheme");
       const char* term = attr(attrs, "term");
+      // Its type: Text when any of them says so.
+      if (scheme && term && strstr(scheme, "DCMIType") && term[0] && (!book_->type[0] || strcmp(term, "Text") == 0)) {
+        copyCut(book_->type, sizeof(book_->type), term, strlen(term));
+        return;
+      }
       // The plain subjects ("Science fiction"), not the subdivided ones ("Monsters -- Fiction").
       if (scheme && term && strstr(scheme, "LCSH") && !strstr(term, " -- ") && term[0]) {
         for (auto& s : book_->subjects) {
@@ -308,8 +339,13 @@ void FeedReader::link(const char** attrs) {
   const char* rel = attr(attrs, "rel");
   const char* href = attr(attrs, "href");
   if (!rel || !href) return;
-  // A data: address (each list entry's 1.8 KB thumbnail) is never looked at further.
-  if (strncmp(href, "data:", 5) == 0) return;
+  // A data: address (each list entry's 1.8 KB thumbnail) is looked at only for the loudspeaker; never kept.
+  if (strncmp(href, "data:", 5) == 0) {
+    if (list_ && entryDepth_ >= 0 && strcmp(rel, "http://opds-spec.org/image/thumbnail") == 0 && soundIcon(href)) {
+      curSound_ = true;
+    }
+    return;
+  }
   if (entryDepth_ < 0) {
     if (list_ && strcmp(rel, "next") == 0) list_->setNext(href);
     return;
@@ -416,11 +452,22 @@ void FeedReader::entryEnd() {
     skipped_++;
     return;
   }
+  // Nothing to read: a sound recording, or a book whose page said it cannot be downloaded.
+  bool hidden = curSound_;
+  for (int i = 0; i < hiddenCount_ && !hidden; i++) hidden = hidden_[i] == id;
+  if (hidden) {
+    leftOut_++;
+    return;
+  }
   Entry* e = list_->add();
   if (!e) return;
   *e = cur_;
   e->id = id;
   added_++;
+}
+
+bool followOn(const FeedReader& reader, const BookList& list) {
+  return reader.added() == 0 && reader.leftOut() > 0 && list.more();
 }
 
 // ---- Addresses ------------------------------------------------------------------------------------------------
@@ -610,11 +657,15 @@ void sizeLabel(const uint64_t bytes, char* out, const size_t cap) {
 
 bool downloadable(const Edition& e) { return e.url[0] && e.bytes <= kMaxBookBytes; }
 
+bool isText(const Book& b) { return !b.type[0] || strcmp(b.type, "Text") == 0; }
+
 const Edition* chosen(const Book& b, const int choice) {
-  if (b.copyrighted) return nullptr;
+  if (b.copyrighted || !isText(b)) return nullptr;
   const Edition& e = choice == 1 ? b.images : b.text;
   return downloadable(e) ? &e : nullptr;
 }
+
+bool readable(const Book& b) { return chosen(b, 0) || chosen(b, 1); }
 
 int firstChoice(const Book& b) { return b.text.url[0] || !b.images.url[0] ? 0 : 1; }
 

@@ -166,6 +166,12 @@ void PodcastsApp::init(const int width, const int height) {
     screen_ = Screen::Player;
     fromHome_ = true;
   }
+  // Keys alone: the ring starts on the player's resting place (the wheel's centre), or on the list's first row.
+  if (screen_ == Screen::Player) {
+    keys_.focusOn(kKeyWheel);
+  } else {
+    keys_.focusOn(kKeyRow, 0);
+  }
   // Reopened by the restart that ends a Wi-Fi session: what that did is still to be said, and the list goes back
   // to the show, tab and page the session ended on (once per start-up).
   if (!note_[0]) snprintf(note_, sizeof(note_), "%s", sync::lastSummary());
@@ -229,6 +235,7 @@ void PodcastsApp::setScreen(const Screen s) {
     full_ = true;
   }
   covers_.clear();
+  if (s == Screen::Player && !wasWheel) keys_.focusOn(kKeyWheel);  // keys alone: the player opens on its resting place
 }
 
 // --- The list ----------------------------------------------------------------------
@@ -627,6 +634,16 @@ void PodcastsApp::drawEpisodeRow(const int y, const int libRow, const bool inGro
   drawRowButton(mirrorX(d_, right - kRowButton, kRowButton), y + (kRowH - kRowButton) / 2, libRow, inGroup);
 }
 
+// Keys alone (PodcastsKeys.cpp): a row's targets as drawn: the row (its text; a tap opens or closes it) and the
+// button at its end; `index` its place in items_.
+void PodcastsApp::addRowKeys(const int y, const int h, const int buttonY, const int index) {
+  // The row's ring ends 8 px short of the button (a row's ring runs kFocusRowOut px past its box).
+  const int textW = width_ - 2 * kPageMargin - kRowButton - 8 - cf::ui::kFocusRowOut;
+  keys_.add(mirrorX(d_, kPageMargin, textW), y, textW, h, kKeyRow, index);
+  keys_.add(mirrorX(d_, width_ - kPageMargin - kRowButton, kRowButton), buttonY, kRowButton, kRowButton, kKeyRowButton,
+            index);
+}
+
 // The open row's text, wrapped, and the frame's height: never over maxH (the description is cut with "…").
 void PodcastsApp::measureOpen(const int libRow, const int maxH, OpenText& out) {
   const Row& r = Library::get().row(libRow);
@@ -686,11 +703,13 @@ void PodcastsApp::drawOpenRow(const RowBox& box, const OpenText& open) {
   // Mark played first (right to left at the right), Delete download beside it.
   const int markX = mirrorX(d_, kPageMargin, bw);
   thickRect(d_, markX, by, bw, kOpenButtonH, 2, true);
+  keys_.add(markX, by, bw, kOpenButtonH, kKeyMark, box.index);  // keys alone
   textCenter(d_, bf, markX + bw / 2, textY, r.played() ? tr(STR_PODCAST_MARK_UNPLAYED) : tr(STR_PODCAST_MARK_PLAYED),
              bw - 12);
   if (r.downloaded() || (r.flags & Row::kPartial)) {
     const int deleteX = mirrorX(d_, kPageMargin + bw + 10, bw);
     thickRect(d_, deleteX, by, bw, kOpenButtonH, 2, true);
+    keys_.add(deleteX, by, bw, kOpenButtonH, kKeyDeleteDl, box.index);  // keys alone
     textCenter(d_, bf, deleteX + bw / 2, textY, tr(STR_PODCAST_DELETE_DOWNLOAD), bw - 12);
   }
 }
@@ -772,6 +791,7 @@ void PodcastsApp::drawFeedRow(const int y, const int feed) {
   const int bx = width_ - kPageMargin - bw;
   const int shownBx = mirrorX(d_, bx, bw);
   thickRect(d_, shownBx, y + (kRowH - 44) / 2, bw, 44, 2, true);
+  keys_.add(shownBx, y + (kRowH - 44) / 2, bw, 44, kKeyRemove, feed);  // keys alone: its one target
   textCenter(d_, sansBodyBold(), shownBx + bw / 2, y + (kRowH - lineHeight(d_, sansBodyBold())) / 2, remove);
   cover(d_, audio::CoverRef{}, mirrorX(d_, kPageMargin, kRowCover), y + (kRowH - kRowCover) / 2, kRowCover, false,
         audio::blankart::Kind::Podcast);
@@ -800,13 +820,13 @@ void PodcastsApp::drawAddFeedRow(const int y) {
 // never above minTop (under the page count and the rows): only the lines that fit there, the last cut with "…".
 status::Line PodcastsApp::statusLine() const {
 #ifdef SIMULATOR
-  // CF_PREVIEW_PODCAST_STATUS=checking:3:11 | downloading:1:2 | earbuds: the line as it is during the work (a shot
+  // CF_PREVIEW_PODCAST_STATUS=checking:3:11 | downloading:1:2 | connecting: the line as it is during the work (a shot
   // of every form at every size, without timing one).
   if (const char* v = getenv("CF_PREVIEW_PODCAST_STATUS")) {
     status::Line l;
-    l.kind = strncmp(v, "checking", 8) == 0      ? status::Kind::Checking
+    l.kind = strncmp(v, "checking", 8) == 0       ? status::Kind::Checking
              : strncmp(v, "downloading", 11) == 0 ? status::Kind::Downloading
-             : strncmp(v, "updating", 8) == 0     ? status::Kind::Updating
+             : strncmp(v, "connecting", 10) == 0  ? status::Kind::Connecting
                                                   : status::Kind::None;
     const char* c = strchr(v, ':');
     if (c) l.n = atoi(c + 1);
@@ -824,7 +844,7 @@ void PodcastsApp::statusText(char* out, const size_t cap) const {
   const status::Line l = statusLine();
   if (l.kind == status::Kind::Checking) snprintf(out, cap, tr(STR_PODCAST_CHECKING_FORMAT), l.n, l.of);
   if (l.kind == status::Kind::Downloading) snprintf(out, cap, tr(STR_PODCAST_DOWNLOADING_EPISODES_FORMAT), l.n, l.of);
-  if (l.kind == status::Kind::Updating) snprintf(out, cap, "%s", tr(STR_PODCAST_UPDATING));
+  if (l.kind == status::Kind::Connecting) snprintf(out, cap, "%s", tr(STR_CONNECTING));
 }
 
 void PodcastsApp::drawNote(const int minTop) {
@@ -838,7 +858,7 @@ void PodcastsApp::drawNote(const int minTop) {
     if (!text[0]) return;
     char count[24];
     snprintf(count, sizeof(count), "%d / %d", l.n, l.of);
-    if (l.kind == status::Kind::Updating) snprintf(count, sizeof(count), "%s", text);
+    if (l.kind == status::Kind::Connecting) snprintf(count, sizeof(count), "%s", text);
     const Face faces[3] = {sansBodyBold(), sansSmall(), sansBodyBold()};
     const char* forms[3] = {text, text, count};
     int widths[3];
@@ -916,11 +936,14 @@ void PodcastsApp::drawList() {
     thickRect(d_, shownUx, uy, uw, 44, 2, true);
   }
   textCenter(d_, sansBodyBold(), shownUx + uw / 2, uy + (44 - lineHeight(d_, sansBodyBold())) / 2, upd, 0, !filled);
+  keys_.add(shownUx, uy, uw, 44, kKeyUpdate);  // keys alone
   if (!showPage) {
     // New | Shows | On device (right to left: New at the right)
     const int sy = kPageHeaderBottom + 16;
     const int sw = width_ - 2 * kPageMargin;
     thickRect(d_, kPageMargin, sy, sw, kSegH, 2, true);
+    // Keys alone: the bar is one target (Left/Right switch the tab); its ring stands clear of the bar's frame.
+    keys_.add(kPageMargin, sy - cf::ui::kFocusOut, sw, kSegH + 2 * cf::ui::kFocusOut, kKeyTabs);
     // "On device", as the approved mock-up has it: "On this device" does not fit its third of the bar. 6p: where even
     // "On device" does not fit (Russian "На устройстве" was cut with "…"), the shorter "Downloaded" when that fits.
     const char* device = tr(STR_PODCAST_TAB_ON_DEVICE);
@@ -940,7 +963,10 @@ void PodcastsApp::drawList() {
       textCenter(d_, rowTitle(), shownCx + cw / 2, sy + (kSegH - lineHeight(d_, rowTitle())) / 2, labels[i], cw - 8,
                  !sel);
     }
-    if (findRowShown()) FindPane::drawFindRow(d_, width_, rowsTop() - FindPane::kFindRowH);
+    if (findRowShown()) {
+      FindPane::drawFindRow(d_, width_, rowsTop() - FindPane::kFindRowH);
+      keys_.add(kPageMargin, rowsTop() - FindPane::kFindRowH, width_ - 2 * kPageMargin, FindPane::kFindRowH, kKeyFind);
+    }
   }
   const int y0 = rowsTop();
   const int rows = pageRows();
@@ -979,19 +1005,24 @@ void PodcastsApp::drawList() {
         drawFeedRow(y, -2 - item);
       } else if (item < 0) {
         drawAddFeedRow(y);
+        keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, kRowH, kKeyRow, box.index);  // keys alone
       } else {
         drawShowRow(y, item);
+        keys_.add(kPageMargin, y, width_ - 2 * kPageMargin, kRowH, kKeyRow, box.index);  // keys alone
       }
     } else if (box.open) {
       drawOpenRow(box, open);
+      addRowKeys(y, kOpenTop + kRowCover, y + kOpenTop + (kRowCover - kRowButton) / 2, box.index);
     } else {
       drawEpisodeRow(y, item, groupRow(box.index));
+      addRowKeys(y, kRowH, y + (kRowH - kRowButton) / 2, box.index);
     }
     if (box.below > 0 && groupButtonShown()) {
       // The group's one button: the audio stops, then they download.
       const int by = y + box.h + 8;
       const int bw = width_ - 2 * kPageMargin;
       thickRect(d_, kPageMargin, by, bw, kGroupButtonH, 2, true);
+      keys_.add(kPageMargin, by, bw, kGroupButtonH, kKeyGroup, box.index);  // keys alone
       const char* now =
           np_.state == PlayState::Playing ? tr(STR_PODCAST_DOWNLOAD_NOW_STOPS_AUDIO) : tr(STR_PODCAST_DOWNLOAD_NOW);
       textCenter(d_, sansBodyBold(), kPageMargin + bw / 2, by + (kGroupButtonH - lineHeight(d_, sansBodyBold())) / 2,
@@ -1003,6 +1034,7 @@ void PodcastsApp::drawList() {
       const int bw = width_ - 2 * kPageMargin;
       const int fh = fasterH();
       thickRect(d_, kPageMargin, by, bw, fh, 2, true);
+      keys_.add(kPageMargin, by, bw, fh, kKeyGroup, box.index);  // keys alone
       const Face f = sansBodyBold();
       const Face n = sansTiny();
       const int ty = by + (fh - (lineHeight(d_, f) + 2 + lineHeight(d_, n))) / 2;
@@ -1635,7 +1667,7 @@ void PodcastsApp::screenDone(const ActivityResult& result) {
 bool PodcastsApp::findRowShown() const { return screen_ == Screen::List && tab_ == Tab::Shows && findnet::available(); }
 
 void PodcastsApp::openFind() {
-  if (!find_) find_ = FindPane::make(covers_);
+  if (!find_) find_ = FindPane::make(covers_, keys_);
   if (!find_) {
     audio::log::line("find: no memory for it");
     return;
@@ -1654,6 +1686,7 @@ void PodcastsApp::closeFind() {
   tab_ = Tab::Shows;
   top_ = 0;
   open_ = -1;
+  keys_.focusOn(kKeyFind);  // keys alone: the ring back on the Find row
   covers_.clear();
   buildRows();
   full_ = true;
@@ -1772,6 +1805,8 @@ void PodcastsApp::listSelect() {
   p.snapshot(np_);
 }
 
+int PodcastsApp::menuRowFor(const Screen list) { return list == Screen::Speeds ? kMenuSpeed : kMenuSleep; }
+
 // The sleep timer's list with its cursor on the timer set (MENU > Sleep timer, the player's moon button).
 void PodcastsApp::openSleeps() {
   setScreen(Screen::Sleeps);
@@ -1825,6 +1860,15 @@ void PodcastsApp::drawPlayer() {
   if (scrubNet_ != 0) pos = audio::rules::scrubLanding(scrubFromMs_, scrubNet_, np_.durationMs);
   drawProgressAndVolume(d_, width_, pos, np_.durationMs, np_.volume);
   drawOutputNote(d_, width_, np_);
+  addPlayerKeys();  // keys alone
+}
+
+// The tab as drawn (right to left mirrored), tapped at its centre.
+void PodcastsApp::tabTap(const int tab) {
+  const int sw = width_ - 2 * kPageMargin;
+  const int cx = kPageMargin + sw * tab / 3;
+  const int cw = sw * (tab + 1) / 3 - sw * tab / 3;
+  listTap(mirrorX(d_, cx, cw) + cw / 2, kPageHeaderBottom + 16 + kSegH / 2);
 }
 
 void PodcastsApp::drawMenuList() {
@@ -1852,6 +1896,7 @@ void PodcastsApp::draw() {
   frames_.drawn(millis());
   drawnPosMs_ = np_.positionMs;
   covers_.clear();
+  keys_.clear();
   if (busy_) {
     busyShown_ = true;
     drawPageHeader(d_, width_, tr(STR_APP_PODCASTS));
@@ -1862,14 +1907,27 @@ void PodcastsApp::draw() {
     find_->draw(d_);
   } else if (screen_ == Screen::Player) {
     drawPlayer();
+    addWheelKeys(keys_, d_, kKeyMenu, kKeyWheel);  // keys alone: MENU and the centre
   } else {
     drawMenuList();
   }
-  if (wheel && !topOnly)
+  // Keys alone: a ring on MENU or the centre is in the wheel's part of the screen, which a frame that keeps the wheel
+  // does not draw; such a frame draws the wheel again when the ring comes onto it or leaves it.
+  const bool ringOnWheel = wheel && screen_ == Screen::Player && keys_.focusFrom(kWheelTop);
+  if (wheel && (!topOnly || ringOnWheel != wheelRingShown_)) {
+    if (topOnly) d_.fillRect(0, kWheelTop, width_, height_ - kWheelTop, false);
     drawWheel(d_, width_, Icon::Back30, Icon::Fwd30,
               "\xE2\x80\x93"
               "15",
               "+30");
+  }
+  wheelRingShown_ = ringOnWheel;
+  // Keys alone: the ring on the list's, Find's or the player's target (the lists over the wheel have their solid
+  // row).
+  if (!busy_ && (screen_ == Screen::List || screen_ == Screen::ShowEpisodes || screen_ == Screen::Player ||
+                 (screen_ == Screen::Find && find_))) {
+    keys_.ring(d_);
+  }
   if (cardShown_) {
     const int top = wheel ? (kWheelTop - kVolumeCardH) / 2 + 16 : (height_ - kVolumeCardH) / 2;
     volumeCard(d_, width_ / 2, top, np_.volume);
@@ -1991,7 +2049,7 @@ bool PodcastsApp::tick() {
     return true;
   }
   if (covers_.tick()) return true;
-  if (scrubNet_ != 0 && millis() - lastStepMs_ >= kRestMs) {
+  if (scrubNet_ != 0 && !keyScrub_ && millis() - lastStepMs_ >= kRestMs) {
     applyScrub();
     topOnly_ = true;
     return true;

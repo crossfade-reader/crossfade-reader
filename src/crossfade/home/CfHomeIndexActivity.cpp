@@ -89,6 +89,7 @@ void CfHomeIndexActivity::loop() {
       {
         RenderLock lock(*this);
         choosing_ = false;
+        focus_.focus().focusOn(HitAdd, 0);
       }
       requestUpdate();
       return;
@@ -96,17 +97,27 @@ void CfHomeIndexActivity::loop() {
     finish();
     return;
   }
-  int tx = 0;
-  int ty = 0;
-  if (!mappedInput.wasScreenTapped(tx, ty)) return;
+  // A tap on a target, or Confirm on the keys' ring (8a).
   ui::Hit hit{};
-  {
-    RenderLock lock(*this);
-    const ui::Hit* h = hits_.find(tx, ty);
-    if (!h) return;
-    hit = *h;
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
   }
-  haptic_feedback::touchAction();
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    hit = key.hit;
+  } else {
+    int tx = 0;
+    int ty = 0;
+    if (!mappedInput.wasScreenTapped(tx, ty)) return;
+    {
+      RenderLock lock(*this);
+      const ui::Hit* h = hits_.find(tx, ty);
+      if (!h) return;
+      hit = *h;
+    }
+    haptic_feedback::touchAction();
+  }
   if (hit.id == HitCity) {
     typeCity();
     return;
@@ -133,24 +144,30 @@ void CfHomeIndexActivity::loop() {
     RenderLock lock(*this);
     index::Shortcuts& s = index::shortcuts();
     bool changed = false;
+    const int i = hit.value;
     switch (hit.id) {
       case HitUp:
-        changed = index::move(s, hit.value, -1);
+        changed = index::move(s, i, -1);
+        // The keys' ring goes with the shortcut (onto its other arrow at the top).
+        if (changed) focus_.focus().focusOn(i - 1 > 0 ? HitUp : HitDown, i - 1);
         break;
       case HitDown:
-        changed = index::move(s, hit.value, 1);
+        changed = index::move(s, i, 1);
+        if (changed) focus_.focus().focusOn(i + 2 < s.count ? HitDown : HitUp, i + 1);
         break;
       case HitRemove:
-        changed = index::remove(s, hit.value);
+        changed = index::remove(s, i);
         break;
       case HitAdd:
         choosing_ = true;
+        focus_.focus().reset();
         break;
       case HitPick: {
         const char* ids[16];
         const int n = index::targets(ids, 16);
-        if (hit.value >= 0 && hit.value < n) changed = index::add(s, ids[hit.value]);
+        if (i >= 0 && i < n) changed = index::add(s, ids[i]);
         choosing_ = false;
+        focus_.focus().focusOn(HitAdd, 0);
         break;
       }
       default:
@@ -213,20 +230,25 @@ void CfHomeIndexActivity::drawList() {
     int bx = kX + pageW() - boxesW;
     // Up and down are drawn on every row, as the mock-up; at an end the arrow does nothing. Right to left the boxes
     // are at the left end, up the nearest the name.
+    // The keys' rings: round each box, half the gap out.
+    constexpr int kOut = kBoxGap / 2;
     int mbx = ui::mx(bx, kBoxW);
     frame(renderer, mbx, by, kBoxW, kBoxH, 2);
     glyph::arrowUp(renderer, mbx + kBoxW / 2, by + kBoxH / 2);
     if (i > 0) hits_.add(ui::mx(bx - kBoxGap / 2, kBoxW + kBoxGap), y, kBoxW + kBoxGap, kRowH, HitUp, i);
+    ringBoxes_.add(mbx - kOut, by - kOut, kBoxW + 2 * kOut, kBoxH + 2 * kOut, HitUp, i);
     bx += kBoxW + kBoxGap;
     mbx = ui::mx(bx, kBoxW);
     frame(renderer, mbx, by, kBoxW, kBoxH, 2);
     glyph::arrowDown(renderer, mbx + kBoxW / 2, by + kBoxH / 2);
     if (i + 1 < s.count) hits_.add(ui::mx(bx - kBoxGap / 2, kBoxW + kBoxGap), y, kBoxW + kBoxGap, kRowH, HitDown, i);
+    ringBoxes_.add(mbx - kOut, by - kOut, kBoxW + 2 * kOut, kBoxH + 2 * kOut, HitDown, i);
     bx += kBoxW + kBoxGap;
     mbx = ui::mx(bx, kBoxW);
     frame(renderer, mbx, by, kBoxW, kBoxH, 2);
     glyph::cross(renderer, mbx + kBoxW / 2, by + kBoxH / 2);
     hits_.add(ui::mx(bx - kBoxGap / 2, kBoxW + kBoxGap / 2), y, kBoxW + kBoxGap / 2, kRowH, HitRemove, i);
+    ringBoxes_.add(mbx - kOut, by - kOut, kBoxW + 2 * kOut, kBoxH + 2 * kOut, HitRemove, i);
     rowRule(renderer, y);
     y += kRowH;
   }
@@ -241,6 +263,8 @@ void CfHomeIndexActivity::drawList() {
     frame(renderer, kX, y, pageW(), kAddH, 2);
     textCenter(renderer, bf, kX + pageW() / 2, baseline(bf, y + (kAddH - lineBox(bf)) / 2), tr(STR_CF_INDEX_ADD));
     hits_.add(kX, y, pageW(), kAddH, HitAdd);
+    ringBoxes_.add(kX - ui::kFocusOut, y - ui::kFocusOut, pageW() + 2 * ui::kFocusOut, kAddH + 2 * ui::kFocusOut,
+                   HitAdd);
   }
 }
 
@@ -263,12 +287,14 @@ void CfHomeIndexActivity::drawChooser() {
 void CfHomeIndexActivity::render(RenderLock&&) {
   renderer.clearScreen();
   hits_.clear();
+  ringBoxes_.clear();
   ui::statusBar(renderer);
   if (choosing_) {
     drawChooser();
   } else {
     drawList();
   }
+  focus_.ring(renderer, hits_, &ringBoxes_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

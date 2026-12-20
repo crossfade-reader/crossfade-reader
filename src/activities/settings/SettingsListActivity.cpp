@@ -118,6 +118,14 @@ void SettingsListActivity::activateIndex(const int index) {
 void SettingsListActivity::openSection(const SettingsSection section) {
   nav.selected = static_cast<int>(section);
 #if CROSSFADE_AUDIO
+  {
+    // The keys' ring is on this section's row when it comes back (8a).
+    RenderLock lock(*this);
+    cfRoot_.focus = static_cast<int>(section);
+    cfRoot_.follow = true;
+  }
+#endif
+#if CROSSFADE_AUDIO
   // Audio has a screen of its own (its rows follow the earbud link); the other sections are SettingsActivity's.
   std::unique_ptr<Activity> activity;
   if (section == SettingsSection::Audio && cf::active())
@@ -146,6 +154,17 @@ void SettingsListActivity::onBackButton() { onGoHome(); }
 #if CROSSFADE_AUDIO
 bool SettingsListActivity::handleCustomInput() {
   if (!cf::active()) return false;
+  if (cf::ui::focusShown()) {
+    // A reader without a touchscreen: the keys move the ring over the rows (8a). Back is the base's.
+    using Kind = cf::settings::SectionView::Action;
+    const auto act = cf::settings::rootKeys(mappedInput, listCount(), cfRoot_);
+    if (act.kind == Kind::Activate && act.row >= 0 && act.row < listCount()) {
+      activateIndex(act.row);
+    } else if (act.kind == Kind::Repaint) {
+      requestUpdate();
+    }
+    return act.kind != Kind::None;
+  }
   const int row = cf::settings::rootTap(mappedInput, cfHits_);
   if (row >= 0 && row < listCount()) {
     activateIndex(row);

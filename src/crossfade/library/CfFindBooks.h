@@ -15,6 +15,7 @@
 #include "activities/Activity.h"
 #include "apps/podcasts/FindNet.h"
 #include "crossfade/home/CfCovers.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 #include "radio/DownloadRules.h"
 
@@ -121,6 +122,10 @@ class FindBooksActivity final : public Activity {
     int category = 0;                           // Category
     uint32_t authorId = 0;                      // Author
     char title[gutenberg::kAuthorBytes] = {};   // Category, Author: the title shown
+    // 8a, keys alone: the target the ring was on when a level was opened over this one (Back brings it there).
+    int16_t keyId = 0;
+    int16_t keyValue = 0;
+    bool trimmed = false;  // a book left the list while a level was open over it (hideBook())
   };
 
   // --- Levels ---
@@ -155,6 +160,23 @@ class FindBooksActivity final : public Activity {
   // --- Input ---
   void handleBack();
   void handleTap(int x, int y);
+  void onHit(const ui::Hit& hit);  // a tap on a target, or Confirm on it
+
+  // --- Keys alone (8a: a reader without a touchscreen; crossfade/ui/CfFocus.h) ---
+  // A ring on one target of hits_ (the menu's items, the rows, Search's field, Try again, the book's author, its
+  // choice of edition as one target, its button and Download faster; a list that is coming has none: the ring comes
+  // with its rows). Up/Down one target a press in reading order, the page following (apps/audioui/ListKeys.h
+  // pagedStep()); Left/Right a list's page, or on the edition the one on that side; Confirm as a tap there (on the
+  // edition: the other one); Back the back link, the ring on the row the level was opened from.
+  bool keys();
+  void handleKey(const ui::FocusKey& key);
+  void keyBack();
+  void keyShowRow(int index);                   // the render lock held
+  int walkFocus(int delta, bool wrap);           // the render lock held: KeyPage::walk()'s, on hits_
+  bool upDownKey(bool down, bool repeat, bool thisPageOnly);  // the render lock held: Up/Down (false: not taken)
+  bool pageAfter(const Frame& f) const;
+  static bool skipTarget(const ui::Hit& hit, const void* self);
+  static bool keysHook(void* self, ui::FocusKey::Kind key);
   bool acts(int x, int y);
   bool turns(int dir) const;
   static bool actsHook(void* self, int x, int y);
@@ -189,6 +211,13 @@ class FindBooksActivity final : public Activity {
   void loadLanguage();
   void saveLanguage();
   const char* languageLabel() const;
+
+  // --- Books that cannot be downloaded ---
+  // A list never shows a sound recording (GutenbergCatalog.h). A book whose page says it cannot be downloaded
+  // (copyrighted, not text, no EPUB, too large) is known only once that page is read: its number is kept on the card
+  // (the last kMaxHidden), it leaves the lists held under the page, and lists read later leave it out.
+  void loadHidden();
+  void hideBook(uint32_t id);  // the render lock held
 
   // --- Drawing (render task) ---
   void drawMenu(int y0);
@@ -249,10 +278,21 @@ class FindBooksActivity final : public Activity {
   };
   Came came_[kMaxCame] = {};
   int cameCount_ = 0;
+  // The books left out of lists (loadHidden()), oldest first.
+  static constexpr int kMaxHidden = 128;
+  uint32_t hidden_[kMaxHidden] = {};
+  int hiddenCount_ = 0;
 
   ui::HitTable hits_;
+  // Keys alone (8a): the keys, the ring's target, and the boxes some rings go round (clear of a frame).
+  ui::FocusKeys keyIn_;
+  ui::PageFocus focus_{&FindBooksActivity::skipTarget, this};
+  ui::HitTable ringBoxes_;
   apps::podcasts::findnet::InputHooks hooks_;
   Job running_ = Job::None;  // the request under way (what a tap during it may do)
+  // Keys alone: Confirm was up since the last request (one pressed while it waited and let go after it is not a
+  // choice of a row the page had not shown; S2, as Music's).
+  bool confirmUp_ = true;
   std::atomic<bool> cleanNext_{true};
   int turnsSinceClean_ = 0;
   uint32_t thumbAfterMs_ = 0;  // a cover put off for the audio is tried again after this

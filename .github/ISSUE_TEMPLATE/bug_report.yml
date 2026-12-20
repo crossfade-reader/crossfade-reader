@@ -16,6 +16,7 @@ body:
       options:
         - BOOX Picco
         - Xteink X4 Pro
+        - Xteink X4 Classic
         - Metalio EINK4
         - EEGOREAD A4 / A4 LITE
         - M5Stack PaperMono / PaperMono-Lite
@@ -29,8 +30,8 @@ body:
     id: version
     attributes:
       label: Affected Version
-      description: The CrossFade version shown under Settings > System > Device info (for example 1.0.1).
-      placeholder: Ex. 1.0.1
+      description: The CrossFade version shown under Settings > System > Device info (for example 1.0.2).
+      placeholder: Ex. 1.0.2
     validations:
       required: true
 

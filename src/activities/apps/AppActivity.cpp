@@ -192,10 +192,55 @@ bool AppActivity::openAppScreen() {
   return true;
 }
 
+// A reader without a touchscreen and an app that takes the keys whole (App::takesFocusKeys()).
+bool AppActivity::appTakesKeys() const { return app && !BoardConfig::hasTouch() && app->takesFocusKeys(); }
+
+// Keys alone (8a): one pass of the keys for an app that takes them whole. True when one was delivered.
+bool AppActivity::pollFocusKeys() {
+  using B = MappedInputManager::Button;
+  const unsigned long holdMs = app->confirmHoldMs();
+  cf::ui::FocusKey key = focusKeys.pollHeld(mappedInput, millis(), holdMs);
+  sideRelease.update(mappedInput.wasPressed(B::Left), mappedInput.isPressed(B::Left), mappedInput.wasPressed(B::Right),
+                     mappedInput.isPressed(B::Right));
+  if (key.kind == cf::ui::FocusKey::Kind::None) {
+    key.kind = sideRelease.take();
+    key.release = key.kind != cf::ui::FocusKey::Kind::None;
+  }
+  if (key.kind == cf::ui::FocusKey::Kind::None) return false;
+  apps::App::KeyResult result;
+  {
+    RenderLock lock;
+    result = app->focusKey(key);
+  }
+  if (result == apps::App::KeyResult::Close) {
+    finish();
+  } else if (result == apps::App::KeyResult::Redraw) {
+    requestUpdate();
+  }
+  return true;
+}
+
 void AppActivity::loop() {
   // Before pollButton(): a touch app keeps strokes that start near the left edge, but for the outer strip.
   mappedInput.setNarrowBackEdge(app && app->wantsTouch());
   if (app && openAppScreen()) return;  // nothing else this pass: the screen opens on the next one
+  if (appTakesKeys()) {
+    // Keys alone: the app takes every key (no volume keys, no button routes); Power and tick() as below.
+    if (powerTapped()) {
+      bool handled;
+      {
+        RenderLock lock;
+        handled = app->handlePowerPress();
+      }
+      if (handled) requestUpdate();
+      return;
+    }
+    if (pollFocusKeys()) return;
+    RenderLock lock(RenderLock::Mode::Try);
+    if (!lock.ownsLock()) return;
+    if (app->tick()) requestUpdate();
+    return;
+  }
   if (app && app->sideButtonsRepeat()) pollVolumeKeys();
   if (app && powerTapped()) {
     bool handled;

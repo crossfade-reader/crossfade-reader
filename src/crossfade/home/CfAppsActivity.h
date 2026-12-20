@@ -9,6 +9,7 @@
 #if CROSSFADE_AUDIO
 
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::home {
@@ -17,7 +18,8 @@ namespace cf::home {
 // then one row per registered app that is not an audio app, the games last under their own label (the registry's
 // own list: an app that is added there shows up here). A row says what its app has to say now where it has
 // something ("48° Clear", "3 left"): read from what is saved, never fetched here. A tap opens the page or the app
-// over this screen, so Back comes back to the list.
+// over this screen, so Back comes back to the list. On a reader without a touchscreen (8a) the keys move a ring over
+// the rows and turn the screens at their ends (crossfade/ui/CfFocus.h PageFocus); Confirm opens the ringed row.
 class CfAppsActivity final : public Activity {
  public:
   // bootPage (a net::Screen's value; 0: none): that page is opened at once, after a Wi-Fi session's restart (6o);
@@ -53,9 +55,13 @@ class CfAppsActivity final : public Activity {
   int screens(int top, int* first) const;
 
   ui::HitTable hits_;
+  // The keys (8a): the footer's "Next page" is passed over (the keys turn the screens at their ends).
+  static bool skipTarget(const ui::Hit& hit, const void*) { return hit.id == HitNext; }
+  ui::PageFocus focus_{skipTarget};
   Item items_[kMaxItems];
   int count_ = 0;
   int screen_ = 0;
+  int screenCount_ = 1;  // as the last frame drew them
   std::atomic<uint8_t> bootPage_;
   bool bootUpdate_;
 };

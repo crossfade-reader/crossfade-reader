@@ -6,6 +6,9 @@
 // few bytes at a time, cut short or not XML at all, the addresses (search text, language, popularity and release
 // order, categories, authors, the next page), the built-in tables, the names shown, the file's name on the card and
 // the "already in the Library" key.
+// Saved on 2026-12-20: a search for "alice's adventures in wonderland" (two sound recordings among its books), the
+// pages of 19573 (a sound recording) and 114 (pictures, no EPUB), and search-sound-only.xml: that search's answer
+// with only its two sound recordings and a next page (made from it, for the paging case).
 // test/library_find/run_host_tests.sh
 
 #include <gtest/gtest.h>
@@ -104,7 +107,7 @@ TEST(GutenbergList, AccentsComeThroughWhole) {
   EXPECT_TRUE(bronte);
   pg::BookList fr;
   ASSERT_TRUE(readList(fixture("popular-fr.xml"), fr));
-  ASSERT_EQ(fr.count(), 25);
+  ASSERT_EQ(fr.count(), 24);  // and one sound recording left out
   EXPECT_STREQ(fr.at(0).title, "Les mis\xC3\xA9rables Tome I: Fantine (French)");
   EXPECT_STREQ(fr.at(2).author, "Alexandre Dumas and Auguste Maquet");
   EXPECT_STREQ(fr.next(), "https://www.gutenberg.org/ebooks/search.opds/?query=l.fr&sort_order=downloads&start_index=26");
@@ -130,11 +133,18 @@ TEST(GutenbergList, AnAuthorsListSkipsItsSeeAlsoLink) {
   pg::FeedReader* r = nullptr;
   ASSERT_TRUE(readList(fixture("author-68.xml"), list, 4096, &r));
   EXPECT_EQ(r->skipped(), 1);
+  EXPECT_EQ(r->leftOut(), 8);  // her audiobooks
   delete r;
-  ASSERT_EQ(list.count(), 25);
+  ASSERT_EQ(list.count(), 17);
   EXPECT_STREQ(list.at(0).title, "Pride and Prejudice");
   EXPECT_STREQ(list.at(1).title, "Emma");
-  EXPECT_STREQ(list.at(24).author, "Jane Austen and L. Oulton");
+  EXPECT_STREQ(list.at(16).author, "Jane Austen and L. Oulton");
+  // Not one of the recordings (Emma read aloud is 19839, Pride and Prejudice 20686 and 20687).
+  for (int i = 0; i < list.count(); i++) {
+    EXPECT_NE(list.at(i).id, 19839u);
+    EXPECT_NE(list.at(i).id, 20686u);
+    EXPECT_NE(list.at(i).id, 20687u);
+  }
   EXPECT_STREQ(list.next(), "https://www.gutenberg.org/ebooks/author/68.opds?start_index=26");
 }
 
@@ -209,6 +219,122 @@ TEST(GutenbergList, LongTitlesAreCutOnACharacterBoundary) {
   EXPECT_EQ(list.at(0).id, 7u);
 }
 
+// ---- What cannot be read is left out ------------------------------------------------------------------------
+
+TEST(GutenbergList, SoundRecordingsAreLeftOut) {
+  pg::BookList list;
+  pg::FeedReader* r = nullptr;
+  ASSERT_TRUE(readList(fixture("search-alice.xml"), list, 4096, &r));
+  EXPECT_EQ(r->skipped(), 1);   // "Subjects"
+  EXPECT_EQ(r->leftOut(), 2);   // 19573 and 23716, read aloud
+  EXPECT_EQ(r->added(), 20);
+  delete r;
+  ASSERT_EQ(list.count(), 20);
+  EXPECT_EQ(list.at(0).id, 11u);
+  for (int i = 0; i < list.count(); i++) {
+    EXPECT_NE(list.at(i).id, 19573u);
+    EXPECT_NE(list.at(i).id, 23716u);
+  }
+  // (Pictures, data and copyrighted books carry the books' icon: a list cannot tell them apart. Their page does,
+  // below, and the screens leave them out once it has been read.)
+  // The same read a byte at a time (the icon's attribute arrives whole either way).
+  pg::BookList bytes;
+  ASSERT_TRUE(readList(fixture("search-alice.xml"), bytes, 1));
+  EXPECT_EQ(bytes.count(), 20);
+}
+
+TEST(GutenbergList, BooksKnownNotToDownloadAreLeftOut) {
+  const uint32_t hidden[] = {5200, 999999};
+  pg::BookList list;
+  auto* r = new pg::FeedReader(&list);
+  r->hide(hidden, 2);
+  const std::string page = fixture("popular.xml");
+  ASSERT_TRUE(r->feed(page.data(), page.size()));
+  ASSERT_TRUE(r->finish());
+  EXPECT_EQ(r->added(), 24);
+  EXPECT_EQ(r->leftOut(), 1);  // Metamorphosis (copyrighted)
+  delete r;
+  ASSERT_EQ(list.count(), 24);
+  for (int i = 0; i < list.count(); i++) EXPECT_NE(list.at(i).id, 5200u);
+  EXPECT_TRUE(list.more());
+}
+
+TEST(GutenbergList, APageOfNothingButRecordingsIsFollowedOn) {
+  const std::string sound = fixture("search-sound-only.xml");
+  // A first page with nothing to show but a next page: the screens ask for that at once...
+  pg::BookList list;
+  pg::FeedReader* r = nullptr;
+  ASSERT_TRUE(readList(sound, list, 4096, &r));
+  EXPECT_EQ(r->added(), 0);
+  EXPECT_EQ(r->leftOut(), 2);
+  EXPECT_EQ(list.count(), 0);
+  EXPECT_TRUE(list.more());
+  EXPECT_TRUE(pg::followOn(*r, list));
+  delete r;
+  // ...as CfFindBooks' runList() does: kFollowPages more at most for one action, then the list is shown as it is
+  // (here: nothing found) and asks for nothing further by itself.
+  pg::BookList again;
+  int requests = 0;
+  for (int follow = 0;; follow++) {
+    pg::FeedReader reader(&again);
+    ASSERT_TRUE(reader.feed(sound.data(), sound.size()));
+    ASSERT_TRUE(reader.finish());
+    requests++;
+    if (!(follow < pg::kFollowPages && pg::followOn(reader, again))) break;
+  }
+  EXPECT_EQ(requests, pg::kFollowPages + 1);
+  EXPECT_EQ(again.count(), 0);
+  // A page that shows something, an empty answer, or a last page: no further request.
+  pg::BookList shown;
+  ASSERT_TRUE(readList(fixture("search-alice.xml"), shown, 4096, &r));
+  EXPECT_FALSE(pg::followOn(*r, shown));
+  delete r;
+  pg::BookList none;
+  ASSERT_TRUE(readList("<feed><link rel=\"next\" href=\"/ebooks/search.opds/?query=x&amp;start_index=26\"/></feed>",
+                       none, 4096, &r));
+  EXPECT_TRUE(none.more());
+  EXPECT_FALSE(pg::followOn(*r, none));  // nothing was left out: an empty page is an empty page
+  delete r;
+  std::string last = sound;
+  const size_t at = last.find("<link rel=\"next\"");
+  ASSERT_NE(at, std::string::npos);
+  last.erase(at, last.find('>', at) + 1 - at);
+  pg::BookList end;
+  ASSERT_TRUE(readList(last, end, 4096, &r));
+  EXPECT_FALSE(end.more());
+  EXPECT_FALSE(pg::followOn(*r, end));
+  delete r;
+}
+
+TEST(GutenbergList, ANextPageOfRecordingsAddsNothingToWhatIsHeld) {
+  pg::BookList list;
+  ASSERT_TRUE(readList(fixture("popular.xml"), list));
+  ASSERT_EQ(list.count(), 25);
+  // The next page read into a list of its own and added on (as runList() does): nothing to add, its next page named.
+  pg::BookList page;
+  pg::FeedReader* r = nullptr;
+  ASSERT_TRUE(readList(fixture("search-sound-only.xml"), page, 4096, &r));
+  EXPECT_TRUE(pg::followOn(*r, page));
+  delete r;
+  for (int i = 0; i < page.count(); i++) *list.add() = page.at(i);
+  list.setNext(page.next());
+  EXPECT_EQ(list.count(), 25);
+  EXPECT_TRUE(list.more());
+}
+
+TEST(GutenbergList, ABookTakenOutOfAList) {
+  pg::BookList list;
+  ASSERT_TRUE(readList(fixture("popular.xml"), list));
+  const uint32_t third = list.at(2).id;
+  const uint32_t fourth = list.at(3).id;
+  EXPECT_EQ(list.removeId(third), 2);
+  EXPECT_EQ(list.count(), 24);
+  EXPECT_EQ(list.at(2).id, fourth);
+  EXPECT_EQ(list.removeId(third), -1);
+  EXPECT_EQ(list.count(), 24);
+  EXPECT_TRUE(list.more());
+}
+
 // ---- A book's page ------------------------------------------------------------------------------------------
 
 TEST(GutenbergBook, FrankensteinHasBothEditionsAndItsSummary) {
@@ -223,6 +349,8 @@ TEST(GutenbergBook, FrankensteinHasBothEditionsAndItsSummary) {
   EXPECT_STREQ(book->subjects[1], "Horror tales");
   EXPECT_FALSE(book->copyrighted);
   EXPECT_STREQ(book->rights, "Public domain in the USA.");
+  EXPECT_STREQ(book->type, "Text");
+  EXPECT_TRUE(pg::readable(*book));
   EXPECT_STREQ(book->text.url, "https://www.gutenberg.org/ebooks/84.epub.noimages");
   EXPECT_EQ(book->text.bytes, 294175u);
   EXPECT_STREQ(book->images.url, "https://www.gutenberg.org/ebooks/84.epub3.images");
@@ -269,6 +397,62 @@ TEST(GutenbergBook, ACopyrightedBookOffersNothing) {
   EXPECT_TRUE(book->text.url[0]);  // the catalogue lists files...
   EXPECT_EQ(pg::chosen(*book, 0), nullptr);  // ...but none is offered
   EXPECT_EQ(pg::chosen(*book, 1), nullptr);
+  EXPECT_STREQ(book->type, "Text");
+  EXPECT_FALSE(pg::readable(*book));  // and the screens leave it out of lists from then on
+}
+
+TEST(GutenbergBook, ASoundRecordingOffersNothing) {
+  auto book = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook(fixture("book-19573.xml"), *book));
+  EXPECT_EQ(book->id, 19573u);
+  EXPECT_STREQ(book->type, "Sound");
+  EXPECT_FALSE(book->copyrighted);
+  EXPECT_FALSE(pg::isText(*book));
+  EXPECT_STREQ(book->text.url, "");
+  EXPECT_FALSE(pg::readable(*book));
+  // An EPUB on a recording's page would still not be offered.
+  snprintf(book->text.url, sizeof(book->text.url), "https://www.gutenberg.org/ebooks/19573.epub.noimages");
+  book->text.bytes = 1000;
+  EXPECT_EQ(pg::chosen(*book, 0), nullptr);
+}
+
+TEST(GutenbergBook, PicturesWithoutAnEpubOfferNothing) {
+  auto book = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook(fixture("book-114.xml"), *book));
+  EXPECT_EQ(book->id, 114u);
+  EXPECT_STREQ(book->type, "StillImage");
+  EXPECT_STREQ(book->text.url, "");
+  EXPECT_STREQ(book->images.url, "");
+  EXPECT_FALSE(pg::readable(*book));
+}
+
+TEST(GutenbergBook, ATextWithoutAnEpubOffersNothing) {
+  const std::string head = "<feed><entry><id>urn:gutenberg:7:2</id><title>T</title><rights>Public domain in the USA."
+                           "</rights><category scheme=\"http://purl.org/dc/terms/DCMIType\" term=\"Text\"/>";
+  const std::string plain = "<link type=\"text/plain\" rel=\"http://opds-spec.org/acquisition\" length=\"5\" "
+                            "href=\"https://www.gutenberg.org/ebooks/7.txt.utf-8\"/>";
+  const std::string epub = "<link type=\"application/epub+zip\" rel=\"http://opds-spec.org/acquisition\" length=\"5\" "
+                           "href=\"https://www.gutenberg.org/ebooks/7.epub.noimages\"/>";
+  auto book = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook(head + plain + "</entry></feed>", *book));
+  EXPECT_TRUE(pg::isText(*book));
+  EXPECT_FALSE(pg::readable(*book));  // a plain text file only: nothing the page downloads
+  auto with = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook(head + plain + epub + "</entry></feed>", *with));
+  EXPECT_TRUE(pg::readable(*with));
+  // Text among other types counts as text, whichever comes first; no type at all as well.
+  auto mixed = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook("<feed><entry><id>urn:gutenberg:8:2</id><title>T</title>"
+                       "<category scheme=\"http://purl.org/dc/terms/DCMIType\" term=\"StillImage\"/>"
+                       "<category scheme=\"http://purl.org/dc/terms/DCMIType\" term=\"Text\"/>" +
+                           epub + "</entry></feed>",
+                       *mixed));
+  EXPECT_STREQ(mixed->type, "Text");
+  EXPECT_TRUE(pg::readable(*mixed));
+  auto untyped = std::make_unique<pg::Book>();
+  ASSERT_TRUE(readBook("<feed><entry><id>urn:gutenberg:9:2</id><title>T</title>" + epub + "</entry></feed>", *untyped));
+  EXPECT_STREQ(untyped->type, "");
+  EXPECT_TRUE(pg::readable(*untyped));
 }
 
 TEST(GutenbergBook, MobyDicksEditionsAreAsListed) {

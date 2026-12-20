@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "crossfade/ui/CfFocus.h"
+
 class Activity;
 struct ActivityResult;
 
@@ -127,6 +129,18 @@ class App {
   // handleInput(). Long presses arrive here too with held true; return
   // AppTap::None to ignore them.
   virtual AppTap tapTarget(int /*id*/, int /*x*/, int /*y*/, bool /*held*/) { return AppTap::None; }
+
+  // --- Keys alone (8a: a reader without a touchscreen, the X4 Classic; crossfade/ui/CfFocus.h) ---
+  // true: on such a reader every key reaches focusKey() instead of handleInput() and volumeKey(): Up, Down, Left and
+  // Right on the press and again while held (repeat), Confirm and Back on the release, Left and Right once more when
+  // let go (release; SideRelease), and Confirm held for confirmHoldMs() as Confirm with repeat set. Never asked on a
+  // touch reader.
+  virtual bool takesFocusKeys() const { return false; }
+  enum class KeyResult : uint8_t { None, Redraw, Close };
+  // Under the render lock, like handleInput().
+  virtual KeyResult focusKey(const cf::ui::FocusKey& /*key*/) { return KeyResult::None; }
+  // How long Confirm is held to count as held (0: never; its release is then Confirm whatever its length).
+  virtual unsigned long confirmHoldMs() const { return 0; }
 
   // --- The firmware's own screens ---
   // An app that needs one (the keyboard, Wi-Fi, a network job) returns it here, newly allocated, once; the host

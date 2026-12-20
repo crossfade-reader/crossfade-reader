@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Host tests for the games' rules (src/apps/{checkers,chess,solitaire,crossword,wordsearch}): Klondike, checkers,
-# the chess engine, the crossword bank parser and the word search generator, against the shipped puzzle bank.
+# the chess engine, the crossword bank parser and the word search generator, against the shipped puzzle bank, and the
+# keys alone (GameKeys.h: the cursors and the ring on the menus, lists and dialogs).
 # clang++ with ASan + UBSan and the googletest stand-in from test/audio_core/gtest_shim; no cmake, no PlatformIO.
 #
 #   test/apps_games/run_host_tests.sh
@@ -29,6 +30,7 @@ build_one "$HERE/CheckersRulesTest.cpp"
 build_one "$HERE/ChessEngineTest.cpp"
 build_one "$HERE/CrosswordTest.cpp" -DCROSSWORD_BANK="\"$ROOT/src/apps/crossword/puzzles.txt\""
 build_one "$HERE/WordSearchTest.cpp"
+build_one "$HERE/GameKeysTest.cpp"
 build_one "$ROOT/src/apps/chess/ChessEngine.cpp"
 
 "$CXX" $SAN "${objs[@]}" -o "$BUILD/apps_games_tests"

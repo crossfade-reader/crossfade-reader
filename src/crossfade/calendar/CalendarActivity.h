@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "CalendarData.h"
+#include "CalendarKeys.h"
 #include "activities/Activity.h"
+#include "crossfade/ui/CfFocus.h"
 #include "crossfade/ui/CfUi.h"
 
 namespace cf::calendar {
@@ -19,6 +21,9 @@ namespace cf::calendar {
 // vertical swipe (or the page buttons) turns the agenda's pages; a tap on a day of the strip starts the agenda at
 // that day (the next day with events when it has none). Read-only: events come from cf::calendar (CalendarData.h),
 // Update calls the handler set with setUpdateHandler (CalendarPages.h).
+// 8a, a reader with keys alone (CalendarKeys.h): Up/Down walk a ring through Update and the strip's days from today,
+// Left/Right turn the agenda's pages (right to left the other way), Confirm acts as a tap on the ringed target, Back
+// leaves. The ring opens on today (or on the day the page opens at, when the strip shows it).
 class CalendarActivity final : public Activity {
  public:
   // updateOnOpen: the page runs its Update by itself when it opens (CalendarPages.h).
@@ -34,7 +39,7 @@ class CalendarActivity final : public Activity {
   void render(RenderLock&&) override;
 
  private:
-  enum Hit : int16_t { HitUpdate = 1, HitDay };
+  enum Hit : int16_t { HitUpdate = keys::kHitUpdate, HitDay = keys::kHitDay };
   static constexpr int kDayMax = 24;  // events listed under one day
 
   // One line of the agenda: a day's heading (index < 0) or its index-th event.
@@ -56,8 +61,13 @@ class CalendarActivity final : public Activity {
   void drawHeading(int y, int dayOffset);
   void drawEvent(int y, int height, const Event& event);
   void drawFooter();
+  // Keys alone (8a): one pass of the keys; the ring as the last thing drawn.
+  void keyPass();
+  void drawRing();
 
   std::string backLabel_;
+  ui::FocusKeys keyIn_;
+  ui::HitFocus focus_;
   int startDay_ = 0;  // the day the agenda opens at (a Home tile's day)
   ui::HitTable hits_;
   std::vector<Row> rows_;

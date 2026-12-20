@@ -263,6 +263,16 @@ void CfAppsActivity::loop() {
     finish();
     return;
   }
+  // The keys (8a): a row at a time, the screens turned at their ends; Confirm opens the ringed row.
+  const ui::FocusPass key = focus_.pass(mappedInput, hits_, true, &screen_, &screenCount_);
+  if (key.kind == ui::FocusPass::Kind::Moved) {
+    requestUpdate();
+    return;
+  }
+  if (key.kind == ui::FocusPass::Kind::Tap) {
+    if (key.hit.id == HitRow) open(key.hit.value);
+    return;
+  }
   int tx = 0;
   int ty = 0;
   if (!mappedInput.wasScreenTapped(tx, ty)) return;
@@ -297,6 +307,7 @@ void CfAppsActivity::render(RenderLock&&) {
   int first[kMaxScreens];
   const int n = screens(top, first);
   if (screen_ >= n) screen_ = 0;
+  screenCount_ = n;
   const int end = screen_ + 1 < n ? first[screen_ + 1] : count_;
   const int h = rowHeight();
   const int left = ui::kSide;
@@ -337,6 +348,7 @@ void CfAppsActivity::render(RenderLock&&) {
     ui::pageFooter(renderer, screen_, n, next ? tr(STR_PAPP_NEXT_PAGE) : tr(STR_PAPP_FIRST_PAGE));
     hits_.add(0, ui::footerTop(), renderer.getScreenWidth(), 52, HitNext, next);
   }
+  focus_.ring(renderer, hits_);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

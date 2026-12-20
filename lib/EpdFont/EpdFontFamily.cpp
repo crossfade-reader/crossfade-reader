@@ -22,7 +22,7 @@ const EpdFont* EpdFontFamily::getFont(const Style style) const {
 void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const Style style) const {
   const auto* font = getFont(style);
   const auto* fallback = fallbackFont(style);
-  font->getTextDimensions(string, w, h, fallback);
+  font->getTextDimensions(string, w, h, fallback, readerFallback);
   if (font != fallback && useFallbackOnly()) fallback->getTextDimensions(string, w, h, fallback);
 }
 
@@ -41,6 +41,11 @@ const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, const Style style) co
 
 bool EpdFontFamily::hasCodepoint(const uint32_t cp, const Style style) const {
   return getFont(style)->hasCodepoint(cp) || (glyphFallback && fallbackFont(style)->hasCodepoint(cp));
+}
+
+bool EpdFontFamily::fromReaderFallback(const uint32_t cp, const Style style) const {
+  // The fallback's table first: for text in the reading font's own script it answers no at once.
+  return readerFallback && fallbackFont(style)->hasCodepoint(cp) && !getFont(style)->hasCodepoint(cp);
 }
 
 int8_t EpdFontFamily::getKerning(const uint32_t leftCp, const uint32_t rightCp, const Style style) const {
@@ -66,7 +71,9 @@ const EpdFont* EpdFontFamily::fallbackFont(const Style style) const {
 }
 
 const EpdFont* EpdFontFamily::glyphFont(const uint32_t cp, const Style style) const {
-  return getFont(style)->fontForCodepoint(cp, fallbackFont(style));
+  const EpdFont* font = getFont(style)->fontForCodepoint(cp, fallbackFont(style));
+  // A reading family draws what neither font has with its own U+FFFD (EpdFont::getGlyph).
+  return font || !readerFallback ? font : getFont(style);
 }
 
 const EpdGlyph* EpdFontFamily::getGlyphMetrics(const uint32_t cp, EpdGlyph& solidFallback, const Style style,

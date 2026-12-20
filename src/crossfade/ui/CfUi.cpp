@@ -247,14 +247,49 @@ void widenWordSpaces(const char* s, char* out, const size_t cap) {
 }
 }  // namespace
 
-int sectionLabel(const GfxRenderer& r, const int y, const int padTop, const int padBottom, const char* s) {
+namespace {
+// sectionLabel() and sectionLabelHeight(): draw false only measures.
+int sectionLabelRun(const GfxRenderer& r, const int y, const int padTop, const int padBottom, const char* s,
+                    const int maxLines, const bool draw) {
   const Face f = face::label();
   char up[64];
   upper(s, up, sizeof(up));
   char spaced[96];
   widenWordSpaces(up, spaced, sizeof(spaced));
-  textFrom(r, f, kSide, baseline(f, y + padTop), spaced, kGrey, contentW());
+  if (maxLines > 1 && textWidth(r, f, spaced) > contentW()) {
+    // Wrapped at the word spaces: each thin space goes before its space here, so that no line starts with one (the
+    // same advance; a line ends with it instead, where it shows nothing).
+    char before[96];
+    size_t n = 0;
+    for (const char* p = spaced; *p && n + 1 < sizeof(before); ++p) {
+      if (p[0] == ' ' && strncmp(p + 1, "\xE2\x80\x89", 3) == 0 && n + 4 < sizeof(before)) {
+        memcpy(before + n, "\xE2\x80\x89 ", 4);
+        n += 4;
+        p += 3;
+        continue;
+      }
+      before[n++] = *p;
+    }
+    before[n] = '\0';
+    const int lines = std::max(
+        1, draw ? wrapText(r, f, mx(kSide, contentW()), baseline(f, y + padTop), contentW(), lineBox(f), before,
+                           maxLines, kGrey, true)
+                : wrapLines(r, f, before, contentW(), maxLines));
+    return y + padTop + lines * lineBox(f) + padBottom;
+  }
+  if (draw) textFrom(r, f, kSide, baseline(f, y + padTop), spaced, kGrey, contentW());
   return y + padTop + lineBox(f) + padBottom;
+}
+}  // namespace
+
+int sectionLabel(const GfxRenderer& r, const int y, const int padTop, const int padBottom, const char* s,
+                 const int maxLines) {
+  return sectionLabelRun(r, y, padTop, padBottom, s, maxLines, true);
+}
+
+int sectionLabelHeight(const GfxRenderer& r, const int padTop, const int padBottom, const char* s,
+                       const int maxLines) {
+  return sectionLabelRun(r, 0, padTop, padBottom, s, maxLines, false);
 }
 
 namespace {
@@ -456,9 +491,35 @@ void bar(const GfxRenderer& r, const int x, const int y, const int w, const int 
   r.fillRect(x + 2, y + 2, (w - 4) * p / 100, h - 4, true);
 }
 
+int buttonHeight(const GfxRenderer& r, const int w, const char* label) {
+  const Face f = face::bodyStrong();
+  if (!label || !*label || textWidth(r, f, label) <= w - 8) return buttonHeight();
+  return std::max(buttonHeight(), 2 * lineBox(f) + 18);
+}
+
 void button(const GfxRenderer& r, const int x, const int y, const int w, const int h, const char* label,
             const bool inverted) {
   const Face f = face::bodyStrong();
+  // A label too wide for one line in a button tall enough for two (buttonHeight(r, w, label)): two lines, centred.
+  if (label && *label && h >= 2 * lineBox(f) + 18 && textWidth(r, f, label) > w - 8) {
+    if (inverted) {
+      r.fillRect(x, y, w, h, true);
+    } else {
+      frame(r, x, y, w, h, 2);
+    }
+    const std::vector<std::string> lines = r.wrappedText(f.id, label, w - 8, 2, f.style);
+    const int step = lineBox(f);
+    int top = y + (h - static_cast<int>(lines.size()) * step) / 2;
+    for (const std::string& line : lines) {
+      if (inverted) {
+        textWhiteIn(r, f, x, w, baseline(f, top), line.c_str(), w - 8);
+      } else {
+        textCenter(r, f, x + w / 2, baseline(f, top), line.c_str(), kInk, w - 8);
+      }
+      top += step;
+    }
+    return;
+  }
   if (inverted) {
     r.fillRect(x, y, w, h, true);
     textWhiteIn(r, f, x, w, centredBase(f, y, h), label, w - 8);
@@ -477,8 +538,8 @@ int card(const GfxRenderer& r, const int y, const char* title, const char* statu
   const Face nf = face::note();
   const int x = kSide;
   const int w = contentW();
-  const int cx = x + 2 + 18;
-  const int cw = w - 4 - 36;
+  const int cx = cardButtonX();
+  const int cw = cardButtonW();
   const bool hasStatus = status && *status;
   // Under the title, the status takes the whole width: a face that fits it whole (a development version is long).
   const bool ownLine = statusBelow && hasStatus;

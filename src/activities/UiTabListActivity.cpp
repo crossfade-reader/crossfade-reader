@@ -130,6 +130,11 @@ bool UiTabListActivity::cfTabBar(UiScreen& screen) {
 
 int UiTabListActivity::cfListTop() const { return cfTabBottom_ > 0 ? cfTabBottom_ + 6 : UiListActivity::cfListTop(); }
 
+void UiTabListActivity::cfSideKey(const int step, const bool repeat) {
+  if (repeat) return;
+  stepTab(step);
+}
+
 void UiTabListActivity::buildTabBar(UiScreen& screen) {
   if (cfTabBar(screen)) return;
   const auto& metrics = UITheme::getInstance().getMetrics();

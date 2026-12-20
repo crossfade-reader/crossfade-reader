@@ -26,7 +26,10 @@ class RadioPane {
     bottom_ = bottom;
   }
   void move(int delta);
-  void page(int direction);
+  // Keys alone (8a): one row on or back; wrap (a press) goes round at the ends, a held key stops there. True: moved.
+  bool step(int delta, bool wrap);
+  // True: the page (or the cursor on it) moved.
+  bool page(int direction);
   Act select();
   Act back();
   // A long press: the station under the cursor becomes a favourite, or stops being one. True: redraw.
@@ -38,6 +41,11 @@ class RadioPane {
   // True: redraw (a list arrived, or could not be had).
   bool tick();
   bool busy() const { return job_ != Job::None; }
+  // Keys alone (8a): Back on "Loading…" before its fetch has started (the main task is free, so it has not): the list
+  // is not fetched and the level it was for is left. False: nothing was waiting.
+  bool cancel();
+  // Keys alone: where the lists stand (the level shown and how deep), to tell a press that changed nothing.
+  int depth() const { return depth_; }
   int rowHeightNow() const { return rowHeight(); }
   // The keyboard's text (Search).
   void searchFor(const char* text);

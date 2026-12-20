@@ -1,5 +1,5 @@
-// 5i: operator new for builds that route the indexing path to PSRAM (PsramAlloc.h, kRouted). Outside a
-// psram::Scope it is malloc, as the toolchain's own operator new; inside one it tries PSRAM first. operator delete
+// 5i: operator new for builds that route the indexing path to PSRAM (every reader: lib/Memory/PsramSwitch.h). Outside
+// a psram::Scope it is malloc, as the toolchain's own operator new; inside one it tries PSRAM first. operator delete
 // stays the toolchain's (free(), which takes a block from either heap).
 #include <PsramAlloc.h>
 
