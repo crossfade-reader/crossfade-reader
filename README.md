@@ -54,8 +54,8 @@ audio devices named below.
 | LilyGo T5 E-Paper S3 Pro | Experimental |
 
 CrossFade is native on the Picco, where it is made and tested. On the other seven it is experimental. A user has
-confirmed 1.0.1 working on an EEGOREAD A4; the other six are built for but have not yet been tried on one, and the
-radio features have not been run on that hardware. Reports from people who own these readers are very welcome:
+confirmed 1.0.1 working on an EEGOREAD A4; the other six are built for but have not yet been tried on one by us, and
+the radio features have not been run on that hardware by us. Reports from people who own these readers are very welcome:
 please open an issue.
 
 The Xteink X4 Classic is supported from 1.0.2 on, worked with its buttons (it has no touchscreen).
